@@ -1,0 +1,167 @@
+// Query file-mode execution tests using local DNS fixtures.
+const std = @import("std");
+const qiz = @import("qiz");
+const fake_dns = @import("test_support");
+
+const FakeTcpDns = fake_dns.FakeTcpDns;
+
+test "query and bench file limits accept exactly one MiB and reject larger files" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(dir_path);
+    const path = try std.fs.path.join(std.testing.allocator, &.{ dir_path, "queries.txt" });
+    defer std.testing.allocator.free(path);
+    const content = try std.testing.allocator.alloc(u8, 1024 * 1024 + 1);
+    defer std.testing.allocator.free(content);
+    @memset(content, ' ');
+    for ([_]usize{ 0, 4096, 1024 * 1024 - 1, 1024 * 1024, 1024 * 1024 + 1 }) |size| {
+        try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "queries.txt", .data = content[0..size] });
+        var stdout: std.Io.Writer.Allocating = .init(std.testing.allocator);
+        defer stdout.deinit();
+        var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
+        defer stderr.deinit();
+        const expected = if (size > 1024 * 1024) error.FileTooBig else error.EmptyQueryFile;
+        try std.testing.expectError(expected, qiz.app.run(std.testing.io, std.testing.allocator, &.{ "@127.0.0.1", "--file", path }, &stdout.writer, &stderr.writer));
+        try std.testing.expectError(expected, qiz.app.run(std.testing.io, std.testing.allocator, &.{ "bench", "@127.0.0.1", "--file", path }, &stdout.writer, &stderr.writer));
+        try std.testing.expectEqual(@as(usize, 0), stdout.written().len);
+    }
+}
+
+test "bench file rejects positional query" {
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "@1.1.1.1", "example.com", "--file", "queries.txt" });
+    defer opts.deinit(std.testing.allocator);
+
+    try std.testing.expectError(error.BenchFileConflict, qiz.validate.options(&opts));
+}
+
+test "plain query file mode validates without positional name" {
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "--file", "queries.txt" });
+    defer opts.deinit(std.testing.allocator);
+
+    try qiz.validate.options(&opts);
+    try std.testing.expect(opts.name == null);
+
+    var conflict = try qiz.cli.parse(std.testing.allocator, &.{ "example.com", "--file", "queries.txt" });
+    defer conflict.deinit(std.testing.allocator);
+    try std.testing.expectError(error.QueryFileConflict, qiz.validate.options(&conflict));
+
+    var type_conflict = try qiz.cli.parse(std.testing.allocator, &.{ "--file", "queries.txt", "--type", "AAAA" });
+    defer type_conflict.deinit(std.testing.allocator);
+    try std.testing.expectError(error.QueryFileConflict, qiz.validate.options(&type_conflict));
+
+    var class_conflict = try qiz.cli.parse(std.testing.allocator, &.{ "--file", "queries.txt", "--class", "CLASS3" });
+    defer class_conflict.deinit(std.testing.allocator);
+    try std.testing.expectError(error.QueryFileConflict, qiz.validate.options(&class_conflict));
+}
+
+test "plain query file runs each query" {
+    var file = try fake_dns.TempPath.init("queries.txt", "# comment\none.example A\ntwo.example AAAA IN\n");
+    defer file.deinit();
+    const path = file.path;
+
+    var server: FakeTcpDns = .{ .expected_accepts = 2 };
+    try server.init();
+    defer server.deinit();
+
+    const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
+    defer std.testing.allocator.free(server_arg);
+
+    var stdout: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer stdout.deinit();
+    var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer stderr.deinit();
+
+    try std.testing.expectEqual(@as(u8, 0), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ server_arg, "+tcp", "--file", path, "--timeout", "500" }, &stdout.writer, &stderr.writer));
+    const text = try stdout.toOwnedSlice();
+    defer std.testing.allocator.free(text);
+    try std.testing.expect(std.mem.find(u8, text, "one.example. A ->") != null);
+    try std.testing.expect(std.mem.find(u8, text, "two.example. AAAA ->") != null);
+    try std.testing.expectEqual(@as(u32, 2), server.queries.load(.seq_cst));
+}
+
+test "plain query file supports json array output" {
+    var file = try fake_dns.TempPath.init("queries.txt", "one.example A\ntwo.example AAAA\n");
+    defer file.deinit();
+    const path = file.path;
+
+    var server: FakeTcpDns = .{ .expected_accepts = 2 };
+    try server.init();
+    defer server.deinit();
+
+    const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
+    defer std.testing.allocator.free(server_arg);
+
+    var stdout: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer stdout.deinit();
+    var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer stderr.deinit();
+
+    try std.testing.expectEqual(@as(u8, 0), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ server_arg, "+tcp", "--file", path, "--json", "--timeout", "500" }, &stdout.writer, &stderr.writer));
+    const text = try stdout.toOwnedSlice();
+    defer std.testing.allocator.free(text);
+    try std.testing.expect(std.mem.startsWith(u8, text, "{\"responses\":["));
+    try std.testing.expect(std.mem.find(u8, text, "\"name\":\"one.example\"") != null);
+    try std.testing.expect(std.mem.find(u8, text, "\"name\":\"two.example\"") != null);
+    try std.testing.expectEqual(@as(u32, 2), server.queries.load(.seq_cst));
+}
+
+test "plain query file json keeps per-server array closed" {
+    var file = try fake_dns.TempPath.init("queries.txt", "one.example A\n");
+    defer file.deinit();
+    const path = file.path;
+
+    var first: FakeTcpDns = .{ .expected_accepts = 1 };
+    try first.init();
+    defer first.deinit();
+    var second: FakeTcpDns = .{ .expected_accepts = 1 };
+    try second.init();
+    defer second.deinit();
+
+    const first_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{first.port});
+    defer std.testing.allocator.free(first_arg);
+    const second_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{second.port});
+    defer std.testing.allocator.free(second_arg);
+
+    var stdout: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer stdout.deinit();
+    var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer stderr.deinit();
+
+    try std.testing.expectEqual(@as(u8, 0), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ first_arg, second_arg, "+tcp", "--server-strategy", "all", "--file", path, "--json", "--timeout", "500" }, &stdout.writer, &stderr.writer));
+    const text = try stdout.toOwnedSlice();
+    defer std.testing.allocator.free(text);
+
+    try std.testing.expect(std.mem.endsWith(u8, text, "}]}]}\n"));
+    try std.testing.expectEqual(@as(u32, 1), first.queries.load(.seq_cst));
+    try std.testing.expectEqual(@as(u32, 1), second.queries.load(.seq_cst));
+}
+
+test "plain query file failure returns nonzero with structured json error entry" {
+    var file = try fake_dns.TempPath.init("queries.txt", "one.example A\n");
+    defer file.deinit();
+    const path = file.path;
+
+    const oversized = try std.testing.allocator.alloc(u8, 257);
+    defer std.testing.allocator.free(oversized);
+    oversized[0] = '@';
+    @memset(oversized[1..], 'a');
+
+    var human_out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer human_out.deinit();
+    var human_err: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer human_err.deinit();
+    try std.testing.expectEqual(@as(u8, 1), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ oversized, "+tcp", "--file", path }, &human_out.writer, &human_err.writer));
+
+    var json_out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer json_out.deinit();
+    var json_err: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer json_err.deinit();
+    try std.testing.expectEqual(@as(u8, 1), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ oversized, "+tcp", "--file", path, "--json" }, &json_out.writer, &json_err.writer));
+    const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, json_out.written(), .{});
+    defer parsed.deinit();
+    const responses = parsed.value.object.get("responses").?.array.items;
+    try std.testing.expectEqual(@as(usize, 1), responses.len);
+    const err_obj = responses[0].object.get("error").?.object;
+    try std.testing.expectEqualStrings("HostNameTooLong", err_obj.get("code").?.string);
+}

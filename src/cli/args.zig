@@ -1,0 +1,596 @@
+// Command-line argument scanner and option parser for qiz.
+const std = @import("std");
+const options_mod = @import("../options.zig");
+const parse_values = @import("parse_values.zig");
+const diagnostic = @import("diagnostic.zig");
+const Options = options_mod.Options;
+
+pub const Diagnostic = diagnostic.Diagnostic;
+
+pub fn parse(allocator: std.mem.Allocator, args: []const []const u8) !Options {
+    return parseWithDiagnostic(allocator, args, null);
+}
+
+pub fn parseWithDiagnostic(allocator: std.mem.Allocator, args: []const []const u8, diag: ?*Diagnostic) !Options {
+    var failing_token: []const u8 = "";
+    var failing_value: ?[]const u8 = null;
+    var active_protocol: options_mod.Protocol = .udp;
+    return parseInner(allocator, args, &failing_token, &failing_value, &active_protocol) catch |err| {
+        if (diag) |d| formatParseDiagnostic(d, err, failing_token, failing_value, active_protocol);
+        return err;
+    };
+}
+
+fn parseInner(
+    allocator: std.mem.Allocator,
+    args: []const []const u8,
+    failing_token: *[]const u8,
+    failing_value: *?[]const u8,
+    active_protocol: *options_mod.Protocol,
+) !Options {
+    var opts: Options = .{};
+    errdefer opts.deinit(allocator);
+    var positionals: [3][]const u8 = undefined;
+    var pos_len: usize = 0;
+    var proxy_disabled = false;
+    var end_of_options = false;
+
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        const arg = args[i];
+        failing_token.* = arg;
+        failing_value.* = null;
+        active_protocol.* = opts.protocol;
+        if (i == 0) {
+            if (std.mem.eql(u8, arg, "bench")) {
+                opts.command = .bench;
+                opts.server_strategy = .all;
+                opts.retries = 0;
+                continue;
+            }
+            if (std.mem.eql(u8, arg, "trace")) {
+                opts.command = .trace;
+                continue;
+            }
+            if (std.mem.eql(u8, arg, "verify")) {
+                opts.command = .verify;
+                continue;
+            }
+            if (std.mem.eql(u8, arg, "whois")) {
+                opts.command = .rdap;
+                opts.retries = 0;
+                continue;
+            }
+        }
+
+        if (end_of_options) {
+            try pushPositional(&positionals, &pos_len, arg);
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--")) {
+            end_of_options = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "--help")) {
+            opts.help = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "-V") or std.mem.eql(u8, arg, "--version")) {
+            opts.version = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "-v") or std.mem.eql(u8, arg, "--verbose")) {
+            opts.verbose = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "-4")) {
+            opts.address_family = .ipv4;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "-6")) {
+            opts.address_family = .ipv6;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--idn")) {
+            opts.idn_enabled = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--no-idn")) {
+            opts.idn_enabled = false;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--shuffle")) {
+            opts.bench_shuffle = true;
+            opts.bench_options_set = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--progress")) {
+            opts.bench_progress = true;
+            opts.bench_options_set = true;
+            continue;
+        }
+        if (arg.len >= 1 and arg[0] == '@') {
+            if (arg.len == 1) return error.InvalidServer;
+            try parse_values.appendServer(allocator, &opts, arg[1..], opts.port_override);
+            continue;
+        }
+        if (std.mem.startsWith(u8, arg, "+")) {
+            try parse_values.parsePlus(allocator, arg[1..], &opts);
+            continue;
+        }
+
+        if (std.mem.eql(u8, arg, "-x")) {
+            i += 1;
+            if (i >= args.len) return error.MissingOptionValue;
+            failing_value.* = args[i];
+            if (opts.qtype_explicit and opts.qtype != 12) return error.ReverseTypeConflict;
+            const rev = try parse_values.reverseName(allocator, args[i]);
+            opts.setOwnedName(allocator, rev);
+            opts.reverse = true;
+            opts.qtype = 12;
+            opts.dns_target_options_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--type", "-t", failing_value)) |val| {
+            try parse_values.setQueryType(allocator, &opts, val);
+            opts.dns_target_options_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--file", "-f", failing_value)) |val| {
+            opts.query_file = val;
+            opts.dns_target_options_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--class", "-c", failing_value)) |val| {
+            opts.qclass = try parse_values.parseClass(val);
+            opts.qclass_explicit = true;
+            opts.dns_target_options_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--port", "-p", failing_value)) |val| {
+            const port = try std.fmt.parseInt(u16, val, 10);
+            opts.port_override = port;
+            opts.dns_target_options_set = true;
+            for (opts.servers.items) |*server| {
+                server.port = port;
+                server.port_explicit = true;
+            }
+            continue;
+        }
+        if (try optionValue(args, &i, "--protocol", "-P", failing_value)) |val| {
+            try parse_values.setProtocol(&opts, try parse_values.parseProtocol(val));
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--udp")) {
+            try parse_values.setProtocol(&opts, .udp);
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--tcp")) {
+            try parse_values.setProtocol(&opts, .tcp);
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--dot")) {
+            try parse_values.setProtocol(&opts, .dot);
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--doh")) {
+            try parse_values.setProtocol(&opts, .doh);
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--doq")) {
+            try parse_values.setProtocol(&opts, .doq);
+            continue;
+        }
+        if (try optionValue(args, &i, "--server", null, failing_value)) |val| {
+            try parse_values.appendServer(allocator, &opts, val, opts.port_override);
+            continue;
+        }
+        if (try optionValue(args, &i, "--bind", "-b", failing_value)) |val| {
+            try parse_values.parseBind(&opts, val);
+            continue;
+        }
+        if (try optionValue(args, &i, "--tls-server-name", null, failing_value)) |val| {
+            opts.tls_server_name = val;
+            opts.tls_options_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--tls-ca-file", null, failing_value)) |val| {
+            opts.tls_ca_file = val;
+            opts.tls_options_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--root", null, failing_value)) |val| {
+            try parse_values.appendTraceRoot(allocator, &opts, val);
+            continue;
+        }
+        if (try optionValue(args, &i, "--trace-max-queries", null, failing_value)) |val| {
+            opts.trace_max_queries = try std.fmt.parseInt(u32, val, 10);
+            opts.trace_max_queries_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--trust-anchor", null, failing_value)) |val| {
+            try opts.verify_trust_anchors.append(allocator, val);
+            opts.verify_options_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--trust-anchor-file", null, failing_value)) |val| {
+            try opts.verify_trust_anchor_files.append(allocator, val);
+            opts.verify_options_set = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--no-default-anchors")) {
+            opts.verify_no_default_anchors = true;
+            opts.verify_options_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--verify-time", null, failing_value)) |val| {
+            opts.verify_time = val;
+            opts.verify_options_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--max-queries", null, failing_value)) |val| {
+            opts.verify_max_queries = try std.fmt.parseInt(u32, val, 10);
+            opts.verify_max_queries_set = true;
+            opts.verify_options_set = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--iterative")) {
+            opts.verify_iterative = true;
+            opts.verify_options_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--proxy", null, failing_value)) |val| {
+            opts.proxy = try parse_values.parseProxy(val);
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--insecure")) {
+            opts.insecure = true;
+            opts.tls_options_set = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--no-proxy")) {
+            opts.proxy = null;
+            proxy_disabled = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--server-strategy", null, failing_value)) |val| {
+            opts.server_strategy = try parse_values.parseServerStrategy(val);
+            opts.server_strategy_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--doh-path", null, failing_value)) |val| {
+            opts.doh_path = val;
+            opts.doh_path_set = true;
+            for (opts.servers.items) |*server| server.doh_path = val;
+            continue;
+        }
+        if (try optionValue(args, &i, "--doh-method", null, failing_value)) |val| {
+            opts.doh_method = try parse_values.parseDohMethod(val);
+            opts.doh_method_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--doh-header", null, failing_value)) |val| {
+            try parse_values.appendDohHeader(allocator, &opts, val);
+            continue;
+        }
+        if (try optionValue(args, &i, "--http-version", null, failing_value)) |val| {
+            opts.http_version = try parse_values.parseHttpVersion(val);
+            opts.http_version_set = true;
+            try parse_values.implyDoh(&opts);
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--http1")) {
+            opts.http_version = .http1;
+            opts.http_version_set = true;
+            try parse_values.implyDoh(&opts);
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--http2")) {
+            opts.http_version = .http2;
+            opts.http_version_set = true;
+            try parse_values.implyDoh(&opts);
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--http3")) {
+            opts.http_version = .http3;
+            opts.http_version_set = true;
+            try parse_values.implyDoh(&opts);
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--tcp-fallback")) {
+            opts.tcp_fallback = true;
+            opts.tcp_fallback_set = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--no-tcp-fallback")) {
+            opts.tcp_fallback = false;
+            opts.tcp_fallback_set = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--rd")) {
+            opts.rd = true;
+            opts.dns_flags_set = true;
+            opts.trace_fixed_flags_set = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--no-rd")) {
+            opts.rd = false;
+            opts.dns_flags_set = true;
+            opts.trace_fixed_flags_set = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--cd")) {
+            opts.cd = true;
+            opts.dns_flags_set = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--no-cd")) {
+            opts.cd = false;
+            opts.dns_flags_set = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--ad")) {
+            opts.ad = true;
+            opts.dns_flags_set = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--no-ad")) {
+            opts.ad = false;
+            opts.dns_flags_set = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--edns")) {
+            opts.edns = true;
+            opts.edns_options_set = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--no-edns")) {
+            opts.edns = false;
+            opts.edns_options_set = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--dnssec")) {
+            opts.dnssec_ok = true;
+            opts.dns_flags_set = true;
+            opts.trace_fixed_flags_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--edns-option", null, failing_value)) |val| {
+            try parse_values.appendRawEdnsOption(allocator, &opts, val);
+            opts.edns_options_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--bufsize", null, failing_value)) |val| {
+            opts.udp_size = try std.fmt.parseInt(u16, val, 10);
+            opts.udp_size_set = true;
+            opts.edns_options_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--ecs", null, failing_value)) |val| {
+            opts.ecs = val;
+            opts.edns_options_set = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--no-ecs")) {
+            opts.ecs = null;
+            opts.edns_options_set = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--cookie")) {
+            opts.cookie = "";
+            opts.edns_options_set = true;
+            if (i + 1 < args.len and parse_values.looksLikeCookieValue(args[i + 1])) {
+                i += 1;
+                opts.cookie = args[i];
+            }
+            continue;
+        }
+        if (std.mem.startsWith(u8, arg, "--cookie=")) {
+            opts.cookie = arg["--cookie=".len..];
+            opts.edns_options_set = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--no-cookie")) {
+            opts.cookie = null;
+            opts.edns_options_set = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--nsid")) {
+            opts.nsid = true;
+            opts.edns_options_set = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--no-nsid")) {
+            opts.nsid = false;
+            opts.edns_options_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--padding", null, failing_value)) |val| {
+            opts.padding = try parse_values.parsePadding(val);
+            opts.edns_options_set = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--no-padding")) {
+            opts.padding = null;
+            opts.edns_options_set = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--short")) {
+            opts.short_requested = true;
+            opts.output = .short;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--json")) {
+            opts.json_requested = true;
+            opts.output = .json;
+            continue;
+        }
+        if (try optionValue(args, &i, "--timeout", "-T", failing_value)) |val| {
+            opts.timeout_ms = try std.fmt.parseInt(u32, val, 10);
+            opts.timeout_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--rdap-base", null, failing_value)) |val| {
+            opts.rdap_base = val;
+            continue;
+        }
+        if (try optionValue(args, &i, "--retries", null, failing_value)) |val| {
+            opts.retries = try std.fmt.parseInt(u8, val, 10);
+            opts.retries_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--count", null, failing_value)) |val| {
+            opts.bench_count = try std.fmt.parseInt(u32, val, 10);
+            opts.bench_count_set = true;
+            opts.bench_options_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--duration", null, failing_value)) |val| {
+            opts.bench_duration_ms = try parse_values.parseDurationMs(val);
+            opts.bench_options_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--file-mode", null, failing_value)) |val| {
+            opts.bench_file_mode = try parse_values.parseBenchFileMode(val);
+            opts.bench_file_mode_set = true;
+            opts.bench_options_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--fail", null, failing_value)) |val| {
+            try parse_values.addFailCondition(&opts, val);
+            opts.bench_options_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--random-label", null, failing_value)) |val| {
+            opts.bench_random_label_len = try std.fmt.parseInt(u8, val, 10);
+            opts.bench_options_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--rate", null, failing_value)) |val| {
+            opts.bench_rate = try std.fmt.parseInt(u32, val, 10);
+            opts.bench_options_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--connections", null, failing_value)) |val| {
+            opts.bench_connections = try std.fmt.parseInt(u32, val, 10);
+            opts.bench_options_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--seed", null, failing_value)) |val| {
+            opts.bench_seed = try std.fmt.parseInt(u64, val, 10);
+            opts.bench_options_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--warmup", null, failing_value)) |val| {
+            try parse_values.parseWarmup(&opts, val);
+            opts.bench_options_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--concurrency", null, failing_value)) |val| {
+            opts.bench_concurrency = try std.fmt.parseInt(u32, val, 10);
+            opts.bench_options_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--jsonl", null, failing_value)) |val| {
+            opts.bench_jsonl = val;
+            opts.bench_options_set = true;
+            continue;
+        }
+        if (std.mem.startsWith(u8, arg, "-")) return error.UnknownOption;
+
+        try pushPositional(&positionals, &pos_len, arg);
+    }
+
+    if (proxy_disabled) opts.proxy = null;
+
+    if (opts.command == .rdap) {
+        if (pos_len > 0) opts.setBorrowedName(allocator, positionals[0]);
+        if (pos_len > 1) {
+            failing_token.* = positionals[1];
+            return error.TooManyPositionals;
+        }
+        if (!opts.timeout_set) opts.timeout_ms = options_mod.rdap_default_timeout_ms;
+        return opts;
+    }
+
+    if (opts.reverse and pos_len > 0) {
+        failing_token.* = positionals[0];
+        return error.TooManyPositionals;
+    }
+    if (!opts.reverse and pos_len > 0) opts.setBorrowedName(allocator, positionals[0]);
+    if (pos_len > 1) {
+        failing_token.* = positionals[1];
+        try parse_values.setQueryType(allocator, &opts, positionals[1]);
+    }
+    if (pos_len > 2) {
+        failing_token.* = positionals[2];
+        opts.qclass = try parse_values.parseClass(positionals[2]);
+        opts.qclass_explicit = true;
+    }
+    if (opts.reverse) {
+        if (opts.qtype != 12) return error.ReverseTypeConflict;
+        for (opts.bench_types.items) |bt| {
+            if (bt != 12) return error.ReverseTypeConflict;
+        }
+    }
+    return opts;
+}
+
+fn formatParseDiagnostic(diag: *Diagnostic, err: anyerror, token: []const u8, value: ?[]const u8, protocol: options_mod.Protocol) void {
+    const subject = value orelse token;
+    switch (err) {
+        error.UnknownOption => diag.set("unrecognized option '{s}'", .{token}),
+        error.UnknownPlusOption => diag.set("unrecognized plus-option '{s}'", .{token}),
+        error.MissingOptionValue => diag.set("option '{s}' requires a value", .{token}),
+        error.ProtocolConflict => diag.set("'{s}' conflicts with already selected protocol '{s}'", .{ subject, @tagName(protocol) }),
+        error.InvalidServer => diag.set("invalid server specification '{s}'", .{subject}),
+        error.InvalidTraceRoot => diag.set("invalid trace root '{s}' (expected <ip|host>[:port] or [ipv6]:port)", .{subject}),
+        error.InvalidDohHeader => diag.set("invalid DoH header '{s}' (expected name:value)", .{subject}),
+        error.ReservedDohHeader => diag.set("reserved DoH header '{s}' cannot be overridden", .{subject}),
+        error.UnsupportedProxyScheme => diag.set("unsupported proxy scheme '{s}' (only socks5:// is supported)", .{subject}),
+        error.InvalidProxy => diag.set("invalid proxy '{s}' (expected socks5://[user:pass@]host:port)", .{subject}),
+        error.Socks5CredentialTooLong => diag.set("SOCKS5 username/password exceeds 255 bytes in '{s}'", .{subject}),
+        error.UnknownProtocol => diag.set("unknown protocol '{s}' (expected udp, tcp, dot, doh, or doq)", .{subject}),
+        error.UnknownServerStrategy => diag.set("unknown server strategy '{s}' (expected first, all, or race)", .{subject}),
+        error.UnknownBenchFileMode => diag.set("unknown file mode '{s}' (expected cycle or random)", .{subject}),
+        error.UnknownDohMethod => diag.set("unknown DoH method '{s}' (expected post or get)", .{subject}),
+        error.UnknownHttpVersion => diag.set("unknown HTTP version '{s}' (expected 1.1, 2, or 3)", .{subject}),
+        error.UnknownFailCondition => diag.set("unknown fail condition '{s}' (expected timeout, network, rcode, negative, idmismatch, or validation)", .{subject}),
+        error.UnknownType => diag.set("unknown DNS query type '{s}'", .{subject}),
+        error.UnknownClass => diag.set("unknown DNS query class '{s}'", .{subject}),
+        error.InvalidAddress => diag.set("invalid IP address '{s}' for -x", .{subject}),
+        error.InvalidBindAddress => diag.set("invalid bind address '{s}' (expected addr[#port])", .{subject}),
+        error.InvalidEdnsOption => diag.set("invalid EDNS option '{s}' (expected code[:hex])", .{subject}),
+        error.InvalidPadding => diag.set("invalid EDNS padding '{s}'", .{subject}),
+        error.InvalidDuration => diag.set("invalid duration '{s}' (expected <n>[ms|s|m|h])", .{subject}),
+        error.ReverseTypeConflict => diag.set("-x reverse lookup requires PTR type", .{}),
+        error.TooManyPositionals => diag.set("unexpected extra positional argument '{s}'", .{token}),
+        error.InvalidCharacter, error.Overflow => if (value) |v|
+            diag.set("invalid numeric value '{s}' for '{s}'", .{ v, token })
+        else
+            diag.set("invalid numeric value for '{s}'", .{token}),
+        else => {},
+    }
+}
+
+fn pushPositional(positionals: *[3][]const u8, pos_len: *usize, arg: []const u8) !void {
+    if (pos_len.* >= positionals.len) return error.TooManyPositionals;
+    positionals[pos_len.*] = arg;
+    pos_len.* += 1;
+}
+
+fn optionValue(args: []const []const u8, i: *usize, long: []const u8, short: ?[]const u8, out_value: *?[]const u8) !?[]const u8 {
+    const arg = args[i.*];
+    if (std.mem.eql(u8, arg, long) or (short != null and std.mem.eql(u8, arg, short.?))) {
+        i.* += 1;
+        if (i.* >= args.len) return error.MissingOptionValue;
+        out_value.* = args[i.*];
+        return args[i.*];
+    }
+    if (arg.len > long.len and std.mem.startsWith(u8, arg, long) and arg[long.len] == '=') {
+        const val = arg[long.len + 1 ..];
+        out_value.* = val;
+        return val;
+    }
+    return null;
+}
