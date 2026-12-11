@@ -1,0 +1,222 @@
+// Local CLI contract and end-to-end binary integration tests against loopback fake DNS servers.
+const std = @import("std");
+const host = @import("host_io");
+const net = @import("test_net");
+const paths = @import("test_paths");
+
+const io = std.testing.io;
+const a = std.testing.allocator;
+
+fn runQiz(args: []const []const u8) !std.process.RunResult {
+    var argv: std.ArrayList([]const u8) = .empty;
+    defer argv.deinit(a);
+    try argv.append(a, paths.binary);
+    try argv.appendSlice(a, args);
+    return host.capture(a, io, .{
+        .argv = argv.items,
+        .timeout = .{ .duration = .{ .raw = .fromSeconds(10), .clock = .awake } },
+        .stdout_limit = .limited(1024 * 1024),
+        .stderr_limit = .limited(1024 * 1024),
+    });
+}
+
+fn freeResult(result: std.process.RunResult) void {
+    a.free(result.stdout);
+    a.free(result.stderr);
+}
+
+test "qiz --version reports configured build version" {
+    const result = try runQiz(&.{"--version"});
+    defer freeResult(result);
+    try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, result.term);
+    const expected = try a.print("qiz {s}\n", .{paths.version});
+    defer a.free(expected);
+    try std.testing.expectEqualStrings(expected, result.stdout);
+}
+
+test "qiz help commands exit 0 with scoped sections" {
+    const cases = [_]struct { args: []const []const u8, needle: []const u8 }{
+        .{ .args = &.{"--help"}, .needle = "qiz [@server] <name> [type] [class]" },
+        .{ .args = &.{ "verify", "-h" }, .needle = "qiz verify [@server] <name>" },
+        .{ .args = &.{ "trace", "-h" }, .needle = "qiz trace <name>" },
+        .{ .args = &.{ "whois", "-h" }, .needle = "qiz whois <ip|cidr|asn|domain>" },
+        .{ .args = &.{ "bench", "-h" }, .needle = "qiz bench [@server]" },
+    };
+    for (cases) |tc| {
+        const result = try runQiz(tc.args);
+        defer freeResult(result);
+        try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, result.term);
+        try std.testing.expect(std.mem.find(u8, result.stdout, tc.needle) != null);
+    }
+}
+
+test "qiz rejects invalid CLI options with exit code 2" {
+    const cases = [_][]const []const u8{
+        &.{"--not-a-real-flag"},
+        &.{ "@127.0.0.1", "example.com", "--udp", "--insecure" },
+        &.{ "trace", "example.com", "--no-rd" },
+        &.{ "trace", "example.com", "--root", "udp://127.0.0.1" },
+        &.{ "@https://127.0.0.1/dns-query", "example.com", "--doh-header", "Host: evil.example" },
+        &.{ "@127.0.0.1", "example.com", "--doh-header", "X-Test: 1" },
+    };
+    for (cases) |args| {
+        const result = try runQiz(args);
+        defer freeResult(result);
+        try std.testing.expectEqual(std.process.Child.Term{ .exited = 2 }, result.term);
+        try std.testing.expect(result.stderr.len > 0);
+    }
+}
+
+fn buildAResponse(buf: []u8, query: []const u8, ip: [4]u8) ![]const u8 {
+    if (query.len < 12) return error.PacketTooShort;
+    var pos: usize = 12;
+    while (true) {
+        if (pos >= query.len) return error.PacketTooShort;
+        const len = query[pos];
+        pos += 1;
+        if (len == 0) break;
+        pos += len;
+    }
+    if (pos + 4 > query.len or pos + 4 + 16 > buf.len) return error.PacketTooShort;
+    pos += 4;
+    @memcpy(buf[0..pos], query[0..pos]);
+    buf[2] = 0x81;
+    buf[3] = 0x80;
+    @memset(buf[6..12], 0);
+    buf[7] = 1; // ANCOUNT = 1
+    const rr = [_]u8{
+        0xc0, 0x0c, // pointer to QNAME
+        0x00, 0x01, // TYPE A
+        0x00, 0x01, // CLASS IN
+        0x00, 0x00, 0x00, 0x3c, // TTL 60
+        0x00,  0x04, // RDLENGTH 4
+        ip[0], ip[1],
+        ip[2], ip[3],
+    };
+    @memcpy(buf[pos .. pos + rr.len], &rr);
+    return buf[0 .. pos + rr.len];
+}
+
+test "qiz executes UDP query and bench JSON against a local fake DNS server" {
+    var sock = try net.bindUdp(0);
+    defer sock.close(io);
+    const port = sock.address.getPort();
+    const server_arg = try a.print("@127.0.0.1:{d}", .{port});
+    defer a.free(server_arg);
+
+    const State = struct {
+        sock: *std.Io.net.Socket,
+        fn serve(self: *@This()) anyerror!void {
+            while (true) {
+                var req: [512]u8 = undefined;
+                var resp: [512]u8 = undefined;
+                const msg = self.sock.receive(io, &req) catch |err| {
+                    if (net.isPeerGone(err)) continue;
+                    return err;
+                };
+                const payload = try buildAResponse(&resp, msg.data, .{ 198, 51, 100, 42 });
+                self.sock.send(io, &msg.from, payload) catch |err| {
+                    if (net.isPeerGone(err)) continue;
+                    return err;
+                };
+            }
+        }
+    };
+    var state: State = .{ .sock = &sock };
+    var task: ?net.Task = try std.Io.concurrent(io, State.serve, .{&state});
+    defer net.stop(&task);
+
+    const short_res = try runQiz(&.{ server_arg, "example.test", "A", "+short", "--retries=0", "--timeout=2000" });
+    defer freeResult(short_res);
+    try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, short_res.term);
+    try std.testing.expectEqualStrings("198.51.100.42\n", short_res.stdout);
+
+    const bench_res = try runQiz(&.{ "bench", server_arg, "example.test", "A", "--count=8", "--concurrency=4", "--timeout=2000", "--json" });
+    defer freeResult(bench_res);
+    try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, bench_res.term);
+    const parsed = try std.json.parseFromSlice(std.json.Value, a, bench_res.stdout, .{});
+    defer parsed.deinit();
+    const stats = parsed.value.object.get("bench").?.object;
+    try std.testing.expectEqual(@as(i64, 8), stats.get("total").?.integer);
+    try std.testing.expectEqual(@as(i64, 8), stats.get("success").?.integer);
+    try std.testing.expectEqual(@as(i64, 0), stats.get("failed").?.integer);
+}
+
+test "qiz trace --root executes against a local authoritative UDP server" {
+    var sock = try net.bindUdp(0);
+    defer sock.close(io);
+    const port = sock.address.getPort();
+    const root_arg = try a.print("127.0.0.1:{d}", .{port});
+    defer a.free(root_arg);
+
+    const State = struct {
+        sock: *std.Io.net.Socket,
+        fn serve(self: *@This()) anyerror!void {
+            while (true) {
+                var req: [512]u8 = undefined;
+                var resp: [512]u8 = undefined;
+                const msg = self.sock.receive(io, &req) catch |err| {
+                    if (net.isPeerGone(err)) continue;
+                    return err;
+                };
+                const payload = try buildAResponse(&resp, msg.data, .{ 198, 51, 100, 99 });
+                resp[2] = 0x84; // QR=1, AA=1, RD=0
+                resp[3] = 0x00;
+                self.sock.send(io, &msg.from, payload) catch |err| {
+                    if (net.isPeerGone(err)) continue;
+                    return err;
+                };
+            }
+        }
+    };
+    var state: State = .{ .sock = &sock };
+    var task: ?net.Task = try std.Io.concurrent(io, State.serve, .{&state});
+    defer net.stop(&task);
+
+    const trace_res = try runQiz(&.{ "trace", "internal.test", "A", "--root", root_arg, "--retries=0", "--timeout=2000" });
+    defer freeResult(trace_res);
+    try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, trace_res.term);
+    const expected_bootstrap = try a.print("Bootstrap: custom root {s}\n", .{root_arg});
+    defer a.free(expected_bootstrap);
+    try std.testing.expect(std.mem.find(u8, trace_res.stdout, expected_bootstrap) != null);
+    try std.testing.expect(std.mem.find(u8, trace_res.stdout, "authoritative answer (AA)") != null);
+    try std.testing.expect(std.mem.find(u8, trace_res.stdout, "198.51.100.99") != null);
+}
+
+test "qiz trace exits 1 when custom root returns SERVFAIL" {
+    var sock = try net.bindUdp(0);
+    defer sock.close(io);
+    const port = sock.address.getPort();
+    const root_arg = try a.print("127.0.0.1:{d}", .{port});
+    defer a.free(root_arg);
+
+    const State = struct {
+        sock: *std.Io.net.Socket,
+        fn serve(self: *@This()) anyerror!void {
+            while (true) {
+                var req: [512]u8 = undefined;
+                var resp: [512]u8 = undefined;
+                const msg = self.sock.receive(io, &req) catch |err| {
+                    if (net.isPeerGone(err)) continue;
+                    return err;
+                };
+                const payload = try buildAResponse(&resp, msg.data, .{ 0, 0, 0, 0 });
+                resp[2] = 0x80; // QR=1, AA=0, RD=0
+                resp[3] = 0x02; // SERVFAIL
+                @memset(resp[6..12], 0);
+                self.sock.send(io, &msg.from, payload[0 .. payload.len - 16]) catch |err| {
+                    if (net.isPeerGone(err)) continue;
+                    return err;
+                };
+            }
+        }
+    };
+    var state: State = .{ .sock = &sock };
+    var task: ?net.Task = try std.Io.concurrent(io, State.serve, .{&state});
+    defer net.stop(&task);
+
+    const trace_res = try runQiz(&.{ "trace", "internal.test", "A", "--root", root_arg, "--retries=0", "--timeout=2000" });
+    defer freeResult(trace_res);
+    try std.testing.expectEqual(std.process.Child.Term{ .exited = 1 }, trace_res.term);
+    try std.testing.expect(std.mem.find(u8, trace_res.stdout, "Trace stopped: status SERVFAIL (1 queries)\n") != null);
+}

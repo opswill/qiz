@@ -1,0 +1,453 @@
+<div align="center">
+
+# qiz
+
+**Query in Zig.** 读音同 ***quiz***。
+
+一个基于 Zig 构建的高性能、跨平台、多协议 DNS 工具集，支持本地 DNSSEC 验证、链路诊断与基准压测。
+
+<p>
+  <code>Query</code> · <code>Verify</code> · <code>Trace</code> · <code>Whois</code> · <code>Bench</code>
+  <br />
+  <code>UDP</code> · <code>TCP</code> · <code>DoT</code> · <code>DoH/1–3</code> · <code>DoQ</code>
+</p>
+
+<p>
+  <a href="https://github.com/opswill/qiz/actions/workflows/ci.yml"><img src="https://github.com/opswill/qiz/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/opswill/qiz/releases"><img src="https://img.shields.io/github/v/release/opswill/qiz?include_prereleases&amp;label=release" alt="Release" /></a>
+  <a href="https://ziglang.org/download/"><img src="https://img.shields.io/badge/Zig-0.17.1%2B-F7A41D?logo=zig&amp;logoColor=white" alt="Zig 0.17.1+" /></a>
+</p>
+
+<p>
+  <strong>中文</strong> · <a href="README.en.md">English</a>
+</p>
+
+<p>
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#dns-查询">DNS 查询</a> ·
+  <a href="#子命令">子命令</a> ·
+  <a href="#预编译发布包">预编译发布包</a> ·
+  <a href="#从源码构建">从源码构建</a> ·
+  <a href="#测试">测试</a>
+</p>
+
+</div>
+
+---
+
+## 快速开始
+
+### 命令总览
+
+```sh
+qiz [@server] <name> [type] [class] [options]        # 默认 DNS 查询
+qiz [@server] -x <ip> [options]                      # PTR 反向查询
+qiz [@server] --file <path> [options]                # 批量查询
+qiz verify [@server] <name> [type] [class] [options] # 本地 DNSSEC 验证
+qiz trace <name> [type] [class] [options]            # 迭代追踪
+qiz whois <ip|cidr|asn|domain> [options]             # RDAP 注册信息查询
+qiz bench [@server] <name> [type] [class] [options]  # DNS 压测
+```
+
+### 常用示例
+
+```sh
+# 基础与加密传输查询
+qiz example.com
+qiz @1.1.1.1 example.com A
+qiz @8.8.8.8 example.com AAAA +short
+qiz -x 1.1.1.1 @8.8.8.8
+qiz @https://dns.google/dns-query example.com A --http2
+qiz @https://dns.adguard-dns.com/dns-query example.com A --http3
+qiz @quic://dns.adguard-dns.com example.com A --tls-server-name dns.adguard-dns.com
+
+# DNSSEC 验证、迭代追踪、RDAP 与压测
+qiz verify @1.1.1.1 example.com A
+qiz verify --iterative example.com A -v
+qiz trace example.com A
+qiz whois 8.8.8.8
+qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
+```
+
+> [!NOTE]
+> - 未指定 server 时，UDP/TCP 自动使用系统 resolver；DoT、DoH、DoQ 必须显式指定 server。
+> - `qiz -h` 显示 query 帮助；`verify`、`trace`、`whois`、`bench` 各自通过 `-h` 查看专属参数；`-V`/`--version` 仅顶层 `qiz` 支持。
+> - `verify`、`trace`、`whois`、`bench` 作为首参数时视为子命令；查询这些字面域名时加尾点（如 `qiz trace. A`）。
+
+---
+
+## DNS 查询
+
+### 查询目标
+
+`type` 默认 `A (1)`，`class` 默认 `IN (1)`。名称不区分大小写；类型可用 `TYPE<n>` 或十进制数字指定，类别可用 `CLASS<n>` 或十进制数字指定，`n` 的范围均为 `0–65535`。例如，`-t HTTPS`、`-t TYPE65` 与 `-t 65` 等价，`-c IN`、`-c CLASS1` 与 `-c 1` 等价。
+
+<details>
+<summary>查看全部内置类型名称及编号（34 种）</summary>
+
+按 TYPE 编号升序排列；此表列出 qiz 可直接解析的全部类型名称，并非全部已注册的 DNS 类型。
+
+| 类型名称 | TYPE 编号 |
+|---|---:|
+| `A` | 1 |
+| `NS` | 2 |
+| `CNAME` | 5 |
+| `SOA` | 6 |
+| `PTR` | 12 |
+| `HINFO` | 13 |
+| `MX` | 15 |
+| `TXT` | 16 |
+| `AAAA` | 28 |
+| `LOC` | 29 |
+| `SRV` | 33 |
+| `NAPTR` | 35 |
+| `CERT` | 37 |
+| `DNAME` | 39 |
+| `OPT` | 41 |
+| `DS` | 43 |
+| `SSHFP` | 44 |
+| `RRSIG` | 46 |
+| `NSEC` | 47 |
+| `DNSKEY` | 48 |
+| `NSEC3` | 50 |
+| `NSEC3PARAM` | 51 |
+| `TLSA` | 52 |
+| `SMIMEA` | 53 |
+| `CDS` | 59 |
+| `CDNSKEY` | 60 |
+| `OPENPGPKEY` | 61 |
+| `ZONEMD` | 63 |
+| `SVCB` | 64 |
+| `HTTPS` | 65 |
+| `SPF` | 99 |
+| `ANY` | 255 |
+| `URI` | 256 |
+| `CAA` | 257 |
+
+`OPT (41)` 是 EDNS 伪记录，不是普通资源记录；配置 EDNS 请使用下文的 EDNS 参数，而不是 `-t OPT`。`ANY (255)` 是查询元类型，不保证服务器返回所有记录。
+
+</details>
+
+<details>
+<summary>查看全部内置类别名称及编号（5 种）</summary>
+
+| 类别名称 | CLASS 编号 | 说明 |
+|---|---:|---|
+| `IN` | 1 | Internet，默认类别 |
+| `CS` | 2 | CSNET，已废弃 |
+| `CH` | 3 | CHAOS |
+| `HS` | 4 | Hesiod |
+| `ANY` | 255 | 任意类别（查询元类别） |
+
+未内置的类别名称需使用 `CLASS<n>` 或数字，例如 `NONE (254)` 应写为 `-c CLASS254` 或 `-c 254`，不能直接写 `-c NONE`。
+
+</details>
+
+| 参数 | 说明 |
+|---|---|
+| `@server`, `--server <server>` | 指定 DNS server（`@host`、`@host:port`、`@[::1]:53` 或 URI），可重复 |
+| `-p, --port <port>` | 覆盖 server 端口 |
+| `-t, --type <type>` | 查询类型，默认 `A`（`bench` 下可重复） |
+| `-c, --class <class>` | 查询 class，默认 `IN` |
+| `-x <ip>` | IPv4 / IPv6 PTR 反向查询 |
+| `-f, --file <path>` | 批量查询文件，每行 `name [type] [class]`（支持 `#` 注释，文件上限 1 MiB） |
+| `--idn`, `--no-idn`, `+idn`, `+noidn` | 开关 Unicode label 的 Punycode 转换（默认开启，不执行完整 IDNA2008 校验） |
+| `-h, --help` | 显示帮助 |
+| `-V, --version` | 显示版本号（仅顶层 `qiz`） |
+| `-v, --verbose` | 输出完整 header、section、EDNS、transport/TLS/HTTP 诊断与 wire hex |
+
+> [!NOTE]
+> 普通 query 中 `--file` 不能与位置 `name` 或显式 `--type`/`--class` 同时使用。
+
+### 协议、网络与多 Server 策略
+
+| 参数 | 说明 |
+|---|---|
+| `-P, --protocol <p>` | 选择协议：`udp`、`tcp`、`dot`、`doh`、`doq` |
+| `--udp`, `--tcp`, `--dot`, `--doh`, `--doq` | 协议快捷参数（同时支持 `+udp`、`+tcp`、`+dot`、`+doh`、`+doq`） |
+| `--server-strategy <first\|all\|race>` | 多 server 策略（仅普通 query），默认 `first` |
+| `-4`, `-6` | 强制 IPv4 或 IPv6 |
+| `-b, --bind <addr[#port]>` | 绑定本地源地址和可选端口 |
+| `--proxy <socks5://[user:pass@]host:port>` | 使用 SOCKS5 代理（端口必填；UDP/DoH3/DoQ 需代理支持 UDP ASSOCIATE） |
+| `--no-proxy` | 禁用代理 |
+
+**Server URI 与默认端口：**
+
+| URI | 协议 | 默认端口 |
+|---|---|---:|
+| `udp://host` | UDP | `53` |
+| `tcp://host` | TCP | `53` |
+| `tls://host` | DoT | `853` |
+| `https://host/path` | DoH | `443` |
+| `quic://host` | DoQ | `853` |
+
+**多 Server 策略：**
+
+通过重复 `@server` 或 `--server` 指定多个服务器；以下策略仅适用于普通 query。
+
+| 策略 | 执行方式与结果 | 适用场景 |
+|---|---|---|
+| `first`（默认） | 按服务器配置顺序查询，取得首个合法响应后停止，只输出该响应。超时等可恢复错误按重试配置处理后，仍失败则尝试下一台；不可恢复错误直接终止。并非只查询第一台服务器。 | 按优先级查询，备用服务器故障切换 |
+| `all` | 按配置顺序逐台查询（非并发），输出每台的响应或查询错误；单台查询失败后继续查询其余服务器，存在失败时最终返回非零退出码。`--json` 将结果放入 `responses` 数组，失败项包含 `error` 字段。 | 对比不同服务器的解析结果 |
+| `race` | 并发向多个服务器查询，只输出首个合法响应，并取消其余网络 I/O；全部失败时报告错误。支持全部 DNS 传输协议，但无法取消正在执行的系统 hostname lookup。 | 优先获取最快响应 |
+
+```sh
+qiz @1.1.1.1 @8.8.8.8 example.com A --server-strategy first
+qiz @1.1.1.1 @8.8.8.8 example.com A --server-strategy all --json
+qiz @1.1.1.1 @8.8.8.8 example.com A --server-strategy race
+```
+
+### DoH、DoT、DoQ 与 TLS
+
+| 参数 | 说明 |
+|---|---|
+| `--doh-path <path>` | DoH 路径，必须以 `/` 开头，默认 `/dns-query` |
+| `--doh-method <post\|get>` | DoH 请求方法，默认 `post` |
+| `--doh-header <name:value>` | 自定义 DoH HTTP 请求头（可重复，支持 DoH1/DoH2/DoH3 及 `bench`）；拒绝 `Host`、`Content-Length`、`Content-Type`、`Accept` 及 hop-by-hop 保留头 |
+| `--http-version <1.1\|2\|3>` | 显式指定 DoH HTTP 版本 |
+| `--http1`, `--http2`, `--http3` | DoH HTTP 版本快捷参数 |
+| `--tls-server-name <name>` | 指定 TLS SNI 与证书校验名 |
+| `--tls-ca-file <path>` | 指定自定义 CA 证书文件 |
+| `--insecure` | 跳过 TLS 证书校验（仅用于调试） |
+
+- **DoH 版本协商**：普通 query 未指定 HTTP 版本时，单次 TLS 握手通过 ALPN 提供 `h2,http/1.1`，按服务端选择自动执行 DoH2 或 DoH1；HTTP/3 不会自动探测，必须显式指定 `--http3`，QUIC 失败不回退 HTTP/2。
+- **TLS 身份校验**：TLS 参数仅限 DoT/DoH/DoQ（UDP/TCP 使用报协议冲突）。未指定 `--tls-server-name` 时，IP 目标按证书 IP SAN 校验且不发 SNI，域名目标按 DNS SAN 校验并发送 SNI；TCP TLS 与 QUIC 行为一致。
+
+### DNS 标志与 EDNS
+
+EDNS 默认开启，默认 UDP payload size 为 `1232`；遇 `BADVERS`/`FORMERR` 不会静默降级。
+
+| 参数 | 说明 |
+|---|---|
+| `--rd`, `--no-rd`, `+rd`, `+nord` | 设置或清除 RD（默认开启） |
+| `--cd`, `--no-cd`, `+cd`, `+nocd` | 设置或清除 CD |
+| `--ad`, `--no-ad`, `+ad`, `+noad` | 设置或清除 AD |
+| `--dnssec`, `+dnssec` | 设置 EDNS DO bit |
+| `--edns`, `--no-edns`, `+edns`, `+noedns` | 启用或禁用 EDNS |
+| `--bufsize <n>`, `+bufsize=N` | EDNS UDP payload size，默认 `1232` |
+| `--edns-option <code[:hex]>`, `+ednsopt=CODE[:HEX]` | 添加原始 EDNS option，可重复 |
+| `--ecs <cidr\|0>`, `--no-ecs`, `+subnet=CIDR\|0`, `+nosubnet` | 发送/禁用 EDNS Client Subnet（`0` 为 opt-out） |
+| `--cookie[=hex]`, `--no-cookie`, `+cookie[=HEX]`, `+nocookie` | 发送/禁用 DNS Cookie（省略值时自动生成） |
+| `--nsid`, `--no-nsid`, `+nsid`, `+nonsid` | 请求/禁用 NSID |
+| `--padding <n>`, `--no-padding`, `+padding=N`, `+nopadding` | 添加/禁用固定长度 EDNS padding |
+
+> [!NOTE]
+> `--no-edns` 不能与 DNSSEC、ECS、Cookie、NSID、padding、bufsize 或 raw EDNS option 同时使用。
+
+### 输出、超时与重试
+
+| 参数 | 说明 |
+|---|---|
+| `--short`, `+short` | 仅输出 answer RDATA（与 `--json` 互斥） |
+| `--json` | 输出 JSON 文档（`--server-strategy all` 或 `--file` 下单条失败写入 `error` 字段并最终返回非零） |
+| `-v, --verbose` | 在 human 输出后追加 header、完整 section、EDNS、TLS/DoH 诊断与 wire hex |
+| `-T, --timeout <ms>` | 单次网络超时，默认 `5000`（不含系统 hostname lookup） |
+| `--retries <n>`, `+retry=N` | 重试次数（query 默认 `2`，bench 默认 `0`） |
+| `--tcp-fallback`, `--no-tcp-fallback` | UDP 响应 `TC=1` 时自动 TCP 重试（默认开启，仅 UDP 有效） |
+
+---
+
+## 子命令
+
+### `qiz verify` — 本地 DNSSEC 链验证
+
+在本地执行完整 DNSSEC 信任链与密码学验签（内置 IANA 根信任锚，仅支持 `IN` class）。默认使用递归辅助模式（复用全部 5 种传输与 SOCKS5，自动固定 `EDNS=on, DO=1, RD=1, CD=1`）；指定 `--iterative` 时跳过递归器从根权威服务器逐级迭代验证（仅 UDP/TCP，固定 `RD=0`）。`--ecs` 仅携带在目标及 CNAME/DNAME 业务查询上，不携带在 `DS`/`DNSKEY` 信任链查询上。
+
+```sh
+qiz verify @1.1.1.1 example.com A
+qiz verify @https://1.1.1.1/dns-query example.com AAAA -v
+qiz verify @tls://1.1.1.1 dnssec-failed.org A --json
+qiz verify --iterative example.com A -v
+qiz verify --iterative --root 10.0.0.53:5353 internal.example A --no-default-anchors --trust-anchor-file bind.anchors
+qiz verify @1.1.1.1 example.com A --verify-time 2026-12-09T00:00:00Z --max-queries 32
+```
+
+| 参数 | 说明 |
+|---|---|
+| `--iterative` | 从根权威服务器直接迭代解析并验证（仅 UDP/TCP，与 `@server`/`--server`、`--port`、TLS/DoH 互斥） |
+| `--root <server>` | 配合 `--iterative` 指定自定义起始根服务器（`<ip\|host>[:port]` 或 `[ipv6]:port`），可重复 |
+| `--trust-anchor <record>` | 内联自定义 `DS` 或 `DNSKEY` 信任锚，可重复 |
+| `--trust-anchor-file <path>` | 从标准文本 `DS`/`DNSKEY`、BIND 9 `trust-anchors` 或 IANA `root-anchors.xml` 加载信任锚（上限 1 MiB），可重复 |
+| `--no-default-anchors` | 禁用内置 IANA 根信任锚（须至少提供一个自定义锚） |
+| `--verify-time <time>` | 覆盖 RRSIG 有效期验证时间（UTC ISO-8601、`YYYYMMDDHHMMSS`、Unix 秒或 `[+-]<n>[s\|m\|h\|d]`）；不影响 TLS 校验 |
+| `--max-queries <n>` | 单次验证最大 DNS 请求数（含重试与 TCP fallback），默认 `64` |
+
+**退出码：**
+
+| 退出码 | 含义 |
+|---:|---|
+| `0` | `SECURE` 或已证明未签名的 `INSECURE`（含 `SECURE + NXDOMAIN`/`NODATA`） |
+| `1` | `BOGUS`、`INDETERMINATE` 或运行时/预算错误 `ERROR` |
+| `2` | 参数非法/冲突或信任锚配置错误 |
+
+> [!NOTE]
+> 自定义信任锚按最长后缀匹配，验证失败不回退上级或根锚。支持默认 human、`-v`、`--json`；不支持 `--short`、`-V`、`--no-edns`、RD/CD/AD/DO 覆盖、`--file`、`--server-strategy all/race`。
+
+### `qiz trace` — 迭代追踪
+
+独立的 UDP/TCP 迭代查询，默认从内置 root hints 起步，可用 `--root <ip|host>[:port]`（可重复）指定自定义起始服务器。固定发送 `RD=0`，EDNS 开启时固定 `DO=1`，展示 DNSSEC 记录但不做本地密码学验签。
+
+```sh
+qiz trace example.com A
+qiz trace example.com AAAA --tcp --trace-max-queries 32
+qiz trace internal.example A --root 10.0.0.53 --root 10.0.0.54:5353
+qiz trace -x 1.1.1.1 --verbose
+```
+
+- `--trace-max-queries <n>` 默认 `64`；支持 CD/AD、EDNS、`-4/-6`、`--bind`、`--proxy`、`--timeout`、`--retries`、`-v`。
+- 无可用 glue 时回退系统 resolver 解析 NS 地址并标记；同区节点遇超时或 `FORMERR`/`SERVFAIL`/`NOTIMP`/`REFUSED` 自动切换下一个 NS；默认不跨区追踪 CNAME。
+- 收到权威 `NOERROR` 或权威 `NXDOMAIN` 时退出码 `0`，其余终止原因返回非零。
+- 不支持 `@server`/`--server`、`--port`、`--file`、`--short`、`--json`、DoT/DoH/DoQ 及 RD/DO 覆盖。
+
+### `qiz whois` — RDAP 注册信息查询
+
+通过 RDAP 查询 IPv4、IPv6、CIDR、ASN 与域名注册信息。
+
+```sh
+qiz whois 8.8.8.8
+qiz whois 2001:4860:4860::8888
+qiz whois 8.8.8.0/24
+qiz whois AS15169 --json
+qiz whois example.com -v
+qiz whois --rdap-base https://rdap.arin.net/registry/ 8.8.8.8
+```
+
+- 默认按 ARIN Bootstrap → RDAP.org → RDAP.net 顺序导航；`--rdap-base <https-url>` 可直接指定端点。
+- 默认超时 `3000` ms（可用 `--timeout` 覆盖）；支持 `-4/-6`、`--bind`、`--proxy`、`--tls-ca-file`、`--insecure`、`--idn/--no-idn`、`--json`、`-v`。
+
+### `qiz bench` — 轻量压测
+
+复用全部 DNS 传输协议执行压测，默认 `--count 1000`、`--retries 0`、`--concurrency 1`。
+
+```sh
+qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
+qiz bench @1.1.1.1 --file queries.txt --count 10000 --file-mode random --seed 7
+qiz bench @https://dns.google/dns-query example.com A --http2 --connections 4 --concurrency 100
+qiz bench @quic://dns.adguard-dns.com example.com A --connections 4 --concurrency 100
+```
+
+| 参数 | 说明 |
+|---|---|
+| `--count <n>` | 每个 server 的目标查询数，默认 `1000`（与 `--duration` 互斥） |
+| `--duration <n>[ms\|s\|m\|h]` | 按时长压测（如 `30s`、`5m`） |
+| `--concurrency <n>` | 最大在飞查询数，默认 `1` |
+| `--rate <qps>` | 全局启动限速 |
+| `--connections <n>` | 每个 server/protocol 的连接或会话池大小（UDP + `--proxy` 下不支持） |
+| `--warmup <n\|duration>` | 预热查询数或时长，不计入统计 |
+| `-f, --file <path>` | 从文件读取查询集（上限 1 MiB；与位置 `name`、`--class` 互斥；可重复 `--type` 供未写类型的文件行使用） |
+| `--file-mode <cycle\|random>` | 文件遍历模式，默认 `cycle` |
+| `--shuffle` / `--seed <n>` | 启动时打乱查询文件 / 指定随机种子 |
+| `--random-label <len>` | 每次查询追加随机最左 label（最长 63） |
+| `--progress` | 每 500 ms 向 stderr 输出实时进度、窗口 QPS 与失败数 |
+| `--fail <condition>` | 失败判定条件（可重复）：`timeout`、`network`、`rcode`、`negative`、`idmismatch`、`validation` |
+| `--json` / `--jsonl <path>` | 输出汇总 JSON / 逐查询 JSON Lines |
+
+**关键行为：**
+
+- DoH 压测默认走 HTTP/1.1 连接池；HTTP/2、HTTP/3 压测需显式指定 `--http2`/`--http3`。
+- 按下一次 `Ctrl+C`（`SIGINT`/`SIGTERM`）停止派发新请求、等待在飞请求收尾并输出已完成统计（JSON 附带 `"interrupted":true`），退出码 `130`；再次按下立即退出。
+- 延迟百分位由固定内存直方图近似计算（JSON 中标记 `percentiles_approximate`）；`qps` 统计成功响应，`attempt_qps` 统计全部尝试；零成功响应返回非零退出码。
+
+---
+
+## 预编译发布包
+
+前往 [GitHub Releases](https://github.com/opswill/qiz/releases) 下载对应平台压缩包及 `SHA256SUMS`。每个平台只发布一个 `ReleaseFast` 压缩包，文件名不带优化模式后缀。
+
+```sh
+# 校验并解压示例（以 Linux x86_64 musl 为例）
+sha256sum --ignore-missing -c SHA256SUMS
+tar -xzf qiz-linux-x86_64-musl.tar.gz
+```
+
+> [!TIP]
+> - 发布包以 `-Dcpu=baseline` 编译，默认移除调试符号，并静态链接 C 依赖；体积优先时可从源码用 `-Doptimize=small` 自行构建。
+> - Linux 下优先选择 `musl` 变体以获得零 libc 运行时依赖的全静态二进制；需要与系统 glibc / NSS 环境集成时选择 `gnu` 变体。
+
+---
+
+## 从源码构建
+
+### 环境要求
+
+- **Zig**：[0.17.1+](https://ziglang.org/download/)（优化模式：`debug`、`safe`、`fast`、`small`）
+- **系统基线**：Linux 5.10、FreeBSD 14、Windows 10（默认 GNU ABI，无需 WSL）、macOS 15
+- **C 依赖构建工具**（首次编译 BoringSSL、nghttp2、ngtcp2、nghttp3）：Git、CMake 3.24+、Ninja、Perl（构建 Windows x86 / x86_64 目标的 BoringSSL 汇编加速还需 NASM）
+
+### 构建与打包
+
+```sh
+zig build deps-fetch          # 按根目录的 deps.lock 浅拉取 C 依赖源码到 deps/src/
+zig build deps                # 构建并校验当前目标的静态 C 依赖
+zig build                     # 构建 qiz（默认 native, debug）
+zig build -Doptimize=fast     # 性能优化构建
+zig build package -Dtarget=x86_64-linux-musl -Doptimize=small
+```
+
+<details>
+<summary>更多构建命令与依赖环境变量</summary>
+
+```sh
+zig build -Dversion=0.1.0 -Dstrip=true
+zig build run -- @1.1.1.1 example.com A
+zig build deps-resolve        # 仅在有意更新依赖时运行，审查 deps.lock 的变更
+zig build deps -Dtarget=x86_64-windows-gnu
+zig build deps-fingerprint -Dtarget=x86_64-windows-gnu
+zig build deps-verify -Dtarget=x86_64-windows-gnu
+zig build -Ddeps-path=/path/to/deps/install/x86_64-linux-gnu
+zig build doctor
+zig build clean               # 删除 zig-out/ 与 .zig-cache/
+zig build clean-deps          # 删除 deps/build/ 与 deps/install/（保留 deps/src/）
+zig build clean-all           # 删除全部生成目录
+```
+
+- `deps-resolve` 将稳定 tag 或显式 ref 解析为完整提交 SHA，原子更新项目根目录的 `deps.lock`，不改动源码目录。每行格式为 `<依赖名> <提交 SHA> [版本号]`；只在选中 tag 时写入版本号，供人阅读，不参与源码检出或依赖构建指纹。用 `-Ddeps-lock=<path>` 可指定采用相同格式的替代锁文件；后续依赖和 qiz 构建须使用同一份锁。
+- `deps-fetch` 只同步锁定的提交及其子模块，不更新锁文件，也不覆盖本地修改。`deps` 只从已同步的源码构建，不隐式下载；已有安装若缺少指纹或指纹不匹配，须先运行 `zig build deps` 重新生成。
+- `deps-fingerprint` 离线输出选中目标的 64 个十六进制字符（SHA-256），覆盖锁定的提交、目标、Zig、SDK/sysroot 路径和可用的 `SDKSettings.json`、编译环境和构建配方。不要原地替换自定义 sysroot 后继续复用旧安装：请改用版本化路径或重新构建依赖。`deps-verify` 不构建、不需要源码；校验库、头文件及其构建指纹。CI 只恢复匹配精确指纹的依赖安装目录，并在使用前校验。
+- `package` 会原子生成 `releases/qiz-<platform>.tar.gz` 与 `.sha256`（归档权限归一化，支持多目标并发打包）。
+- 依赖环境变量：`QIZ_{BORINGSSL,NGHTTP2,NGTCP2,NGHTTP3}_URL`（解析和抓取时使用的镜像地址）、`QIZ_<LIB>_REF` / `QIZ_<LIB>_TAG_PATTERN`（只影响 `deps-resolve`；BoringSSL 默认 `0.*`，其余默认 `v*`）、`QIZ_DEPS_JOBS`（CMake 并行度）、`ZIG_SYSROOT`（或 `-Dsysroot=<path>`）。
+
+</details>
+
+### 支持目标
+
+| 平台 | `-Dtarget` | 打包平台名（`<platform>`） | 说明 |
+|---|---|---|---|
+| **Linux** | `x86_64-linux-gnu` | `linux-x86_64-gnu` | x86_64，动态链接 glibc |
+| **Linux** | `x86_64-linux-musl` | `linux-x86_64-musl` | x86_64，全静态二进制（musl） |
+| **Linux** | `aarch64-linux-gnu` | `linux-aarch64-gnu` | ARM64，动态链接 glibc |
+| **Linux** | `aarch64-linux-musl` | `linux-aarch64-musl` | ARM64，全静态二进制（musl） |
+| **Linux** | `riscv64-linux-gnu` | `linux-riscv64-gnu` | RISC-V 64，动态链接 glibc |
+| **Linux** | `riscv64-linux-musl` | `linux-riscv64-musl` | RISC-V 64，全静态二进制（musl） |
+| **Linux** | `arm-linux-gnueabihf` | `linux-arm-gnueabihf` | 32 位 ARM hard-float，动态链接 glibc |
+| **Linux** | `arm-linux-musleabihf` | `linux-arm-musleabihf` | 32 位 ARM hard-float，全静态二进制（musl） |
+| **Linux** | `x86-linux-gnu` | `linux-x86-gnu` | x86（32 位），动态链接 glibc |
+| **Linux** | `x86-linux-musl` | `linux-x86-musl` | x86（32 位），全静态二进制（musl） |
+| **FreeBSD** | `x86_64-freebsd` | `freebsd-x86_64` | x86_64（FreeBSD 14+） |
+| **FreeBSD** | `aarch64-freebsd` | `freebsd-aarch64` | ARM64（FreeBSD 14+） |
+| **Windows** | `x86_64-windows-gnu` | `windows-x86_64` | x86_64（GNU ABI） |
+| **Windows** | `aarch64-windows-gnu` | `windows-aarch64` | ARM64（GNU ABI） |
+| **Windows** | `x86-windows-gnu` | `windows-x86` | x86 32 位（GNU ABI） |
+| **macOS** | `x86_64-macos` | `macos-x86_64` | Intel（需 macOS SDK/sysroot） |
+| **macOS** | `aarch64-macos` | `macos-aarch64` | Apple Silicon（需 macOS SDK/sysroot） |
+
+---
+
+## 测试
+
+```sh
+zig build format                      # 格式化源码
+zig build format -Dfmt-check=true     # 仅检查格式
+zig build test                        # 模块测试 + 源码架构边界检查（离线）
+zig build test -Dtest-filter=cli      # 按子串过滤（可重复，支持所有套件）
+zig build test-integration            # 本地二进制 CLI / DoT / DoH1-3 / DoQ / verify 集成测试（离线）
+zig build test-build                  # 宿主机离线构建系统回归（需 Git/CMake/Ninja）
+zig build test-network                # 公网全协议、子命令与 verify canary（需公网）
+zig build test-all                    # 运行全部 4 个测试套件
+```
+
+所有测试套件由监督运行器执行，支持可重复 `-Dtest-filter=<子串>` 与 `-Dtest-timeout=<秒数>`（默认 `300`），超时或异常退出时自动回收残留子进程。
+
+**CI 覆盖范围：** CI 在 Linux x86_64（GNU/musl）、Windows x86_64（GNU）和 macOS ARM64 上运行完整的 `zig build test-all`，包括公网 canary。发布包还覆盖 32 位、FreeBSD、RISC-V 等目标，但提供构建产物不代表该目标已通过原生测试。
+
+**发布包验证：** 发布包使用锁定版本的依赖构建；可原生运行的目标还会对归档中的二进制执行版本和帮助命令检查。所有压缩包通过 SHA-256 校验后才发布，并提供 `SHA256SUMS` 供下载后校验；发布附件 `DEPENDENCIES` 记录依赖的锁定提交，便于追溯。流水线实现详见 [CI 工作流](.github/workflows/ci.yml)和[发布工作流](.github/workflows/release.yml)。
