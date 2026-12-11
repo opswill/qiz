@@ -1,0 +1,340 @@
+// CLI option conflict and range validation.
+const std = @import("std");
+const Options = @import("../options.zig").Options;
+const dns = @import("../dns/wire.zig");
+const idn = @import("../dns/idn.zig");
+const diagnostic = @import("diagnostic.zig");
+
+pub const Diagnostic = diagnostic.Diagnostic;
+
+pub fn options(opts: *const Options) !void {
+    return optionsWithDiagnostic(opts, null);
+}
+
+pub fn optionsWithDiagnostic(opts: *const Options, diag: ?*Diagnostic) !void {
+    if (opts.version and opts.command != .query) {
+        return fail(diag, error.UnsupportedFeature, "'-V/--version' is only supported on top-level 'qiz'", .{});
+    }
+    if (opts.short_requested and opts.json_requested) {
+        return fail(diag, error.OutputConflict, "'--short' cannot be combined with '--json'", .{});
+    }
+
+    switch (opts.command) {
+        .rdap => return validateRdap(opts, diag),
+        .verify => try validateVerify(opts, diag),
+        .trace => try validateTrace(opts, diag),
+        .bench => try validateBench(opts, diag),
+        .query => try validateQuery(opts, diag),
+    }
+
+    if (opts.timeout_ms == 0) return fail(diag, error.InvalidTimeout, "--timeout must be greater than 0", .{});
+    if (opts.port_override == 0) return fail(diag, error.InvalidPort, "--port must be between 1 and 65535", .{});
+    for (opts.servers.items) |server| {
+        if (server.port == 0) return fail(diag, error.InvalidPort, "server '{s}' port must be between 1 and 65535", .{server.original});
+    }
+    if (opts.name == null and opts.query_file == null and !opts.help and !opts.version) {
+        return fail(diag, error.MissingName, "missing query name (or specify --file <path>)", .{});
+    }
+    if (opts.udp_size == 0) return fail(diag, error.InvalidBufsize, "--bufsize must be greater than 0", .{});
+    if (opts.name) |name| {
+        if (idn.hasNonAscii(name)) {
+            if (!opts.idn_enabled) return fail(diag, error.UnsupportedFeature, "non-ASCII domain '{s}' requires IDN (remove --no-idn)", .{name});
+            if (!std.unicode.utf8ValidateSlice(name)) return fail(diag, error.InvalidIdnName, "domain name is not valid UTF-8", .{});
+        }
+    }
+    if (opts.ecs != null and opts.qclass != 1) {
+        return fail(diag, error.EcsClassConflict, "--ecs is only supported with IN class", .{});
+    }
+    if (!opts.edns and (opts.dnssec_ok or opts.ecs != null or opts.cookie != null or opts.nsid or opts.padding != null or opts.udp_size_set or opts.raw_edns_options.items.len != 0)) {
+        return fail(diag, error.EdnsConflict, "--no-edns cannot be combined with DNSSEC, ECS, Cookie, NSID, padding, bufsize, or raw EDNS options", .{});
+    }
+    if (opts.padding) |padding| {
+        if (padding > opts.udp_size) return fail(diag, error.PaddingTooLarge, "--padding ({d}) exceeds --bufsize ({d})", .{ padding, opts.udp_size });
+    }
+    if (opts.proxy) |proxy| {
+        if (proxy.port == 0) return fail(diag, error.InvalidProxy, "proxy port must be between 1 and 65535", .{});
+    }
+    if (opts.protocol == .doh) {
+        for (opts.servers.items) |server| {
+            if (!validRequestTarget(server.doh_path)) {
+                return fail(diag, error.InvalidDohPath, "DoH path '{s}' must start with '/' and contain no whitespace or '#'", .{server.doh_path});
+            }
+        }
+    }
+    if (opts.tls_ca_file) |path| {
+        if (path.len == 0) return fail(diag, error.InvalidTlsCaFile, "--tls-ca-file path cannot be empty", .{});
+    }
+    if (opts.tls_server_name) |sni| {
+        if (sni.len == 0) return fail(diag, error.InvalidTlsServerName, "--tls-server-name cannot be empty", .{});
+    }
+    if (opts.protocol != .doh and (opts.doh_path_set or opts.doh_method_set or opts.http_version_set or opts.doh_headers.items.len != 0)) {
+        return fail(diag, error.ProtocolConflict, "DoH options (--doh-path, --doh-method, --doh-header, --http-version) cannot be used with protocol '{s}'", .{@tagName(opts.protocol)});
+    }
+    if (opts.tls_options_set and (opts.protocol == .udp or opts.protocol == .tcp)) {
+        return fail(diag, error.ProtocolConflict, "TLS options (--tls-server-name, --tls-ca-file, --insecure) are only valid for DoT, DoH, or DoQ (not '{s}')", .{@tagName(opts.protocol)});
+    }
+    if (opts.tcp_fallback_set and opts.protocol != .udp) {
+        return fail(diag, error.ProtocolConflict, "--tcp-fallback/--no-tcp-fallback is only valid for UDP (not '{s}')", .{@tagName(opts.protocol)});
+    }
+    if (opts.protocol != .udp and opts.protocol != .tcp and opts.servers.items.len == 0) {
+        return fail(diag, error.MissingServer, "protocol '{s}' requires an explicit @server", .{@tagName(opts.protocol)});
+    }
+}
+
+fn validateQuery(opts: *const Options, diag: ?*Diagnostic) !void {
+    if (opts.rdap_base != null) return fail(diag, error.UnsupportedFeature, "--rdap-base is only supported by 'qiz whois'", .{});
+    if (opts.trace_roots.items.len != 0) return fail(diag, error.UnsupportedFeature, "--root is only supported by 'qiz trace' and 'qiz verify --iterative'", .{});
+    if (opts.trace_max_queries_set) return fail(diag, error.UnsupportedFeature, "--trace-max-queries is only supported by 'qiz trace'", .{});
+    if (opts.verify_options_set) return fail(diag, error.UnsupportedFeature, "DNSSEC verification options are only supported by 'qiz verify'", .{});
+    if (opts.bench_options_set) return fail(diag, error.UnsupportedFeature, "benchmark options are only supported by 'qiz bench'", .{});
+    if (opts.query_file != null and (opts.name != null or opts.qtype_explicit or opts.qclass_explicit)) {
+        return fail(diag, error.QueryFileConflict, "--file cannot be combined with a positional name, --type, or --class", .{});
+    }
+}
+
+fn validateVerify(opts: *const Options, diag: ?*Diagnostic) !void {
+    if (opts.short_requested) return fail(diag, error.OutputConflict, "verify does not support '--short' or '+short'", .{});
+    if (opts.query_file != null) return fail(diag, error.UnsupportedFeature, "verify does not support '--file'", .{});
+    if (opts.rdap_base != null) return fail(diag, error.UnsupportedFeature, "verify does not support '--rdap-base'", .{});
+    if (opts.trace_max_queries_set) {
+        return fail(diag, error.UnsupportedFeature, "verify does not support '--trace-max-queries'; use '--max-queries' instead", .{});
+    }
+    if (opts.bench_options_set) return fail(diag, error.UnsupportedFeature, "verify does not support benchmark options", .{});
+    if (opts.verify_iterative) {
+        if (opts.servers.items.len != 0) {
+            return fail(diag, error.UnsupportedFeature, "verify --iterative does not accept @server/--server; use --root <server> instead", .{});
+        }
+        if (opts.port_override != null) {
+            return fail(diag, error.UnsupportedFeature, "verify --iterative does not support --port", .{});
+        }
+        if (opts.server_strategy_set) {
+            return fail(diag, error.UnsupportedFeature, "verify --iterative does not support --server-strategy", .{});
+        }
+        if (opts.protocol != .udp and opts.protocol != .tcp) {
+            return fail(diag, error.ProtocolConflict, "verify --iterative only supports UDP or TCP (not '{s}')", .{@tagName(opts.protocol)});
+        }
+        if (opts.tls_options_set or opts.doh_path_set or opts.doh_method_set or opts.http_version_set or opts.doh_headers.items.len != 0) {
+            return fail(diag, error.ProtocolConflict, "verify --iterative does not support TLS or DoH options", .{});
+        }
+        try validateRoots(opts, diag);
+    } else {
+        if (opts.trace_roots.items.len != 0) {
+            return fail(diag, error.UnsupportedFeature, "--root requires --iterative in 'qiz verify'", .{});
+        }
+        if (opts.server_strategy != .first) {
+            return fail(diag, error.UnsupportedFeature, "verify only supports --server-strategy first (not '{s}')", .{@tagName(opts.server_strategy)});
+        }
+    }
+    if (opts.qclass != 1) {
+        return fail(diag, error.UnsupportedFeature, "verify only supports IN class", .{});
+    }
+    if (!opts.edns) {
+        return fail(diag, error.UnsupportedFeature, "verify requires EDNS with DO=1; --no-edns is not supported", .{});
+    }
+    if (opts.dns_flags_set) {
+        return fail(diag, error.UnsupportedFeature, "verify manages RD, CD, AD, and DO automatically; DNS flag overrides (--rd/--cd/--ad/--dnssec) are not supported", .{});
+    }
+    if (opts.verify_max_queries == 0) {
+        return fail(diag, error.InvalidCount, "--max-queries must be greater than 0", .{});
+    }
+    if (opts.verify_no_default_anchors and opts.verify_trust_anchors.items.len == 0 and opts.verify_trust_anchor_files.items.len == 0) {
+        return fail(diag, error.MissingTrustAnchors, "--no-default-anchors requires at least one --trust-anchor or --trust-anchor-file", .{});
+    }
+    for (opts.verify_trust_anchors.items) |rec| {
+        if (std.mem.trim(u8, rec, " \t\r\n").len == 0) {
+            return fail(diag, error.InvalidTrustAnchor, "--trust-anchor record cannot be empty", .{});
+        }
+    }
+    for (opts.verify_trust_anchor_files.items) |path| {
+        if (path.len == 0) {
+            return fail(diag, error.InvalidTrustAnchorFile, "--trust-anchor-file path cannot be empty", .{});
+        }
+    }
+    if (opts.verify_time) |vt| {
+        if (!isValidVerifyTimeSyntax(vt)) {
+            return fail(diag, error.InvalidVerifyTime, "invalid --verify-time '{s}' (expected UTC ISO-8601, YYYYMMDDHHMMSS, Unix seconds, or [+-]<n>[s|m|h|d])", .{vt});
+        }
+    }
+}
+
+fn validateTrace(opts: *const Options, diag: ?*Diagnostic) !void {
+    if (opts.servers.items.len != 0) return fail(diag, error.UnsupportedFeature, "trace does not accept @server/--server; use --root <server> instead", .{});
+    if (opts.port_override != null) return fail(diag, error.UnsupportedFeature, "trace does not support --port", .{});
+    if (opts.server_strategy_set) return fail(diag, error.UnsupportedFeature, "trace does not support --server-strategy", .{});
+    if (opts.query_file != null) return fail(diag, error.UnsupportedFeature, "trace does not support --file", .{});
+    if (opts.rdap_base != null) return fail(diag, error.UnsupportedFeature, "trace does not support --rdap-base", .{});
+    if (opts.verify_options_set) return fail(diag, error.UnsupportedFeature, "trace does not support verify options", .{});
+    if (opts.bench_options_set) return fail(diag, error.UnsupportedFeature, "trace does not support benchmark options", .{});
+    if (opts.json_requested or opts.short_requested) {
+        return fail(diag, error.OutputConflict, "trace does not support '--json' or '--short'", .{});
+    }
+    if (opts.protocol != .udp and opts.protocol != .tcp) {
+        return fail(diag, error.ProtocolConflict, "trace only supports UDP or TCP (not '{s}')", .{@tagName(opts.protocol)});
+    }
+    if (opts.tls_options_set or opts.doh_path_set or opts.doh_method_set or opts.http_version_set or opts.doh_headers.items.len != 0) {
+        return fail(diag, error.ProtocolConflict, "trace does not support TLS or DoH options", .{});
+    }
+    if (opts.trace_fixed_flags_set) {
+        return fail(diag, error.UnsupportedFeature, "trace fixes RD=0 and DO=1; --rd/--no-rd/--dnssec cannot override them", .{});
+    }
+    if (opts.trace_max_queries == 0) return fail(diag, error.InvalidCount, "--trace-max-queries must be greater than 0", .{});
+    try validateRoots(opts, diag);
+}
+
+fn validateRoots(opts: *const Options, diag: ?*Diagnostic) !void {
+    for (opts.trace_roots.items) |root| {
+        if (root.port == 0) return fail(diag, error.InvalidPort, "root server '{s}' port must be between 1 and 65535", .{root.original});
+        if (idn.hasNonAscii(root.host)) {
+            if (!opts.idn_enabled) return fail(diag, error.UnsupportedFeature, "non-ASCII root server '{s}' requires IDN (remove --no-idn)", .{root.host});
+            if (!std.unicode.utf8ValidateSlice(root.host)) return fail(diag, error.InvalidIdnName, "root server name is not valid UTF-8", .{});
+        }
+    }
+    if (opts.trace_roots.items.len != 0 and opts.address_family != .any) {
+        var any_compatible = false;
+        for (opts.trace_roots.items) |root| {
+            const parsed = dns.ip_literal.parse(root.host) catch {
+                any_compatible = true;
+                break;
+            };
+            const matches = switch (parsed) {
+                .ip4 => opts.address_family == .ipv4,
+                .ip6 => opts.address_family == .ipv6,
+            };
+            if (matches) {
+                any_compatible = true;
+                break;
+            }
+        }
+        if (!any_compatible) {
+            return fail(diag, error.AddressFamilyConflict, "--root addresses do not match requested IP address family", .{});
+        }
+    }
+}
+
+fn validateBench(opts: *const Options, diag: ?*Diagnostic) !void {
+    if (opts.short_requested) return fail(diag, error.OutputConflict, "bench does not support '--short'", .{});
+    if (opts.verbose) return fail(diag, error.UnsupportedFeature, "bench does not support '--verbose'", .{});
+    if (opts.rdap_base != null) return fail(diag, error.UnsupportedFeature, "bench does not support '--rdap-base'", .{});
+    if (opts.trace_roots.items.len != 0) return fail(diag, error.UnsupportedFeature, "bench does not support '--root'", .{});
+    if (opts.trace_max_queries_set) return fail(diag, error.UnsupportedFeature, "bench does not support '--trace-max-queries'", .{});
+    if (opts.verify_options_set) return fail(diag, error.UnsupportedFeature, "bench does not support verify options", .{});
+    if (opts.server_strategy_set) return fail(diag, error.UnsupportedFeature, "bench runs every server and does not support '--server-strategy'", .{});
+    if (opts.bench_count == 0) return fail(diag, error.InvalidCount, "--count must be greater than 0", .{});
+    if (opts.bench_duration_ms == 0) return fail(diag, error.InvalidDuration, "--duration must be greater than 0", .{});
+    if (opts.bench_count_set and opts.bench_duration_ms != null) {
+        return fail(diag, error.BenchCountDurationConflict, "--count cannot be combined with --duration", .{});
+    }
+    if (opts.bench_warmup_duration_ms == 0) return fail(diag, error.InvalidDuration, "--warmup duration must be greater than 0", .{});
+    if (opts.bench_rate == 0) return fail(diag, error.InvalidRate, "--rate must be greater than 0", .{});
+    if (opts.bench_connections == 0) return fail(diag, error.InvalidConnections, "--connections must be greater than 0", .{});
+    if (opts.bench_connections != null and opts.proxy != null and opts.protocol == .udp) {
+        return fail(diag, error.UnsupportedFeature, "UDP bench with --proxy does not support --connections", .{});
+    }
+    if (opts.bench_concurrency == 0) return fail(diag, error.InvalidCount, "--concurrency must be greater than 0", .{});
+    if (opts.bench_random_label_len > 63) return fail(diag, error.InvalidRandomLabelLength, "--random-label length cannot exceed 63", .{});
+    if (opts.query_file != null and (opts.name != null or opts.qclass_explicit)) {
+        return fail(diag, error.BenchFileConflict, "bench --file cannot be combined with a positional name or --class", .{});
+    }
+    if (opts.query_file == null and (opts.bench_file_mode_set or opts.bench_shuffle or opts.bench_seed != null)) {
+        return fail(diag, error.UnsupportedFeature, "--file-mode, --shuffle, and --seed require --file", .{});
+    }
+}
+
+fn validateRdap(opts: *const Options, diag: ?*Diagnostic) !void {
+    if (opts.name == null and !opts.help and !opts.version) {
+        return fail(diag, error.MissingName, "missing RDAP target (<ip|cidr|asn|domain>)", .{});
+    }
+    if (opts.short_requested) return fail(diag, error.UnsupportedFeature, "whois does not support '--short'", .{});
+    if (opts.retries_set) return fail(diag, error.UnsupportedFeature, "whois does not support '--retries'", .{});
+    if (opts.servers.items.len != 0 or opts.protocol_set or opts.server_strategy_set) {
+        return fail(diag, error.UnsupportedFeature, "whois does not support DNS @server, protocol, or --server-strategy options", .{});
+    }
+    if (opts.dns_target_options_set) return fail(diag, error.UnsupportedFeature, "whois does not support DNS target options (-x, --type, --class, --port, --file)", .{});
+    if (opts.dns_flags_set or opts.edns_options_set or opts.tcp_fallback_set) {
+        return fail(diag, error.UnsupportedFeature, "whois does not support DNS flags, EDNS, or --tcp-fallback options", .{});
+    }
+    if (opts.trace_roots.items.len != 0 or opts.trace_max_queries_set or opts.verify_options_set or opts.bench_options_set) {
+        return fail(diag, error.UnsupportedFeature, "whois does not support trace, verify, or benchmark options", .{});
+    }
+    if (opts.doh_path_set or opts.doh_method_set or opts.http_version_set or opts.doh_headers.items.len != 0 or opts.tls_server_name != null) {
+        return fail(diag, error.ProtocolConflict, "whois does not support DoH options or --tls-server-name", .{});
+    }
+    if (opts.timeout_ms == 0) return fail(diag, error.InvalidTimeout, "--timeout must be greater than 0", .{});
+    if (opts.tls_ca_file) |path| {
+        if (path.len == 0) return fail(diag, error.InvalidTlsCaFile, "--tls-ca-file path cannot be empty", .{});
+    }
+    if (opts.rdap_base) |base| {
+        if (!validRdapBaseUrl(base)) return fail(diag, error.InvalidRdapBase, "--rdap-base '{s}' must be a valid https:// URL", .{base});
+    }
+    if (opts.name) |name| {
+        if (idn.hasNonAscii(name)) {
+            if (!opts.idn_enabled) return fail(diag, error.UnsupportedFeature, "non-ASCII domain '{s}' requires IDN (remove --no-idn)", .{name});
+            if (!std.unicode.utf8ValidateSlice(name)) return fail(diag, error.InvalidIdnName, "domain name is not valid UTF-8", .{});
+        }
+    }
+}
+
+fn fail(diag: ?*Diagnostic, err: anyerror, comptime fmt: []const u8, args: anytype) anyerror {
+    if (diag) |d| d.set(fmt, args);
+    return err;
+}
+
+fn validRdapBaseUrl(url: []const u8) bool {
+    const prefix = "https://";
+    if (!std.mem.startsWith(u8, url, prefix) or hasUnsafeHttpByte(url)) return false;
+    const rest = url[prefix.len..];
+    const authority_end = std.mem.findAny(u8, rest, "/?") orelse rest.len;
+    const authority = rest[0..authority_end];
+    if (authority.len == 0 or std.mem.findScalar(u8, authority, '@') != null) return false;
+    if (authority[0] == '[') {
+        const close = std.mem.findScalar(u8, authority, ']') orelse return false;
+        if (close <= 1) return false;
+        if (close + 1 < authority.len) {
+            if (authority[close + 1] != ':') return false;
+            const port = std.fmt.parseInt(u16, authority[close + 2 ..], 10) catch return false;
+            if (port == 0) return false;
+        }
+        return true;
+    }
+    if (std.mem.findScalarLast(u8, authority, ':')) |colon| {
+        if (colon == 0 or std.mem.findScalar(u8, authority, ':') != colon) return false;
+        const port = std.fmt.parseInt(u16, authority[colon + 1 ..], 10) catch return false;
+        if (port == 0) return false;
+    }
+    return true;
+}
+
+fn validRequestTarget(path: []const u8) bool {
+    return path.len != 0 and path[0] == '/' and !hasUnsafeHttpByte(path);
+}
+
+fn hasUnsafeHttpByte(text: []const u8) bool {
+    for (text) |c| if (c <= ' ' or c >= 0x7f or c == '#') return true;
+    return false;
+}
+
+fn isValidVerifyTimeSyntax(text: []const u8) bool {
+    if (text.len == 0) return false;
+    if (text[0] == '+' or text[0] == '-') {
+        if (text.len < 3) return false;
+        switch (text[text.len - 1]) {
+            's', 'm', 'h', 'd' => {},
+            else => return false,
+        }
+        for (text[1 .. text.len - 1]) |c| if (!std.ascii.isDigit(c)) return false;
+        _ = std.fmt.parseInt(i64, text[1 .. text.len - 1], 10) catch return false;
+        return true;
+    }
+    if (std.mem.findScalar(u8, text, 'T') != null or std.mem.findScalar(u8, text, 't') != null) {
+        if (text.len < 20) return false;
+        if (text[4] != '-' or text[7] != '-' or text[13] != ':' or text[16] != ':') return false;
+        const tz = text[19..];
+        const tz_ok = std.mem.eql(u8, tz, "Z") or std.mem.eql(u8, tz, "z") or
+            (tz.len == 6 and (tz[0] == '+' or tz[0] == '-') and tz[3] == ':');
+        if (!tz_ok) return false;
+        return std.ascii.isDigit(text[0]) and std.ascii.isDigit(text[18]);
+    }
+    for (text) |c| if (!std.ascii.isDigit(c)) return false;
+    _ = std.fmt.parseInt(i64, text, 10) catch return false;
+    return true;
+}
