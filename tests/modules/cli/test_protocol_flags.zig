@@ -14,7 +14,7 @@ test "protocol selectors share normalization" {
     try expectProtocol(&.{ "@1.1.1.1", "example.com", "-P", "udp" }, .udp, 53);
     try expectProtocol(&.{ "@1.1.1.1", "example.com", "--protocol", "tcp" }, .tcp, 53);
     try expectProtocol(&.{ "@1.1.1.1", "example.com", "--protocol=dot" }, .dot, 853);
-    try expectProtocol(&.{ "@dns.google", "example.com", "+doh" }, .doh, 443);
+    try expectProtocol(&.{ "@dns.google", "example.com", "--doh" }, .doh, 443);
     try expectProtocol(&.{ "@1.1.1.1", "example.com", "--doq" }, .doq, 853);
 }
 
@@ -35,10 +35,10 @@ test "http version flags imply doh and validate" {
     try std.testing.expectEqual(qiz.options.HttpVersion.http1, http1.http_version);
     try qiz.validate.options(&http1);
 
-    var hidden_http10 = try qiz.cli.parse(std.testing.allocator, &.{ "@https://dns.google/dns-query", "--http-version=1.0", "example.com" });
-    defer hidden_http10.deinit(std.testing.allocator);
-    try std.testing.expectEqual(qiz.options.HttpVersion.http1, hidden_http10.http_version);
-    try std.testing.expect(hidden_http10.http_version_set);
+    var short_http1 = try qiz.cli.parse(std.testing.allocator, &.{ "@https://dns.google/dns-query", "--http-version=1", "example.com" });
+    defer short_http1.deinit(std.testing.allocator);
+    try std.testing.expectEqual(qiz.options.HttpVersion.http1, short_http1.http_version);
+    try std.testing.expect(short_http1.http_version_set);
 
     var explicit_http11 = try qiz.cli.parse(std.testing.allocator, &.{ "@https://dns.google/dns-query", "--http-version=1.1", "example.com" });
     defer explicit_http11.deinit(std.testing.allocator);
@@ -60,6 +60,24 @@ test "http version flags imply doh and validate" {
     var http3_get = try qiz.cli.parse(std.testing.allocator, &.{ "@https://dns.google/dns-query", "--http-version=3", "--doh-method=get", "example.com" });
     defer http3_get.deinit(std.testing.allocator);
     try qiz.validate.options(&http3_get);
+
+    var doh_path_implies = try qiz.cli.parse(std.testing.allocator, &.{ "@dns.google", "--doh-path=/custom", "example.com" });
+    defer doh_path_implies.deinit(std.testing.allocator);
+    try std.testing.expectEqual(qiz.options.Protocol.doh, doh_path_implies.protocol);
+    try std.testing.expectEqual(@as(u16, 443), doh_path_implies.servers.items[0].port);
+    try qiz.validate.options(&doh_path_implies);
+
+    var doh_method_implies = try qiz.cli.parse(std.testing.allocator, &.{ "@dns.google", "--doh-method=get", "example.com" });
+    defer doh_method_implies.deinit(std.testing.allocator);
+    try std.testing.expectEqual(qiz.options.Protocol.doh, doh_method_implies.protocol);
+    try std.testing.expectEqual(@as(u16, 443), doh_method_implies.servers.items[0].port);
+    try qiz.validate.options(&doh_method_implies);
+
+    var doh_header_implies = try qiz.cli.parse(std.testing.allocator, &.{ "@dns.google", "--doh-header", "X-Test: 1", "example.com" });
+    defer doh_header_implies.deinit(std.testing.allocator);
+    try std.testing.expectEqual(qiz.options.Protocol.doh, doh_header_implies.protocol);
+    try std.testing.expectEqual(@as(u16, 443), doh_header_implies.servers.items[0].port);
+    try qiz.validate.options(&doh_header_implies);
 }
 
 test "http version flags conflict outside doh" {
@@ -72,7 +90,7 @@ test "http version flags conflict outside doh" {
     try std.testing.expectError(error.MissingServer, qiz.validate.options(&missing));
 
     try std.testing.expectError(error.UnknownHttpVersion, qiz.cli.parse(std.testing.allocator, &.{ "--http-version=4", "example.com" }));
-    try std.testing.expectError(error.UnknownHttpVersion, qiz.cli.parse(std.testing.allocator, &.{ "--http-version=1", "example.com" }));
+    try std.testing.expectError(error.UnknownHttpVersion, qiz.cli.parse(std.testing.allocator, &.{ "--http-version=1.0", "example.com" }));
 }
 
 test "encrypted transports require explicit server" {

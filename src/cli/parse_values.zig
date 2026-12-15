@@ -45,110 +45,9 @@ pub fn appendDohHeader(allocator: std.mem.Allocator, opts: *Options, raw: []cons
     });
 }
 
-pub fn parsePlus(allocator: std.mem.Allocator, text: []const u8, opts: *Options) !void {
-    if (std.mem.eql(u8, text, "short")) {
-        opts.short_requested = true;
-        opts.output = .short;
-    } else if (std.mem.eql(u8, text, "idn")) {
-        opts.idn_enabled = true;
-    } else if (std.mem.eql(u8, text, "noidn")) {
-        opts.idn_enabled = false;
-    } else if (std.mem.eql(u8, text, "dnssec")) {
-        opts.dnssec_ok = true;
-        opts.dns_flags_set = true;
-        opts.trace_fixed_flags_set = true;
-    } else if (std.mem.eql(u8, text, "nord")) {
-        opts.rd = false;
-        opts.dns_flags_set = true;
-        opts.trace_fixed_flags_set = true;
-    } else if (std.mem.eql(u8, text, "rd")) {
-        opts.rd = true;
-        opts.dns_flags_set = true;
-        opts.trace_fixed_flags_set = true;
-    } else if (std.mem.eql(u8, text, "nocd")) {
-        opts.cd = false;
-        opts.dns_flags_set = true;
-    } else if (std.mem.eql(u8, text, "cd")) {
-        opts.cd = true;
-        opts.dns_flags_set = true;
-    } else if (std.mem.eql(u8, text, "noad")) {
-        opts.ad = false;
-        opts.dns_flags_set = true;
-    } else if (std.mem.eql(u8, text, "ad")) {
-        opts.ad = true;
-        opts.dns_flags_set = true;
-    } else if (std.mem.eql(u8, text, "tcp")) {
-        try setProtocol(opts, .tcp);
-    } else if (std.mem.eql(u8, text, "udp")) {
-        try setProtocol(opts, .udp);
-    } else if (std.mem.eql(u8, text, "dot")) {
-        try setProtocol(opts, .dot);
-    } else if (std.mem.eql(u8, text, "doh")) {
-        try setProtocol(opts, .doh);
-    } else if (std.mem.eql(u8, text, "doq")) {
-        try setProtocol(opts, .doq);
-    } else if (std.mem.eql(u8, text, "edns")) {
-        opts.edns = true;
-        opts.edns_options_set = true;
-    } else if (std.mem.eql(u8, text, "noedns")) {
-        opts.edns = false;
-        opts.edns_options_set = true;
-    } else if (std.mem.startsWith(u8, text, "retry=")) {
-        opts.retries = try std.fmt.parseInt(u8, text["retry=".len..], 10);
-        opts.retries_set = true;
-    } else if (std.mem.startsWith(u8, text, "bufsize=")) {
-        opts.udp_size = try std.fmt.parseInt(u16, text["bufsize=".len..], 10);
-        opts.udp_size_set = true;
-        opts.edns_options_set = true;
-    } else if (std.mem.startsWith(u8, text, "ednsopt=")) {
-        try appendRawEdnsOption(allocator, opts, text["ednsopt=".len..]);
-        opts.edns_options_set = true;
-    } else if (std.mem.startsWith(u8, text, "subnet=")) {
-        opts.ecs = text["subnet=".len..];
-        opts.edns_options_set = true;
-    } else if (std.mem.eql(u8, text, "nosubnet")) {
-        opts.ecs = null;
-        opts.edns_options_set = true;
-    } else if (std.mem.eql(u8, text, "cookie")) {
-        opts.cookie = "";
-        opts.edns_options_set = true;
-    } else if (std.mem.startsWith(u8, text, "cookie=")) {
-        opts.cookie = text["cookie=".len..];
-        opts.edns_options_set = true;
-    } else if (std.mem.eql(u8, text, "nocookie")) {
-        opts.cookie = null;
-        opts.edns_options_set = true;
-    } else if (std.mem.eql(u8, text, "nsid")) {
-        opts.nsid = true;
-        opts.edns_options_set = true;
-    } else if (std.mem.eql(u8, text, "nonsid")) {
-        opts.nsid = false;
-        opts.edns_options_set = true;
-    } else if (std.mem.startsWith(u8, text, "padding=")) {
-        opts.padding = try parsePadding(text["padding=".len..]);
-        opts.edns_options_set = true;
-    } else if (std.mem.eql(u8, text, "nopadding")) {
-        opts.padding = null;
-        opts.edns_options_set = true;
-    } else {
-        return error.UnknownPlusOption;
-    }
-}
-
 pub fn parsePadding(text: []const u8) !usize {
     if (text.len == 0) return error.InvalidPadding;
     return std.fmt.parseInt(usize, text, 10) catch error.InvalidPadding;
-}
-
-/// Only consume a space-separated token after `--cookie` when it is valid hex of
-/// RFC 7873 client/server cookie length (16 or 32..80 even hex chars), so domain
-/// names like `mail.example.com` are never mistaken for cookies.
-pub fn looksLikeCookieValue(text: []const u8) bool {
-    if (text.len % 2 != 0 or text.len > 80 or (text.len != 16 and text.len < 32)) return false;
-    for (text) |ch| {
-        if (!std.ascii.isHex(ch)) return false;
-    }
-    return true;
 }
 
 pub fn setQueryType(allocator: std.mem.Allocator, opts: *Options, text: []const u8) !void {
@@ -182,28 +81,49 @@ pub fn parseBind(opts: *Options, text: []const u8) !void {
     if (text.len == 0) return error.InvalidBindAddress;
     var addr = text;
     var port: u16 = 0;
-    if (std.mem.findScalarLast(u8, text, '#')) |sep| {
+    if (text[0] == '[') {
+        const end = std.mem.findScalar(u8, text, ']') orelse return error.InvalidBindAddress;
+        addr = text[1..end];
+        const parsed = dns.ip_literal.parse(addr) catch return error.InvalidBindAddress;
+        if (parsed != .ip6) return error.InvalidBindAddress;
+        if (end + 1 < text.len) {
+            if (text[end + 1] != ':') return error.InvalidBindAddress;
+            port = parseStrictPort(text[end + 2 ..]) orelse return error.InvalidBindAddress;
+        }
+    } else if (std.mem.findScalarLast(u8, text, '#')) |sep| {
         addr = text[0..sep];
-        port = std.fmt.parseInt(u16, text[sep + 1 ..], 10) catch return error.InvalidBindAddress;
+        port = parseStrictPort(text[sep + 1 ..]) orelse return error.InvalidBindAddress;
+        if (addr.len == 0) return error.InvalidBindAddress;
+        _ = dns.ip_literal.parse(addr) catch return error.InvalidBindAddress;
+    } else if (std.mem.findScalarLast(u8, text, ':')) |colon| {
+        if (std.mem.findScalar(u8, text, ':') == colon) {
+            addr = text[0..colon];
+            port = parseStrictPort(text[colon + 1 ..]) orelse return error.InvalidBindAddress;
+            const parsed = dns.ip_literal.parse(addr) catch return error.InvalidBindAddress;
+            if (parsed != .ip4) return error.InvalidBindAddress;
+        } else {
+            const parsed = dns.ip_literal.parse(addr) catch return error.InvalidBindAddress;
+            if (parsed != .ip6) return error.InvalidBindAddress;
+        }
+    } else {
+        _ = dns.ip_literal.parse(addr) catch return error.InvalidBindAddress;
     }
-    if (addr.len == 0) return error.InvalidBindAddress;
-    _ = dns.ip_literal.parse(addr) catch return error.InvalidBindAddress;
     opts.bind_addr = addr;
     opts.bind_port = port;
 }
 
 pub fn addFailCondition(opts: *Options, text: []const u8) !void {
-    if (std.mem.eql(u8, text, "timeout")) {
+    if (std.ascii.eqlIgnoreCase(text, "timeout")) {
         opts.fail_timeout = true;
-    } else if (std.mem.eql(u8, text, "network")) {
+    } else if (std.ascii.eqlIgnoreCase(text, "network")) {
         opts.fail_network = true;
-    } else if (std.mem.eql(u8, text, "rcode")) {
+    } else if (std.ascii.eqlIgnoreCase(text, "rcode")) {
         opts.fail_rcode = true;
-    } else if (std.mem.eql(u8, text, "negative")) {
+    } else if (std.ascii.eqlIgnoreCase(text, "negative")) {
         opts.fail_negative = true;
-    } else if (std.mem.eql(u8, text, "idmismatch")) {
+    } else if (std.ascii.eqlIgnoreCase(text, "idmismatch")) {
         opts.fail_idmismatch = true;
-    } else if (std.mem.eql(u8, text, "validation")) {
+    } else if (std.ascii.eqlIgnoreCase(text, "validation")) {
         opts.fail_validation = true;
     } else {
         return error.UnknownFailCondition;
@@ -295,7 +215,7 @@ pub fn parseDohMethod(text: []const u8) !options_mod.DohMethod {
 }
 
 pub fn parseHttpVersion(text: []const u8) !options_mod.HttpVersion {
-    if (std.mem.eql(u8, text, "1.0") or std.mem.eql(u8, text, "1.1")) return .http1;
+    if (std.mem.eql(u8, text, "1") or std.mem.eql(u8, text, "1.1")) return .http1;
     if (std.mem.eql(u8, text, "2")) return .http2;
     if (std.mem.eql(u8, text, "3")) return .http3;
     return error.UnknownHttpVersion;

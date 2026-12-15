@@ -106,7 +106,7 @@ test "bench udp multi-in-flight honors bufsize above 4096" {
     try server.init();
     defer server.deinit();
 
-    const text = try runBench(&server, &.{ "--count", "4", "--concurrency", "2", "--timeout", "2000", "+bufsize=5000" });
+    const text = try runBench(&server, &.{ "--count", "4", "--concurrency", "2", "--timeout", "2000", "--bufsize=5000" });
     defer std.testing.allocator.free(text);
 
     try std.testing.expect(std.mem.find(u8, text, "Requests:    4") != null);

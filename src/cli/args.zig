@@ -32,7 +32,6 @@ fn parseInner(
     errdefer opts.deinit(allocator);
     var positionals: [3][]const u8 = undefined;
     var pos_len: usize = 0;
-    var proxy_disabled = false;
     var end_of_options = false;
 
     var i: usize = 0;
@@ -83,11 +82,11 @@ fn parseInner(
             opts.verbose = true;
             continue;
         }
-        if (std.mem.eql(u8, arg, "-4")) {
+        if (std.mem.eql(u8, arg, "-4") or std.mem.eql(u8, arg, "--ipv4")) {
             opts.address_family = .ipv4;
             continue;
         }
-        if (std.mem.eql(u8, arg, "-6")) {
+        if (std.mem.eql(u8, arg, "-6") or std.mem.eql(u8, arg, "--ipv6")) {
             opts.address_family = .ipv6;
             continue;
         }
@@ -114,17 +113,10 @@ fn parseInner(
             try parse_values.appendServer(allocator, &opts, arg[1..], opts.port_override);
             continue;
         }
-        if (std.mem.startsWith(u8, arg, "+")) {
-            try parse_values.parsePlus(allocator, arg[1..], &opts);
-            continue;
-        }
 
-        if (std.mem.eql(u8, arg, "-x")) {
-            i += 1;
-            if (i >= args.len) return error.MissingOptionValue;
-            failing_value.* = args[i];
+        if (try optionValue(args, &i, "--reverse", "-x", failing_value)) |val| {
             if (opts.qtype_explicit and opts.qtype != 12) return error.ReverseTypeConflict;
-            const rev = try parse_values.reverseName(allocator, args[i]);
+            const rev = try parse_values.reverseName(allocator, val);
             opts.setOwnedName(allocator, rev);
             opts.reverse = true;
             opts.qtype = 12;
@@ -244,7 +236,6 @@ fn parseInner(
         }
         if (std.mem.eql(u8, arg, "--no-proxy")) {
             opts.proxy = null;
-            proxy_disabled = true;
             continue;
         }
         if (try optionValue(args, &i, "--server-strategy", null, failing_value)) |val| {
@@ -256,15 +247,18 @@ fn parseInner(
             opts.doh_path = val;
             opts.doh_path_set = true;
             for (opts.servers.items) |*server| server.doh_path = val;
+            try parse_values.implyDoh(&opts);
             continue;
         }
         if (try optionValue(args, &i, "--doh-method", null, failing_value)) |val| {
             opts.doh_method = try parse_values.parseDohMethod(val);
             opts.doh_method_set = true;
+            try parse_values.implyDoh(&opts);
             continue;
         }
         if (try optionValue(args, &i, "--doh-header", null, failing_value)) |val| {
             try parse_values.appendDohHeader(allocator, &opts, val);
+            try parse_values.implyDoh(&opts);
             continue;
         }
         if (try optionValue(args, &i, "--http-version", null, failing_value)) |val| {
@@ -349,6 +343,12 @@ fn parseInner(
             opts.trace_fixed_flags_set = true;
             continue;
         }
+        if (std.mem.eql(u8, arg, "--no-dnssec")) {
+            opts.dnssec_ok = false;
+            opts.dns_flags_set = true;
+            opts.trace_fixed_flags_set = true;
+            continue;
+        }
         if (try optionValue(args, &i, "--edns-option", null, failing_value)) |val| {
             try parse_values.appendRawEdnsOption(allocator, &opts, val);
             opts.edns_options_set = true;
@@ -373,10 +373,6 @@ fn parseInner(
         if (std.mem.eql(u8, arg, "--cookie")) {
             opts.cookie = "";
             opts.edns_options_set = true;
-            if (i + 1 < args.len and parse_values.looksLikeCookieValue(args[i + 1])) {
-                i += 1;
-                opts.cookie = args[i];
-            }
             continue;
         }
         if (std.mem.startsWith(u8, arg, "--cookie=")) {
@@ -411,7 +407,14 @@ fn parseInner(
         }
         if (std.mem.eql(u8, arg, "--short")) {
             opts.short_requested = true;
+            opts.short_option_set = true;
             opts.output = .short;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--no-short")) {
+            opts.short_requested = false;
+            opts.short_option_set = true;
+            if (opts.output == .short) opts.output = .human;
             continue;
         }
         if (std.mem.eql(u8, arg, "--json")) {
@@ -424,7 +427,8 @@ fn parseInner(
             continue;
         }
         if (try optionValue(args, &i, "--timeout", "-T", failing_value)) |val| {
-            opts.timeout_ms = try std.fmt.parseInt(u32, val, 10);
+            const ms = try parse_values.parseDurationMs(val);
+            opts.timeout_ms = std.math.cast(u32, ms) orelse return error.Overflow;
             opts.timeout_set = true;
             continue;
         }
@@ -499,8 +503,6 @@ fn parseInner(
         try pushPositional(&positionals, &pos_len, arg);
     }
 
-    if (proxy_disabled) opts.proxy = null;
-
     if (opts.command == .rdap) {
         if (pos_len > 0) opts.setBorrowedName(allocator, positionals[0]);
         if (pos_len > 1) {
@@ -538,7 +540,6 @@ fn formatParseDiagnostic(diag: *Diagnostic, err: anyerror, token: []const u8, va
     const subject = value orelse token;
     switch (err) {
         error.UnknownOption => diag.set("unrecognized option '{s}'", .{token}),
-        error.UnknownPlusOption => diag.set("unrecognized plus-option '{s}'", .{token}),
         error.MissingOptionValue => diag.set("option '{s}' requires a value", .{token}),
         error.ProtocolConflict => diag.set("'{s}' conflicts with already selected protocol '{s}'", .{ subject, @tagName(protocol) }),
         error.InvalidServer => diag.set("invalid server specification '{s}'", .{subject}),
@@ -557,12 +558,12 @@ fn formatParseDiagnostic(diag: *Diagnostic, err: anyerror, token: []const u8, va
         error.UnknownFailCondition => diag.set("unknown fail condition '{s}' (expected timeout, network, rcode, negative, idmismatch, or validation)", .{subject}),
         error.UnknownType => diag.set("unknown DNS query type '{s}'", .{subject}),
         error.UnknownClass => diag.set("unknown DNS query class '{s}'", .{subject}),
-        error.InvalidAddress => diag.set("invalid IP address '{s}' for -x", .{subject}),
-        error.InvalidBindAddress => diag.set("invalid bind address '{s}' (expected addr[#port])", .{subject}),
+        error.InvalidAddress => diag.set("invalid IP address '{s}' for -x/--reverse", .{subject}),
+        error.InvalidBindAddress => diag.set("invalid bind address '{s}' (expected addr[#port], ipv4:port, or [ipv6]:port)", .{subject}),
         error.InvalidEdnsOption => diag.set("invalid EDNS option '{s}' (expected code[:hex])", .{subject}),
         error.InvalidPadding => diag.set("invalid EDNS padding '{s}'", .{subject}),
         error.InvalidDuration => diag.set("invalid duration '{s}' (expected <n>[ms|s|m|h])", .{subject}),
-        error.ReverseTypeConflict => diag.set("-x reverse lookup requires PTR type", .{}),
+        error.ReverseTypeConflict => diag.set("-x/--reverse lookup requires PTR type", .{}),
         error.TooManyPositionals => diag.set("unexpected extra positional argument '{s}'", .{token}),
         error.InvalidCharacter, error.Overflow => if (value) |v|
             diag.set("invalid numeric value '{s}' for '{s}'", .{ v, token })

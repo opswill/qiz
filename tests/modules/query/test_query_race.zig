@@ -99,7 +99,7 @@ test "tcp race cancels the slower request" {
     var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer stderr.deinit();
     const started = std.Io.Clock.Timestamp.now(std.testing.io, .awake);
-    try std.testing.expectEqual(@as(u8, 0), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ slow_arg, fast_arg, "+tcp", "example.com", "--server-strategy=race", "--retries=0", "--timeout=3000" }, &stdout.writer, &stderr.writer));
+    try std.testing.expectEqual(@as(u8, 0), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ slow_arg, fast_arg, "--tcp", "example.com", "--server-strategy=race", "--retries=0", "--timeout=3000" }, &stdout.writer, &stderr.writer));
     const elapsed_ms = started.durationTo(std.Io.Clock.Timestamp.now(std.testing.io, .awake)).raw.toMilliseconds();
     try std.testing.expect(elapsed_ms < 1500);
 }

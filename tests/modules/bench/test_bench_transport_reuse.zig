@@ -42,7 +42,7 @@ test "TCP mux retires connections that close during large queued writes" {
     defer server.deinit();
     const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
     defer std.testing.allocator.free(server_arg);
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "example.com", "+tcp", "--count=8", "--concurrency=4", "--connections=1", "--bufsize=65535", "--padding=65491", "--timeout=200", "--json" });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "example.com", "--tcp", "--count=8", "--concurrency=4", "--connections=1", "--bufsize=65535", "--padding=65491", "--timeout=200", "--json" });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
     var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
@@ -63,7 +63,7 @@ test "bench tcp mux sends a maximum DNS stream frame" {
 
     const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
     defer std.testing.allocator.free(server_arg);
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "example.com", "+tcp", "--count=1", "--concurrency=2", "--bufsize=65535", "--padding=65491", "--timeout=500" });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "example.com", "--tcp", "--count=1", "--concurrency=2", "--bufsize=65535", "--padding=65491", "--timeout=500" });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
 
@@ -80,7 +80,7 @@ test "bench tcp mux receives a maximum DNS stream frame" {
 
     const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
     defer std.testing.allocator.free(server_arg);
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "example.com", "+tcp", "--count=1", "--concurrency=2", "--timeout=500" });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "example.com", "--tcp", "--count=1", "--concurrency=2", "--timeout=500" });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
 
@@ -99,7 +99,7 @@ test "bench tcp default connections reuse a single stream" {
     const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
     defer std.testing.allocator.free(server_arg);
 
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "example.com", "+tcp", "--count", "2", "--timeout", "200", "--fail", "network" });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "example.com", "--tcp", "--count", "2", "--timeout", "200", "--fail", "network" });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
 
@@ -118,7 +118,7 @@ test "bench tcp connections round robin serial pool" {
     const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
     defer std.testing.allocator.free(server_arg);
 
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "example.com", "+tcp", "--connections", "2", "--count", "2", "--timeout", "200", "--fail", "network" });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "example.com", "--tcp", "--connections", "2", "--count", "2", "--timeout", "200", "--fail", "network" });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
 
@@ -137,7 +137,7 @@ test "bench tcp connections are leased across parallel workers" {
     const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
     defer std.testing.allocator.free(server_arg);
 
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "example.com", "+tcp", "--connections", "1", "--concurrency", "2", "--count", "2", "--timeout", "500", "--fail", "network" });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "example.com", "--tcp", "--connections", "1", "--concurrency", "2", "--count", "2", "--timeout", "500", "--fail", "network" });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
 
@@ -156,7 +156,7 @@ test "bench tcp mux records a closed connection without aborting" {
     const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
     defer std.testing.allocator.free(server_arg);
 
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "example.com", "+tcp", "--count", "2", "--concurrency", "2", "--timeout", "500" });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "example.com", "--tcp", "--count", "2", "--concurrency", "2", "--timeout", "500" });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
 
@@ -179,7 +179,7 @@ test "bench tcp mux records preconnect failures per server" {
     defer std.testing.allocator.free(closed_arg);
 
     // Windows TCP retries SYN after loopback RST for ~2s before reporting WSAECONNREFUSED.
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", good_arg, closed_arg, "example.com", "+tcp", "--count", "2", "--concurrency", "2", "--timeout", "5000" });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", good_arg, closed_arg, "example.com", "--tcp", "--count", "2", "--concurrency", "2", "--timeout", "5000" });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
 
@@ -205,7 +205,7 @@ test "bench cookie state is shared per server" {
     const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
     defer std.testing.allocator.free(server_arg);
 
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "example.com", "+tcp", "--cookie", "--connections", "1", "--count", "2", "--timeout", "500", "--fail", "network" });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "example.com", "--tcp", "--cookie", "--connections", "1", "--count", "2", "--timeout", "500", "--fail", "network" });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
 
@@ -228,7 +228,7 @@ test "bench warmup reuses connection and cookie state" {
     const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
     defer std.testing.allocator.free(server_arg);
 
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "example.com", "+tcp", "--cookie", "--connections", "1", "--warmup", "1", "--count", "1", "--timeout", "500", "--fail", "network" });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "example.com", "--tcp", "--cookie", "--connections", "1", "--warmup", "1", "--count", "1", "--timeout", "500", "--fail", "network" });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
 
@@ -247,7 +247,7 @@ test "bench records badcookie extended rcode" {
     const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
     defer std.testing.allocator.free(server_arg);
 
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "example.com", "+tcp", "--cookie", "--connections", "1", "--count", "1", "--timeout", "500", "--json" });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "example.com", "--tcp", "--cookie", "--connections", "1", "--count", "1", "--timeout", "500", "--json" });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
 
@@ -271,7 +271,7 @@ test "bench jsonl names badvers extended rcode" {
     defer file.deinit();
     const path = file.path;
 
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "example.com", "+tcp", "--count", "1", "--timeout", "500", "--jsonl", path });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "example.com", "--tcp", "--count", "1", "--timeout", "500", "--jsonl", path });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
 
@@ -294,7 +294,7 @@ test "bench jsonl keeps unknown extended rcode number" {
     defer file.deinit();
     const path = file.path;
 
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "example.com", "+tcp", "--count", "1", "--timeout", "500", "--jsonl", path });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "example.com", "--tcp", "--count", "1", "--timeout", "500", "--jsonl", path });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
 
@@ -314,7 +314,7 @@ test "bench summary records badvers extended rcode" {
     const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
     defer std.testing.allocator.free(server_arg);
 
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "example.com", "+tcp", "--count", "1", "--timeout", "500", "--json" });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "example.com", "--tcp", "--count", "1", "--timeout", "500", "--json" });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
 

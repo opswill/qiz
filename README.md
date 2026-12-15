@@ -55,7 +55,7 @@ qiz bench [@server] <name> [type] [class] [options]  # DNS 压测
 # 基础与加密传输查询
 qiz example.com
 qiz @1.1.1.1 example.com A
-qiz @8.8.8.8 example.com AAAA +short
+qiz @8.8.8.8 example.com AAAA --short
 qiz -x 1.1.1.1 @8.8.8.8
 qiz @https://dns.google/dns-query example.com A --http2
 qiz @https://dns.adguard-dns.com/dns-query example.com A --http3
@@ -149,9 +149,9 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 | `-p, --port <port>` | 覆盖 server 端口 |
 | `-t, --type <type>` | 查询类型，默认 `A`（`bench` 下可重复） |
 | `-c, --class <class>` | 查询 class，默认 `IN` |
-| `-x <ip>` | IPv4 / IPv6 PTR 反向查询 |
+| `-x, --reverse <ip>` | IPv4 / IPv6 PTR 反向查询 |
 | `-f, --file <path>` | 批量查询文件，每行 `name [type] [class]`（支持 `#` 注释，文件上限 1 MiB） |
-| `--idn`, `--no-idn`, `+idn`, `+noidn` | 开关 Unicode label 的 Punycode 转换（默认开启，不执行完整 IDNA2008 校验） |
+| `--idn`, `--no-idn` | 开关 Unicode label 的 Punycode 转换（默认开启，不执行完整 IDNA2008 校验） |
 | `-h, --help` | 显示帮助 |
 | `-V, --version` | 显示版本号（仅顶层 `qiz`） |
 | `-v, --verbose` | 输出完整 header、section、EDNS、transport/TLS/HTTP 诊断与 wire hex |
@@ -164,10 +164,10 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 | 参数 | 说明 |
 |---|---|
 | `-P, --protocol <p>` | 选择协议：`udp`、`tcp`、`dot`、`doh`、`doq` |
-| `--udp`, `--tcp`, `--dot`, `--doh`, `--doq` | 协议快捷参数（同时支持 `+udp`、`+tcp`、`+dot`、`+doh`、`+doq`） |
+| `--udp`, `--tcp`, `--dot`, `--doh`, `--doq` | 协议快捷参数 |
 | `--server-strategy <first\|all\|race>` | 多 server 策略（仅普通 query），默认 `first` |
-| `-4`, `-6` | 强制 IPv4 或 IPv6 |
-| `-b, --bind <addr[#port]>` | 绑定本地源地址和可选端口 |
+| `-4, --ipv4`, `-6, --ipv6` | 强制 IPv4 或 IPv6 |
+| `-b, --bind <addr>` | 绑定本地源地址和可选端口（支持 `addr[#port]`、`ipv4:port`、`[ipv6]:port`） |
 | `--proxy <socks5://[user:pass@]host:port>` | 使用 SOCKS5 代理（端口必填；UDP/DoH3/DoQ 需代理支持 UDP ASSOCIATE） |
 | `--no-proxy` | 禁用代理 |
 
@@ -201,11 +201,11 @@ qiz @1.1.1.1 @8.8.8.8 example.com A --server-strategy race
 
 | 参数 | 说明 |
 |---|---|
-| `--doh-path <path>` | DoH 路径，必须以 `/` 开头，默认 `/dns-query` |
-| `--doh-method <post\|get>` | DoH 请求方法，默认 `post` |
-| `--doh-header <name:value>` | 自定义 DoH HTTP 请求头（可重复，支持 DoH1/DoH2/DoH3 及 `bench`）；拒绝 `Host`、`Content-Length`、`Content-Type`、`Accept` 及 hop-by-hop 保留头 |
-| `--http-version <1.1\|2\|3>` | 显式指定 DoH HTTP 版本 |
-| `--http1`, `--http2`, `--http3` | DoH HTTP 版本快捷参数 |
+| `--doh-path <path>` | DoH 路径，必须以 `/` 开头，默认 `/dns-query`（未指定协议时隐式启用 `--doh`） |
+| `--doh-method <post\|get>` | DoH 请求方法，默认 `post`（未指定协议时隐式启用 `--doh`） |
+| `--doh-header <name:value>` | 自定义 DoH HTTP 请求头（可重复，支持 DoH1/DoH2/DoH3 及 `bench`，未指定协议时隐式启用 `--doh`）；拒绝 `Host`、`Content-Length`、`Content-Type`、`Accept` 及 hop-by-hop 保留头 |
+| `--http-version <1.1\|2\|3>` | 显式指定 DoH HTTP 版本（`1` 等价于 `1.1`；未指定协议时隐式启用 `--doh`） |
+| `--http1`, `--http2`, `--http3` | DoH HTTP/1.1、HTTP/2、HTTP/3 快捷参数（未指定协议时隐式启用 `--doh`） |
 | `--tls-server-name <name>` | 指定 TLS SNI 与证书校验名 |
 | `--tls-ca-file <path>` | 指定自定义 CA 证书文件 |
 | `--insecure` | 跳过 TLS 证书校验（仅用于调试） |
@@ -219,17 +219,17 @@ EDNS 默认开启，默认 UDP payload size 为 `1232`；遇 `BADVERS`/`FORMERR`
 
 | 参数 | 说明 |
 |---|---|
-| `--rd`, `--no-rd`, `+rd`, `+nord` | 设置或清除 RD（默认开启） |
-| `--cd`, `--no-cd`, `+cd`, `+nocd` | 设置或清除 CD |
-| `--ad`, `--no-ad`, `+ad`, `+noad` | 设置或清除 AD |
-| `--dnssec`, `+dnssec` | 设置 EDNS DO bit |
-| `--edns`, `--no-edns`, `+edns`, `+noedns` | 启用或禁用 EDNS |
-| `--bufsize <n>`, `+bufsize=N` | EDNS UDP payload size，默认 `1232` |
-| `--edns-option <code[:hex]>`, `+ednsopt=CODE[:HEX]` | 添加原始 EDNS option，可重复 |
-| `--ecs <cidr\|0>`, `--no-ecs`, `+subnet=CIDR\|0`, `+nosubnet` | 发送/禁用 EDNS Client Subnet（`0` 为 opt-out） |
-| `--cookie[=hex]`, `--no-cookie`, `+cookie[=HEX]`, `+nocookie` | 发送/禁用 DNS Cookie（省略值时自动生成） |
-| `--nsid`, `--no-nsid`, `+nsid`, `+nonsid` | 请求/禁用 NSID |
-| `--padding <n>`, `--no-padding`, `+padding=N`, `+nopadding` | 添加/禁用固定长度 EDNS padding |
+| `--rd`, `--no-rd` | 设置或清除 RD（默认开启） |
+| `--cd`, `--no-cd` | 设置或清除 CD |
+| `--ad`, `--no-ad` | 设置或清除 AD |
+| `--dnssec`, `--no-dnssec` | 设置或清除 EDNS DO bit |
+| `--edns`, `--no-edns` | 启用或禁用 EDNS |
+| `--bufsize <n>` | EDNS UDP payload size，默认 `1232` |
+| `--edns-option <code[:hex]>` | 添加原始 EDNS option，可重复 |
+| `--ecs <cidr\|0>`, `--no-ecs` | 发送/禁用 EDNS Client Subnet（`0` 为 opt-out） |
+| `--cookie[=hex]`, `--no-cookie` | 发送/禁用 DNS Cookie（省略值时自动生成；传值须使用 `--cookie=<hex>`） |
+| `--nsid`, `--no-nsid` | 请求/禁用 NSID |
+| `--padding <n>`, `--no-padding` | 添加/禁用固定长度 EDNS padding |
 
 > [!NOTE]
 > `--no-edns` 不能与 DNSSEC、ECS、Cookie、NSID、padding、bufsize 或 raw EDNS option 同时使用。
@@ -238,12 +238,12 @@ EDNS 默认开启，默认 UDP payload size 为 `1232`；遇 `BADVERS`/`FORMERR`
 
 | 参数 | 说明 |
 |---|---|
-| `--short`, `+short` | 仅输出 answer RDATA（与 `--json` 互斥；永不着色） |
+| `--short`, `--no-short` | 仅输出 answer RDATA（与 `--json` 互斥；永不着色） |
 | `--json` | 输出 JSON 文档（`--server-strategy all` 或 `--file` 下单条失败写入 `error` 字段并最终返回非零；永不着色） |
 | `--color <auto\|always\|never>` | 控制所有子命令的终端着色（默认 `auto`：`stdout`/`stderr` 独立检测 TTY，遵循非空 `NO_COLOR` 与 `TERM=dumb`） |
 | `-v, --verbose` | 在 human 输出后追加 header、完整 section、EDNS、TLS/DoH 诊断与 wire hex |
-| `-T, --timeout <ms>` | 单次网络超时，默认 `5000`（不含系统 hostname lookup） |
-| `--retries <n>`, `+retry=N` | 重试次数（query 默认 `2`，bench 默认 `0`） |
+| `-T, --timeout <ms\|duration>` | 单次网络超时，支持纯毫秒或 `<n>[ms\|s\|m\|h]`，默认 `5000ms`（不含系统 hostname lookup） |
+| `--retries <n>` | 重试次数（query 默认 `2`，bench 默认 `0`） |
 | `--tcp-fallback`, `--no-tcp-fallback` | UDP 响应 `TC=1` 时自动 TCP 重试（默认开启，仅 UDP 有效） |
 
 ---

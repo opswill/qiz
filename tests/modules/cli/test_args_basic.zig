@@ -12,8 +12,8 @@ const sendAll = fake_dns.sendAll;
 const net = fake_dns.net;
 const io = std.testing.io;
 
-test "parse dig-like server name type and short output" {
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "@1.1.1.1", "example.com", "AAAA", "+short" });
+test "parse server name type and short output" {
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "@1.1.1.1", "example.com", "AAAA", "--short" });
     defer opts.deinit(std.testing.allocator);
 
     try std.testing.expectEqualStrings("1.1.1.1", opts.servers.items[0].host);
@@ -68,10 +68,6 @@ test "whois command parses target and rejects dns routing options" {
     defer retries.deinit(std.testing.allocator);
     try std.testing.expectError(error.UnsupportedFeature, qiz.validate.options(&retries));
 
-    var plus_retry = try qiz.cli.parse(std.testing.allocator, &.{ "whois", "8.8.8.8", "+retry=1" });
-    defer plus_retry.deinit(std.testing.allocator);
-    try std.testing.expectError(error.UnsupportedFeature, qiz.validate.options(&plus_retry));
-
     var server = try qiz.cli.parse(std.testing.allocator, &.{ "whois", "@1.1.1.1", "8.8.8.8" });
     defer server.deinit(std.testing.allocator);
     try std.testing.expectError(error.UnsupportedFeature, qiz.validate.options(&server));
@@ -101,6 +97,11 @@ test "reverse IPv4 becomes PTR query name" {
 
     try std.testing.expectEqual(@as(u16, 12), opts.qtype);
     try std.testing.expectEqualStrings("4.3.2.1.in-addr.arpa.", opts.name.?);
+
+    var long_opts = try qiz.cli.parse(std.testing.allocator, &.{"--reverse=1.2.3.4"});
+    defer long_opts.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(u16, 12), long_opts.qtype);
+    try std.testing.expectEqualStrings("4.3.2.1.in-addr.arpa.", long_opts.name.?);
 }
 
 test "reverse IPv6 becomes PTR query name" {
@@ -147,7 +148,7 @@ test "explicit port overrides uri port" {
 }
 
 test "long protocol and flag aliases match cli design" {
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "--tcp", "-4", "--no-rd", "--cd", "+noad", "+edns", "+retry=4", "--bufsize", "1400", "example.com" });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "--tcp", "--ipv4", "--no-rd", "--cd", "--no-ad", "--dnssec", "--no-dnssec", "--edns", "--retries", "4", "--bufsize", "1400", "--short", "--no-short", "example.com" });
     defer opts.deinit(std.testing.allocator);
 
     try std.testing.expectEqual(qiz.options.Protocol.tcp, opts.protocol);
@@ -155,9 +156,16 @@ test "long protocol and flag aliases match cli design" {
     try std.testing.expect(!opts.rd);
     try std.testing.expect(opts.cd);
     try std.testing.expect(!opts.ad);
+    try std.testing.expect(!opts.dnssec_ok);
     try std.testing.expect(opts.edns);
+    try std.testing.expectEqual(qiz.options.OutputMode.human, opts.output);
+    try std.testing.expect(!opts.short_requested);
     try std.testing.expectEqual(@as(u8, 4), opts.retries);
     try std.testing.expectEqual(@as(u16, 1400), opts.udp_size);
+
+    var v6 = try qiz.cli.parse(std.testing.allocator, &.{ "--ipv6", "example.com" });
+    defer v6.deinit(std.testing.allocator);
+    try std.testing.expectEqual(qiz.options.AddressFamily.ipv6, v6.address_family);
 }
 
 test "generic type and class mnemonics parse" {
@@ -199,7 +207,6 @@ test "padding option parses consistently" {
 
     try std.testing.expectError(error.InvalidPadding, qiz.cli.parse(std.testing.allocator, &.{ "example.com", "--padding", "x" }));
     try std.testing.expectError(error.InvalidPadding, qiz.cli.parse(std.testing.allocator, &.{ "example.com", "--padding=" }));
-    try std.testing.expectError(error.InvalidPadding, qiz.cli.parse(std.testing.allocator, &.{ "example.com", "+padding=x" }));
 }
 
 test "doh options accept equals form" {
@@ -258,7 +265,7 @@ test "doh-header validates syntax, trims OWS, rejects reserved and non-doh usage
 
     // Non-DoH protocol, trace, and whois reject --doh-header.
     {
-        var udp = try qiz.cli.parse(std.testing.allocator, &.{ "@1.1.1.1", "example.com", "--doh-header", "X-Test: 1" });
+        var udp = try qiz.cli.parse(std.testing.allocator, &.{ "@1.1.1.1", "--udp", "example.com", "--doh-header", "X-Test: 1" });
         defer udp.deinit(std.testing.allocator);
         try std.testing.expectError(error.ProtocolConflict, qiz.validate.options(&udp));
     }
@@ -270,7 +277,7 @@ test "doh-header validates syntax, trims OWS, rejects reserved and non-doh usage
     {
         var whois = try qiz.cli.parse(std.testing.allocator, &.{ "whois", "8.8.8.8", "--doh-header", "X-Test: 1" });
         defer whois.deinit(std.testing.allocator);
-        try std.testing.expectError(error.ProtocolConflict, qiz.validate.options(&whois));
+        try std.testing.expectError(error.UnsupportedFeature, qiz.validate.options(&whois));
     }
     // Bench with DoH accepts --doh-header.
     {
@@ -302,10 +309,15 @@ test "doh path must be absolute path" {
 }
 
 test "short and json conflict survives option ordering" {
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "+short", "--json", "example.com" });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "--short", "--json", "example.com" });
     defer opts.deinit(std.testing.allocator);
 
     try std.testing.expectError(error.OutputConflict, qiz.validate.options(&opts));
+
+    var cleared = try qiz.cli.parse(std.testing.allocator, &.{ "--short", "--no-short", "--json", "example.com" });
+    defer cleared.deinit(std.testing.allocator);
+    try std.testing.expectEqual(qiz.options.OutputMode.json, cleared.output);
+    try qiz.validate.options(&cleared);
 }
 
 test "raw output option was removed" {
@@ -346,13 +358,13 @@ test "query all reports failure and json includes per-server error object" {
     defer stdout.deinit();
     var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer stderr.deinit();
-    try std.testing.expectEqual(@as(u8, 1), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ oversized, "+tcp", "example.com", "--server-strategy=all" }, &stdout.writer, &stderr.writer));
+    try std.testing.expectEqual(@as(u8, 1), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ oversized, "--tcp", "example.com", "--server-strategy=all" }, &stdout.writer, &stderr.writer));
 
     var json_stdout: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer json_stdout.deinit();
     var json_stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer json_stderr.deinit();
-    try std.testing.expectEqual(@as(u8, 1), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ oversized, "+tcp", "example.com", "--server-strategy=all", "--json" }, &json_stdout.writer, &json_stderr.writer));
+    try std.testing.expectEqual(@as(u8, 1), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ oversized, "--tcp", "example.com", "--server-strategy=all", "--json" }, &json_stdout.writer, &json_stderr.writer));
     const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, json_stdout.written(), .{});
     defer parsed.deinit();
     const responses = parsed.value.object.get("responses").?.array.items;
@@ -376,7 +388,7 @@ test "verbose query is printed when execution fails before response" {
     var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer stderr.deinit();
 
-    try std.testing.expectEqual(@as(u8, 1), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ server_arg, "+tcp", "example.com", "--verbose" }, &stdout.writer, &stderr.writer));
+    try std.testing.expectEqual(@as(u8, 1), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ server_arg, "--tcp", "example.com", "--verbose" }, &stdout.writer, &stderr.writer));
     const text = try stdout.toOwnedSlice();
     defer std.testing.allocator.free(text);
     try std.testing.expect(std.mem.find(u8, text, "Wire\nQuery ") != null);
@@ -401,7 +413,7 @@ test "race server strategy validates for every DNS protocol" {
     defer udp.deinit(std.testing.allocator);
     try qiz.validate.options(&udp);
 
-    var tcp = try qiz.cli.parse(std.testing.allocator, &.{ "@192.0.2.1", "@192.0.2.2", "example.com", "+tcp", "--server-strategy=race", proxy });
+    var tcp = try qiz.cli.parse(std.testing.allocator, &.{ "@192.0.2.1", "@192.0.2.2", "example.com", "--tcp", "--server-strategy=race", proxy });
     defer tcp.deinit(std.testing.allocator);
     try qiz.validate.options(&tcp);
 
@@ -423,14 +435,11 @@ test "race server strategy validates for every DNS protocol" {
 }
 
 test "removed human section toggles are rejected" {
-    try std.testing.expectError(error.UnknownPlusOption, qiz.cli.parse(std.testing.allocator, &.{ "+answer", "example.com" }));
-    try std.testing.expectError(error.UnknownPlusOption, qiz.cli.parse(std.testing.allocator, &.{ "+noall", "example.com" }));
     try std.testing.expectError(error.UnknownOption, qiz.cli.parse(std.testing.allocator, &.{ "example.com", "--no-stats" }));
     try std.testing.expectError(error.UnknownOption, qiz.cli.parse(std.testing.allocator, &.{ "example.com", "--comments" }));
 }
 
 test "removed ttl unit toggles are rejected" {
-    try std.testing.expectError(error.UnknownPlusOption, qiz.cli.parse(std.testing.allocator, &.{ "example.com", "+ttlunits" }));
     try std.testing.expectError(error.UnknownOption, qiz.cli.parse(std.testing.allocator, &.{ "example.com", "--ttl-units" }));
 }
 
@@ -446,17 +455,13 @@ test "no edns conflicts with explicit edns tuning" {
     defer plain.deinit(std.testing.allocator);
     try qiz.validate.options(&plain);
 
-    var bufsize = try qiz.cli.parse(std.testing.allocator, &.{ "example.com", "--no-edns", "+bufsize=1232" });
+    var bufsize = try qiz.cli.parse(std.testing.allocator, &.{ "example.com", "--no-edns", "--bufsize=1232" });
     defer bufsize.deinit(std.testing.allocator);
     try std.testing.expectError(error.EdnsConflict, qiz.validate.options(&bufsize));
 }
 
-test "short conflicts with section toggles" {
-    try std.testing.expectError(error.UnknownPlusOption, qiz.cli.parse(std.testing.allocator, &.{ "+short", "+answer", "example.com" }));
-}
-
 test "doh options conflict with non-doh protocol" {
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "@1.1.1.1", "example.com", "--doh-method", "get" });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "@1.1.1.1", "--udp", "example.com", "--doh-method", "get" });
     defer opts.deinit(std.testing.allocator);
 
     try std.testing.expectError(error.ProtocolConflict, qiz.validate.options(&opts));
@@ -511,7 +516,7 @@ test "trace command parses and enforces its option contract" {
     try std.testing.expectEqual(@as(u32, 8), trace.max_queries);
     try qiz.validate.options(&trace);
 
-    var tcp_trace = try qiz.cli.parse(std.testing.allocator, &.{ "trace", "example.com", "+tcp" });
+    var tcp_trace = try qiz.cli.parse(std.testing.allocator, &.{ "trace", "example.com", "--tcp" });
     defer tcp_trace.deinit(std.testing.allocator);
     try qiz.validate.options(&tcp_trace);
 
@@ -549,7 +554,6 @@ test "trace command parses and enforces its option contract" {
     try std.testing.expectError(error.UnsupportedFeature, qiz.validate.options(&rd));
 
     try std.testing.expectError(error.UnknownOption, qiz.cli.parse(std.testing.allocator, &.{ "example.com", "--trace" }));
-    try std.testing.expectError(error.UnknownPlusOption, qiz.cli.parse(std.testing.allocator, &.{ "example.com", "+trace" }));
 }
 
 test "trace --root parses repeatable custom roots and enforces validation rules" {
@@ -665,14 +669,14 @@ test "trace referral parser extracts glue addresses" {
 }
 
 test "verbose and idn flags parse and validate names" {
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "-v", "--no-idn", "+idn", "example.com" });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "-v", "--no-idn", "--idn", "example.com" });
     defer opts.deinit(std.testing.allocator);
 
     try std.testing.expect(opts.verbose);
     try std.testing.expect(opts.idn_enabled);
     try qiz.validate.options(&opts);
 
-    var noidn = try qiz.cli.parse(std.testing.allocator, &.{ "+noidn", "example.com" });
+    var noidn = try qiz.cli.parse(std.testing.allocator, &.{ "--no-idn", "example.com" });
     defer noidn.deinit(std.testing.allocator);
     try std.testing.expect(!noidn.idn_enabled);
     try qiz.validate.options(&noidn);
@@ -681,7 +685,7 @@ test "verbose and idn flags parse and validate names" {
     defer non_ascii.deinit(std.testing.allocator);
     try qiz.validate.options(&non_ascii);
 
-    var disabled = try qiz.cli.parse(std.testing.allocator, &.{ "+noidn", "\xc3\xa9.test" });
+    var disabled = try qiz.cli.parse(std.testing.allocator, &.{ "--no-idn", "\xc3\xa9.test" });
     defer disabled.deinit(std.testing.allocator);
     try std.testing.expectError(error.UnsupportedFeature, qiz.validate.options(&disabled));
 
@@ -758,7 +762,7 @@ test "proxy accepts socks5 for all transports" {
     try std.testing.expectEqual(@as(u16, 1080), udp.proxy.?.port);
     try qiz.validate.options(&udp);
 
-    var tcp = try qiz.cli.parse(std.testing.allocator, &.{ "+tcp", "example.com", "--proxy", "socks5://user:pass@[::1]:1081" });
+    var tcp = try qiz.cli.parse(std.testing.allocator, &.{ "--tcp", "example.com", "--proxy", "socks5://user:pass@[::1]:1081" });
     defer tcp.deinit(std.testing.allocator);
     try std.testing.expectEqualStrings("::1", tcp.proxy.?.host);
     try std.testing.expectEqual(@as(u16, 1081), tcp.proxy.?.port);
@@ -786,20 +790,22 @@ test "proxy accepts socks5 for all transports" {
     defer doq.deinit(std.testing.allocator);
     try qiz.validate.options(&doq);
 
-    var disabled = try qiz.cli.parse(std.testing.allocator, &.{ "+tcp", "example.com", "--proxy=socks5://127.0.0.1:1080", "--no-proxy" });
+    var disabled = try qiz.cli.parse(std.testing.allocator, &.{ "--tcp", "example.com", "--proxy=socks5://127.0.0.1:1080", "--no-proxy" });
     defer disabled.deinit(std.testing.allocator);
     try std.testing.expect(disabled.proxy == null);
     try qiz.validate.options(&disabled);
 
-    var disabled_first = try qiz.cli.parse(std.testing.allocator, &.{ "+tcp", "example.com", "--no-proxy", "--proxy=socks5://127.0.0.1:1080" });
-    defer disabled_first.deinit(std.testing.allocator);
-    try std.testing.expect(disabled_first.proxy == null);
+    var reenabled = try qiz.cli.parse(std.testing.allocator, &.{ "--tcp", "example.com", "--no-proxy", "--proxy=socks5://127.0.0.1:1080" });
+    defer reenabled.deinit(std.testing.allocator);
+    try std.testing.expect(reenabled.proxy != null);
+    try std.testing.expectEqualStrings("127.0.0.1", reenabled.proxy.?.host);
+    try std.testing.expectEqual(@as(u16, 1080), reenabled.proxy.?.port);
 
-    try std.testing.expectError(error.InvalidProxy, qiz.cli.parse(std.testing.allocator, &.{ "+tcp", "example.com", "--proxy=socks5://user@127.0.0.1:1080" }));
+    try std.testing.expectError(error.InvalidProxy, qiz.cli.parse(std.testing.allocator, &.{ "--tcp", "example.com", "--proxy=socks5://user@127.0.0.1:1080" }));
 
     const long_credential: [256]u8 = @splat('x');
-    try std.testing.expectError(error.Socks5CredentialTooLong, qiz.cli.parse(std.testing.allocator, &.{ "+tcp", "example.com", "--proxy=socks5://" ++ long_credential ++ ":pass@127.0.0.1:1080" }));
-    try std.testing.expectError(error.Socks5CredentialTooLong, qiz.cli.parse(std.testing.allocator, &.{ "+tcp", "example.com", "--proxy=socks5://user:" ++ long_credential ++ "@127.0.0.1:1080" }));
+    try std.testing.expectError(error.Socks5CredentialTooLong, qiz.cli.parse(std.testing.allocator, &.{ "--tcp", "example.com", "--proxy=socks5://" ++ long_credential ++ ":pass@127.0.0.1:1080" }));
+    try std.testing.expectError(error.Socks5CredentialTooLong, qiz.cli.parse(std.testing.allocator, &.{ "--tcp", "example.com", "--proxy=socks5://user:" ++ long_credential ++ "@127.0.0.1:1080" }));
 }
 
 test "tcp query can use socks5 connect proxy" {
@@ -810,7 +816,7 @@ test "tcp query can use socks5 connect proxy" {
     const proxy_arg = try std.testing.allocator.print("socks5://127.0.0.1:{d}", .{proxy.port});
     defer std.testing.allocator.free(proxy_arg);
 
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "+tcp", "@example.test", "example.com", "--proxy", proxy_arg });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "--tcp", "@example.test", "example.com", "--proxy", proxy_arg });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
 
@@ -900,14 +906,14 @@ test "udp query uses local datagram server" {
     try std.testing.expectEqual(@as(u32, 1), server.queries.load(.seq_cst));
 }
 
-test "no-proxy bypasses proxy regardless of option order" {
+test "no-proxy clears an earlier proxy and connects directly" {
     var server: FakeUdpDns = .{};
     try server.init();
     defer server.deinit();
 
     const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
     defer std.testing.allocator.free(server_arg);
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ server_arg, "example.com", "--no-proxy", "--proxy=socks5://127.0.0.1:1", "--retries=0" });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ server_arg, "example.com", "--proxy=socks5://127.0.0.1:1", "--no-proxy", "--retries=0" });
     defer opts.deinit(std.testing.allocator);
     try std.testing.expect(opts.proxy == null);
     try qiz.validate.options(&opts);
@@ -942,32 +948,61 @@ test "udp query receives response larger than default stack buffer" {
     try std.testing.expectEqual(@as(u32, 1), server.queries.load(.seq_cst));
 }
 
-test "environment and output flags parse" {
-    try std.testing.expectError(error.UnknownPlusOption, qiz.cli.parse(std.testing.allocator, &.{ "example.com", "--no-proxy", "+qr" }));
+test "bind source accepts hash, ipv4 colon, and bracketed ipv6 colon syntax" {
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "-b", "127.0.0.1#0", "example.com" });
+        defer opts.deinit(std.testing.allocator);
+        try std.testing.expectEqualStrings("127.0.0.1", opts.bind_addr.?);
+        try std.testing.expectEqual(@as(u16, 0), opts.bind_port);
+        try qiz.validate.options(&opts);
+    }
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "--bind=127.0.0.1:5353", "example.com" });
+        defer opts.deinit(std.testing.allocator);
+        try std.testing.expectEqualStrings("127.0.0.1", opts.bind_addr.?);
+        try std.testing.expectEqual(@as(u16, 5353), opts.bind_port);
+    }
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "--bind=[::1]:5353", "example.com" });
+        defer opts.deinit(std.testing.allocator);
+        try std.testing.expectEqualStrings("::1", opts.bind_addr.?);
+        try std.testing.expectEqual(@as(u16, 5353), opts.bind_port);
+    }
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "--bind=::1", "example.com" });
+        defer opts.deinit(std.testing.allocator);
+        try std.testing.expectEqualStrings("::1", opts.bind_addr.?);
+        try std.testing.expectEqual(@as(u16, 0), opts.bind_port);
+    }
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "--bind=::1#5353", "example.com" });
+        defer opts.deinit(std.testing.allocator);
+        try std.testing.expectEqualStrings("::1", opts.bind_addr.?);
+        try std.testing.expectEqual(@as(u16, 5353), opts.bind_port);
+    }
+    for ([_][]const u8{ "", "127.0.0.1:", "[127.0.0.1]:53", "[::1]:", "127.0.0.1#abc", "not-an-ip:53" }) |bad| {
+        try std.testing.expectError(error.InvalidBindAddress, qiz.cli.parse(std.testing.allocator, &.{ "--bind", bad, "example.com" }));
+    }
 }
 
-test "address family is unsupported for doh path" {
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "-6", "@https://dns.google/dns-query", "example.com" });
-    defer opts.deinit(std.testing.allocator);
-
-    try qiz.validate.options(&opts);
-    try std.testing.expectEqual(qiz.options.AddressFamily.ipv6, opts.address_family);
-}
-
-test "bind source parses for udp tcp only" {
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "-b", "127.0.0.1#0", "example.com" });
-    defer opts.deinit(std.testing.allocator);
-
-    try std.testing.expectEqualStrings("127.0.0.1", opts.bind_addr.?);
-    try std.testing.expectEqual(@as(u16, 0), opts.bind_port);
-    try qiz.validate.options(&opts);
-}
-
-test "timeout must be positive" {
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "example.com", "--timeout=0" });
-    defer opts.deinit(std.testing.allocator);
-
-    try std.testing.expectError(error.InvalidTimeout, qiz.validate.options(&opts));
+test "timeout accepts bare milliseconds and duration units" {
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "example.com", "--timeout=0" });
+        defer opts.deinit(std.testing.allocator);
+        try std.testing.expectError(error.InvalidTimeout, qiz.validate.options(&opts));
+    }
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "example.com", "-T", "3s" });
+        defer opts.deinit(std.testing.allocator);
+        try std.testing.expectEqual(@as(u32, 3000), opts.timeout_ms);
+        try qiz.validate.options(&opts);
+    }
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "example.com", "--timeout=250ms" });
+        defer opts.deinit(std.testing.allocator);
+        try std.testing.expectEqual(@as(u32, 250), opts.timeout_ms);
+    }
+    try std.testing.expectError(error.InvalidDuration, qiz.cli.parse(std.testing.allocator, &.{ "example.com", "--timeout=abc" }));
 }
 
 test "bufsize must be positive" {

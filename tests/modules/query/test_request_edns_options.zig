@@ -17,7 +17,7 @@ fn buildWithAllocator(allocator: std.mem.Allocator, opts: *const qiz.options.Opt
 }
 
 test "edns options are included in query wire" {
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "example.com", "--dnssec", "--ecs=203.0.113.0/24", "--cookie=0102030405060708", "+nsid", "--padding=128", "--bufsize=1400", "--edns-option=65001:0102" });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "example.com", "--dnssec", "--ecs=203.0.113.0/24", "--cookie=0102030405060708", "--nsid", "--padding=128", "--bufsize=1400", "--edns-option=65001:0102" });
     defer opts.deinit(std.testing.allocator);
 
     const packet = try qiz.query.build(std.testing.allocator, &opts);
@@ -80,7 +80,7 @@ test "cookie optional value does not consume query name" {
     try std.testing.expectEqualStrings("example.com", auto.name.?);
     try std.testing.expectEqualStrings("", auto.cookie.?);
 
-    var explicit = try qiz.cli.parse(std.testing.allocator, &.{ "--cookie", "0102030405060708", "example.com" });
+    var explicit = try qiz.cli.parse(std.testing.allocator, &.{ "--cookie=0102030405060708", "example.com" });
     defer explicit.deinit(std.testing.allocator);
     try std.testing.expectEqualStrings("example.com", explicit.name.?);
     try std.testing.expectEqualStrings("0102030405060708", explicit.cookie.?);
@@ -93,7 +93,7 @@ test "cookie optional value does not consume query name" {
 
 test "raw edns option rejects invalid hex at cli boundary" {
     try std.testing.expectError(error.InvalidEdnsOption, qiz.cli.parse(std.testing.allocator, &.{ "example.com", "--edns-option=65001:0" }));
-    try std.testing.expectError(error.InvalidEdnsOption, qiz.cli.parse(std.testing.allocator, &.{ "example.com", "+ednsopt=65001:zz" }));
+    try std.testing.expectError(error.InvalidEdnsOption, qiz.cli.parse(std.testing.allocator, &.{ "example.com", "--edns-option=65001:zz" }));
 }
 
 test "edns option length cannot overflow wire fields" {

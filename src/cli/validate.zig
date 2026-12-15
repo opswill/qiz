@@ -93,7 +93,7 @@ fn validateQuery(opts: *const Options, diag: ?*Diagnostic) !void {
 }
 
 fn validateVerify(opts: *const Options, diag: ?*Diagnostic) !void {
-    if (opts.short_requested) return fail(diag, error.OutputConflict, "verify does not support '--short' or '+short'", .{});
+    if (opts.short_option_set) return fail(diag, error.OutputConflict, "verify does not support '--short' or '--no-short'", .{});
     if (opts.query_file != null) return fail(diag, error.UnsupportedFeature, "verify does not support '--file'", .{});
     if (opts.rdap_base != null) return fail(diag, error.UnsupportedFeature, "verify does not support '--rdap-base'", .{});
     if (opts.bench_options_set) return fail(diag, error.UnsupportedFeature, "verify does not support benchmark options", .{});
@@ -162,8 +162,8 @@ fn validateTrace(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.rdap_base != null) return fail(diag, error.UnsupportedFeature, "trace does not support --rdap-base", .{});
     if (opts.verify_options_set) return fail(diag, error.UnsupportedFeature, "trace does not support verify options", .{});
     if (opts.bench_options_set) return fail(diag, error.UnsupportedFeature, "trace does not support benchmark options", .{});
-    if (opts.short_requested) {
-        return fail(diag, error.OutputConflict, "trace does not support '--short'", .{});
+    if (opts.short_option_set) {
+        return fail(diag, error.OutputConflict, "trace does not support '--short' or '--no-short'", .{});
     }
     if (opts.protocol != .udp and opts.protocol != .tcp) {
         return fail(diag, error.ProtocolConflict, "trace only supports UDP or TCP (not '{s}')", .{@tagName(opts.protocol)});
@@ -172,7 +172,7 @@ fn validateTrace(opts: *const Options, diag: ?*Diagnostic) !void {
         return fail(diag, error.ProtocolConflict, "trace does not support TLS or DoH options", .{});
     }
     if (opts.trace_fixed_flags_set) {
-        return fail(diag, error.UnsupportedFeature, "trace fixes RD=0 and DO=1; --rd/--no-rd/--dnssec cannot override them", .{});
+        return fail(diag, error.UnsupportedFeature, "trace fixes RD=0 and DO=1; --rd/--no-rd/--dnssec/--no-dnssec cannot override them", .{});
     }
     if (opts.max_queries == 0) return fail(diag, error.InvalidCount, "--max-queries must be greater than 0", .{});
     try validateRoots(opts, diag);
@@ -209,7 +209,7 @@ fn validateRoots(opts: *const Options, diag: ?*Diagnostic) !void {
 }
 
 fn validateBench(opts: *const Options, diag: ?*Diagnostic) !void {
-    if (opts.short_requested) return fail(diag, error.OutputConflict, "bench does not support '--short'", .{});
+    if (opts.short_option_set) return fail(diag, error.OutputConflict, "bench does not support '--short' or '--no-short'", .{});
     if (opts.verbose) return fail(diag, error.UnsupportedFeature, "bench does not support '--verbose'", .{});
     if (opts.rdap_base != null) return fail(diag, error.UnsupportedFeature, "bench does not support '--rdap-base'", .{});
     if (opts.trace_roots.items.len != 0) return fail(diag, error.UnsupportedFeature, "bench does not support '--root'", .{});
@@ -241,12 +241,12 @@ fn validateRdap(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.name == null and !opts.help and !opts.version) {
         return fail(diag, error.MissingName, "missing RDAP target (<ip|cidr|asn|domain>)", .{});
     }
-    if (opts.short_requested) return fail(diag, error.UnsupportedFeature, "whois does not support '--short'", .{});
+    if (opts.short_option_set) return fail(diag, error.UnsupportedFeature, "whois does not support '--short' or '--no-short'", .{});
     if (opts.retries_set) return fail(diag, error.UnsupportedFeature, "whois does not support '--retries'", .{});
     if (opts.servers.items.len != 0 or opts.protocol_set or opts.server_strategy_set) {
         return fail(diag, error.UnsupportedFeature, "whois does not support DNS @server, protocol, or --server-strategy options", .{});
     }
-    if (opts.dns_target_options_set) return fail(diag, error.UnsupportedFeature, "whois does not support DNS target options (-x, --type, --class, --port, --file)", .{});
+    if (opts.dns_target_options_set) return fail(diag, error.UnsupportedFeature, "whois does not support DNS target options (-x/--reverse, --type, --class, --port, --file)", .{});
     if (opts.dns_flags_set or opts.edns_options_set or opts.tcp_fallback_set) {
         return fail(diag, error.UnsupportedFeature, "whois does not support DNS flags, EDNS, or --tcp-fallback options", .{});
     }

@@ -58,7 +58,7 @@ fn writeStyledHelpLine(w: *std.Io.Writer, s: Style, line: []const u8, in_not_sup
             try s.write(w, .muted, line);
             return;
         }
-        if (rest[0] == '-' or rest[0] == '+' or rest[0] == '@') {
+        if (rest[0] == '-' or rest[0] == '@') {
             try w.writeAll("  ");
             if (std.mem.find(u8, rest, "  ")) |gap| {
                 try s.write(w, .info, rest[0..gap]);
@@ -113,20 +113,20 @@ const query_help =
     \\  -p, --port <n>                        Override server port
     \\  -t, --type <type>                     Query type, default A
     \\  -c, --class <class>                   Query class, default IN
-    \\  -x <ip>                               Reverse PTR lookup
+    \\  -x, --reverse <ip>                    Reverse PTR lookup
     \\  -f, --file <path>                     Query file; excludes name/type/class
-    \\  --idn, --no-idn, +idn, +noidn         Toggle Punycode conversion
+    \\  --idn, --no-idn                       Toggle Punycode conversion, default on
     \\  --server-strategy <first|all|race>    Multi-server behavior, default first
     \\
     \\Transport:
     \\  -P, --protocol <udp|tcp|dot|doh|doq>  Select DNS transport
     \\  --udp, --tcp, --dot, --doh, --doq     Transport shortcuts
-    \\  +udp, +tcp, +dot, +doh, +doq          dig-style shortcuts
     \\  --tcp-fallback, --no-tcp-fallback     UDP truncation fallback; UDP only
     \\
     \\Network:
-    \\  -4, -6                                Force IPv4 or IPv6
-    \\  -b, --bind <addr[#port]>              Bind source address and optional port
+    \\  -4, --ipv4                            Force IPv4
+    \\  -6, --ipv6                            Force IPv6
+    \\  -b, --bind <addr>                     Bind source address (addr[#port], ipv4:port, or [ipv6]:port)
     \\  --proxy <socks5://host:port>          SOCKS5 proxy
     \\  --no-proxy                            Disable proxy for this command
     \\
@@ -136,36 +136,36 @@ const query_help =
     \\  --insecure                            Disable certificate verification
     \\
     \\DoH only:
-    \\  --doh-path <path>                     Endpoint path, default /dns-query
-    \\  --doh-method <post|get>               HTTP method, default post
-    \\  --doh-header <name:value>             Custom HTTP header; repeatable
-    \\  --http-version <1.1|2|3>              Select HTTP version
-    \\  --http1, --http2, --http3             HTTP version shortcuts
+    \\  --doh-path <path>                     Endpoint path, default /dns-query (implies --doh)
+    \\  --doh-method <post|get>               HTTP method, default post (implies --doh)
+    \\  --doh-header <name:value>             Custom HTTP header; repeatable (implies --doh)
+    \\  --http-version <1.1|2|3>              Select HTTP version (implies --doh)
+    \\  --http1, --http2, --http3             HTTP/1.1, HTTP/2, HTTP/3 shortcuts (implies --doh)
     \\
     \\DNS flags:
-    \\  --rd, --no-rd, +rd, +nord             Set or clear RD
-    \\  --cd, --no-cd, +cd, +nocd             Set or clear CD
-    \\  --ad, --no-ad, +ad, +noad             Set or clear AD
-    \\  --dnssec, +dnssec                     Set EDNS DO
+    \\  --rd, --no-rd                         Set or clear RD, default on
+    \\  --cd, --no-cd                         Set or clear CD
+    \\  --ad, --no-ad                         Set or clear AD
+    \\  --dnssec, --no-dnssec                 Set or clear EDNS DO
     \\
     \\EDNS:
-    \\  --edns, --no-edns, +edns, +noedns     Toggle EDNS
-    \\  --bufsize <n>, +bufsize=N             UDP payload size, default 1232
-    \\  --edns-option <code[:hex]>            Raw EDNS option; +ednsopt=CODE[:HEX]; repeatable
-    \\  --ecs <cidr>, --no-ecs                Client Subnet; +subnet=CIDR, +nosubnet
-    \\  --cookie[=hex], --no-cookie           DNS Cookie; +cookie[=HEX], +nocookie
-    \\  --nsid, --no-nsid                     NSID; +nsid, +nonsid
-    \\  --padding <n>, --no-padding           Padding; +padding=N, +nopadding
+    \\  --edns, --no-edns                     Toggle EDNS, default on
+    \\  --bufsize <n>                         UDP payload size, default 1232
+    \\  --edns-option <code[:hex]>            Raw EDNS option; repeatable
+    \\  --ecs <cidr>, --no-ecs                Client Subnet
+    \\  --cookie[=hex], --no-cookie           DNS Cookie
+    \\  --nsid, --no-nsid                     NSID
+    \\  --padding <n>, --no-padding           Padding
     \\
     \\Output:
-    \\  --short, +short                       Answer RDATA only
+    \\  --short, --no-short                   Answer RDATA only
     \\  --json                                JSON document
     \\  --color <auto|always|never>           Terminal color, default auto (respects NO_COLOR)
     \\  -v, --verbose                         Detailed human diagnostics
     \\
     \\Runtime:
-    \\  -T, --timeout <ms>                    Network timeout, default 5000; excludes host lookup
-    \\  --retries <n>, +retry=N               Retry count, default 2
+    \\  -T, --timeout <ms|duration>           Network timeout, default 5000ms; excludes host lookup
+    \\  --retries <n>                         Retry count, default 2
     \\  -h, --help                            Show query help
     \\  -V, --version                         Show version
     \\
@@ -196,9 +196,9 @@ const verify_help =
     \\  --max-queries <n>                     Maximum DNS requests, including retries, default 64
     \\
     \\Target, transport, and runtime:
-    \\  @server, --server, -p/--port, -t/--type, -c/--class (IN only), -x, --idn/--no-idn
+    \\  @server, --server, -p/--port, -t/--type, -c/--class (IN only), -x/--reverse, --idn/--no-idn
     \\  -P/--protocol <udp|tcp|dot|doh|doq>, --udp/--tcp/--dot/--doh/--doq, --tcp-fallback
-    \\  -4, -6, -b/--bind, --proxy/--no-proxy, -T/--timeout <ms>, --retries
+    \\  -4/--ipv4, -6/--ipv6, -b/--bind, --proxy/--no-proxy, -T/--timeout <ms|duration>, --retries
     \\  --tls-server-name, --tls-ca-file, --insecure, --doh-*, --http*
     \\  --bufsize, --ecs, --cookie, --nsid, --padding, --edns-option
     \\  Note: --iterative supports UDP/TCP only and excludes @server/--server, --port, TLS, and DoH.
@@ -215,8 +215,8 @@ const verify_help =
     \\  1  Validation failure (BOGUS, INDETERMINATE) or runtime error
     \\  2  Invalid arguments or trust anchor configuration
     \\
-    \\Not supported: --short/+short, -V/--version, --no-edns, --rd/--no-rd, --cd/--no-cd,
-    \\  --ad/--no-ad, --dnssec, --file, --server-strategy all/race, whois, and bench options.
+    \\Not supported: --short/--no-short, -V/--version, --no-edns, --rd/--no-rd, --cd/--no-cd,
+    \\  --ad/--no-ad, --dnssec/--no-dnssec, --file, --server-strategy all/race, whois, and bench options.
     \\
 ;
 
@@ -233,13 +233,13 @@ const trace_help =
     \\  --root <server>                       Custom root (<ip|host>[:port]); repeatable
     \\  --max-queries <n>                     Query limit, default 64
     \\  -P, --protocol <udp|tcp>              Select transport (UDP or TCP only)
-    \\  --udp, +udp                           UDP, default
-    \\  --tcp, +tcp                           TCP
+    \\  --udp                                 UDP, default
+    \\  --tcp                                 TCP
     \\
     \\Target, network, DNS, and EDNS:
-    \\  -t/--type <type>, -c/--class <class>, -x <ip>, --idn/--no-idn
-    \\  --tcp-fallback/--no-tcp-fallback, -4, -6, -b/--bind, --proxy/--no-proxy
-    \\  -T/--timeout <ms>, --retries <n>
+    \\  -t/--type <type>, -c/--class <class>, -x/--reverse <ip>, --idn/--no-idn
+    \\  --tcp-fallback/--no-tcp-fallback, -4/--ipv4, -6/--ipv6, -b/--bind, --proxy/--no-proxy
+    \\  -T/--timeout <ms|duration>, --retries <n>
     \\  --cd/--no-cd, --ad/--no-ad, --edns/--no-edns, --bufsize <n>, --edns-option
     \\  --ecs, --cookie, --nsid, --padding
     \\  Note: RD=0 (no recursion) is fixed; DO=1 (request DNSSEC records) is fixed with EDNS.
@@ -251,8 +251,8 @@ const trace_help =
     \\  -v, --verbose                         Detailed human diagnostics
     \\  -h, --help                            Show trace help
     \\
-    \\Not supported: @server/--server, --port, --server-strategy, --file, --short,
-    \\  -V/--version, --rd/--no-rd/+rd/+nord, --dnssec/+dnssec, DoT/DoH/DoQ,
+    \\Not supported: @server/--server, --port, --server-strategy, --file, --short/--no-short,
+    \\  -V/--version, --rd/--no-rd, --dnssec/--no-dnssec, DoT/DoH/DoQ,
     \\  TLS/DoH settings, verify, whois, and bench options.
     \\
 ;
@@ -265,10 +265,10 @@ const whois_help =
     \\
     \\RDAP:
     \\  --rdap-base <https-url>               Direct HTTPS RDAP base
-    \\  -T, --timeout <ms>                    Network timeout, default 3000; excludes host lookup
+    \\  -T, --timeout <ms|duration>           Network timeout, default 3000ms; excludes host lookup
     \\
     \\Network, TLS, and IDN:
-    \\  -4, -6, -b/--bind, --proxy/--no-proxy
+    \\  -4/--ipv4, -6/--ipv6, -b/--bind, --proxy/--no-proxy
     \\  --tls-ca-file <path>, --insecure, --idn/--no-idn
     \\  Run qiz -h for network, TLS, and IDN argument details.
     \\
@@ -278,8 +278,8 @@ const whois_help =
     \\  -v, --verbose                         Human details, notices, and links
     \\  -h, --help                            Show whois help
     \\
-    \\Not supported: @server/--server, --port, --server-strategy, -x, --type, --class, --file,
-    \\  --short, -V/--version, DNS transports, DNS flags/EDNS, retries, TCP fallback,
+    \\Not supported: @server/--server, --port, --server-strategy, -x/--reverse, --type, --class, --file,
+    \\  --short/--no-short, -V/--version, DNS transports, DNS flags/EDNS, retries, TCP fallback,
     \\  TLS server name, DoH, verify, trace, and bench options.
     \\
 ;
@@ -309,16 +309,17 @@ const bench_help =
     \\  --rate <qps>                          Start-rate limit
     \\  --connections <n>                     Protocol connection/session pool size
     \\  --warmup <n|duration>                 Warmup excluded from statistics
-    \\  --retries <n>, +retry=N               Retry count, default 0
+    \\  --retries <n>                         Retry count, default 0
     \\
     \\Target, transport, DNS, and EDNS:
-    \\  @server, --server <server>, -p/--port <n>, -x <ip>, --idn/--no-idn
+    \\  @server, --server <server>, -p/--port <n>, -x/--reverse <ip>, --idn/--no-idn
     \\  -P, --protocol <udp|tcp|dot|doh|doq>, --udp/--tcp/--dot/--doh/--doq, --tcp-fallback
-    \\  -4, -6, -b/--bind, --proxy/--no-proxy, -T/--timeout <ms>
+    \\  -4/--ipv4, -6/--ipv6, -b/--bind, --proxy/--no-proxy, -T/--timeout <ms|duration>
     \\  --tls-server-name, --tls-ca-file, --insecure
     \\  --doh-path, --doh-method, --doh-header, --http-version, --http1/--http2/--http3
-    \\  --rd/--cd/--ad, --dnssec, --edns, --bufsize, --edns-option
+    \\  --rd/--cd/--ad, --dnssec/--no-dnssec, --edns, --bufsize, --edns-option
     \\  --ecs, --cookie, --nsid, --padding
+    \\  Note: DoH defaults to HTTP/1.1; pass --http2 or --http3 explicitly.
     \\  Run qiz -h for target, transport, DNS, and EDNS argument details.
     \\
     \\Output and failure policy:
@@ -331,6 +332,6 @@ const bench_help =
     \\  -h, --help                            Show benchmark help
     \\
     \\A run with zero successful responses exits nonzero.
-    \\Not supported: --short, --verbose, -V/--version, --server-strategy, verify, trace, and whois options.
+    \\Not supported: --short/--no-short, --verbose, -V/--version, --server-strategy, verify, trace, and whois options.
     \\
 ;
