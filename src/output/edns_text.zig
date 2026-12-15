@@ -2,32 +2,56 @@
 const std = @import("std");
 const dns = @import("../dns/wire.zig");
 const dns_text = @import("dns_text.zig");
+const Style = @import("style.zig").Style;
 
 pub fn printDefault(w: *std.Io.Writer, response_edns: ?dns.edns.EdnsOpt) !void {
+    return printDefaultStyled(w, Style.init(false), response_edns);
+}
+
+pub fn printDefaultStyled(w: *std.Io.Writer, s: Style, response_edns: ?dns.edns.EdnsOpt) !void {
     const edns = response_edns orelse return;
-    try w.print("EDNS: v{d}, UDP {d}", .{ edns.version, edns.udp_size });
-    if (edns.dnssec_ok) try w.writeAll(", DO");
+    try s.write(w, .label, "EDNS:");
+    try w.print(" v{d}, UDP {d}", .{ edns.version, edns.udp_size });
+    if (edns.dnssec_ok) {
+        try w.writeAll(", ");
+        try s.write(w, .info, "DO");
+    }
     for (edns.options) |opt| {
         switch (opt.code) {
             .CLIENT_SUBNET => {
-                try w.writeAll(", ECS: ");
+                try w.writeAll(", ");
+                try s.write(w, .label, "ECS:");
+                try w.writeByte(' ');
                 try printEcsValue(w, opt.data);
             },
             .COOKIE => {
-                try w.writeAll(", COOKIE: ");
+                try w.writeAll(", ");
+                try s.write(w, .label, "COOKIE:");
+                try w.writeByte(' ');
                 try printCookieValue(w, opt.data);
             },
             .NSID => {
-                try w.writeAll(", NSID: ");
+                try w.writeAll(", ");
+                try s.write(w, .label, "NSID:");
+                try w.writeByte(' ');
                 try printNsidValue(w, opt.data);
             },
             .EXTENDED_DNS_ERROR => {
-                try w.writeAll(", EDE ");
+                try w.writeAll(", ");
+                try s.begin(w, .warn);
+                try w.writeAll("EDE ");
                 try printEdeValue(w, opt.data);
+                try s.end(w, .warn);
             },
-            .PADDING => try w.print(", PADDING: {d} B", .{opt.data.len}),
+            .PADDING => {
+                try w.writeAll(", ");
+                try s.write(w, .label, "PADDING:");
+                try w.print(" {d} B", .{opt.data.len});
+            },
             else => {
-                try w.print(", OPT{d}: ", .{@backingInt(opt.code)});
+                try w.writeAll(", ");
+                try s.print(w, .label, "OPT{d}:", .{@backingInt(opt.code)});
+                try w.writeByte(' ');
                 try dns_text.writeHex(w, opt.data);
             },
         }
@@ -36,39 +60,65 @@ pub fn printDefault(w: *std.Io.Writer, response_edns: ?dns.edns.EdnsOpt) !void {
 }
 
 pub fn printVerbose(w: *std.Io.Writer, request_edns: ?dns.edns.EdnsOpt, response_edns: ?dns.edns.EdnsOpt) !void {
+    return printVerboseStyled(w, Style.init(false), request_edns, response_edns);
+}
+
+pub fn printVerboseStyled(w: *std.Io.Writer, s: Style, request_edns: ?dns.edns.EdnsOpt, response_edns: ?dns.edns.EdnsOpt) !void {
     if (request_edns == null and response_edns == null) return;
-    try w.writeAll("EDNS\n");
+    try s.write(w, .heading, "EDNS");
+    try w.writeByte('\n');
     if (request_edns) |edns| {
-        try w.writeAll("Request: ");
+        try s.write(w, .label, "Request:");
+        try w.writeByte(' ');
         try printSummary(w, &edns);
         try w.writeByte('\n');
         if (edns.options.len != 0) {
-            try w.writeAll("Request options\n");
-            try printOptions(w, &edns);
+            try s.write(w, .table_header, "Request options");
+            try w.writeByte('\n');
+            try printOptions(w, s, &edns);
         }
     }
     if (response_edns) |edns| {
-        try w.writeAll("Response: ");
+        try s.write(w, .label, "Response:");
+        try w.writeByte(' ');
         try printSummary(w, &edns);
         try w.writeByte('\n');
         if (edns.options.len != 0) {
-            try w.writeAll("Response options\n");
-            try printOptions(w, &edns);
+            try s.write(w, .table_header, "Response options");
+            try w.writeByte('\n');
+            try printOptions(w, s, &edns);
         }
     }
-    try printEcsStatus(w, request_edns, response_edns);
+    try printEcsStatus(w, s, request_edns, response_edns);
     try w.writeByte('\n');
 }
 
-fn printEcsStatus(w: *std.Io.Writer, request_edns: ?dns.edns.EdnsOpt, response_edns: ?dns.edns.EdnsOpt) !void {
+fn printEcsStatus(w: *std.Io.Writer, s: Style, request_edns: ?dns.edns.EdnsOpt, response_edns: ?dns.edns.EdnsOpt) !void {
     const request_data = ecsOptionData(request_edns) orelse return;
-    const response_data = ecsOptionData(response_edns) orelse return w.writeAll("ECS status: not returned\n");
-    const request = dns.edns.EcsOption.parse(request_data) catch return w.writeAll("ECS status: malformed request\n");
-    const response = dns.edns.EcsOption.parse(response_data) catch return w.writeAll("ECS status: malformed response\n");
+    try s.write(w, .label, "ECS status:");
+    try w.writeByte(' ');
+    const response_data = ecsOptionData(response_edns) orelse {
+        try s.write(w, .muted, "not returned");
+        try w.writeByte('\n');
+        return;
+    };
+    const request = dns.edns.EcsOption.parse(request_data) catch {
+        try s.write(w, .warn, "malformed request");
+        try w.writeByte('\n');
+        return;
+    };
+    const response = dns.edns.EcsOption.parse(response_data) catch {
+        try s.write(w, .warn, "malformed response");
+        try w.writeByte('\n');
+        return;
+    };
     if (request.family != response.family or request.source_prefix_length != response.source_prefix_length or !std.mem.eql(u8, request.address, response.address)) {
-        return w.writeAll("ECS status: response mismatch\n");
+        try s.write(w, .warn, "response mismatch");
+        try w.writeByte('\n');
+        return;
     }
-    try w.writeAll("ECS status: observed\n");
+    try s.write(w, .ok, "observed");
+    try w.writeByte('\n');
 }
 
 fn ecsOptionData(edns: ?dns.edns.EdnsOpt) ?[]const u8 {
@@ -80,32 +130,42 @@ fn printSummary(w: *std.Io.Writer, edns: *const dns.edns.EdnsOpt) !void {
     try w.print("v{d}, UDP {d}, DO={}", .{ edns.version, edns.udp_size, edns.dnssec_ok });
 }
 
-fn printOptions(w: *std.Io.Writer, edns: *const dns.edns.EdnsOpt) !void {
+fn printOptions(w: *std.Io.Writer, s: Style, edns: *const dns.edns.EdnsOpt) !void {
     for (edns.options) |opt| {
         switch (opt.code) {
             .CLIENT_SUBNET => {
-                try w.writeAll("ECS: ");
+                try s.write(w, .label, "ECS:");
+                try w.writeByte(' ');
                 try printEcsValue(w, opt.data);
                 try w.writeByte('\n');
             },
             .COOKIE => {
-                try w.writeAll("COOKIE: ");
+                try s.write(w, .label, "COOKIE:");
+                try w.writeByte(' ');
                 try printCookieValue(w, opt.data);
                 try w.writeByte('\n');
             },
             .NSID => {
-                try w.writeAll("NSID: ");
+                try s.write(w, .label, "NSID:");
+                try w.writeByte(' ');
                 try printNsidValue(w, opt.data);
                 try w.writeByte('\n');
             },
             .EXTENDED_DNS_ERROR => {
-                try w.writeAll("EDE: ");
+                try s.write(w, .warn, "EDE:");
+                try w.writeByte(' ');
+                try s.begin(w, .warn);
                 try printEdeValue(w, opt.data);
+                try s.end(w, .warn);
                 try w.writeByte('\n');
             },
-            .PADDING => try w.print("PADDING: {d} bytes\n", .{opt.data.len}),
+            .PADDING => {
+                try s.write(w, .label, "PADDING:");
+                try w.print(" {d} bytes\n", .{opt.data.len});
+            },
             else => {
-                try w.print("EDNS option {d}: ", .{@backingInt(opt.code)});
+                try s.print(w, .label, "EDNS option {d}:", .{@backingInt(opt.code)});
+                try w.writeByte(' ');
                 try dns_text.writeHex(w, opt.data);
                 try w.writeByte('\n');
             },

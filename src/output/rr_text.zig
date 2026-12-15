@@ -3,6 +3,7 @@ const std = @import("std");
 const dns = @import("../dns/wire.zig");
 const Options = @import("../options.zig").Options;
 const dns_text = @import("dns_text.zig");
+const Style = @import("style.zig").Style;
 
 pub fn print(w: *std.Io.Writer, allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, rtype: u16, rdata: []const u8) !void {
     switch (rtype) {
@@ -97,14 +98,20 @@ fn printTxt(w: *std.Io.Writer, rdata: []const u8) !void {
 }
 
 pub fn printVerboseTxt(w: *std.Io.Writer, rdata: []const u8) !void {
-    try w.writeAll("TXT\n");
+    return printVerboseTxtStyled(w, Style.init(false), rdata);
+}
+
+pub fn printVerboseTxtStyled(w: *std.Io.Writer, s: Style, rdata: []const u8) !void {
+    try s.write(w, .rr_type, "TXT");
+    try w.writeByte('\n');
     if (!isValidTxt(rdata)) return hexRdata(w, rdata);
     var pos: usize = 0;
     var index: usize = 1;
     while (pos < rdata.len) : (index += 1) {
         const len = rdata[pos];
         pos += 1;
-        try w.print("String {d}: ", .{index});
+        try s.print(w, .label, "String {d}:", .{index});
+        try w.writeByte(' ');
         try writeQuotedString(w, rdata[pos .. pos + len]);
         try w.writeByte('\n');
         pos += len;
@@ -165,20 +172,32 @@ fn printSoa(w: *std.Io.Writer, allocator: std.mem.Allocator, opts: *const Option
 }
 
 pub fn printVerboseSoa(w: *std.Io.Writer, allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, rdata: []const u8) !void {
+    return printVerboseSoaStyled(w, allocator, opts, Style.init(opts.color_enabled), packet, rdata);
+}
+
+pub fn printVerboseSoaStyled(w: *std.Io.Writer, allocator: std.mem.Allocator, opts: *const Options, s: Style, packet: []const u8, rdata: []const u8) !void {
     var soa: SoaRecord = .{};
     if (!parseSoa(packet, rdata, &soa)) return hexRdata(w, rdata);
 
-    try w.writeAll("SOA\nPrimary NS: ");
+    try s.write(w, .rr_type, "SOA");
+    try w.writeByte('\n');
+    try s.write(w, .label, "Primary NS: ");
     try dns_text.writeName(w, allocator, opts, soa.mname());
-    try w.writeAll("\nAdmin:      ");
+    try w.writeByte('\n');
+    try s.write(w, .label, "Admin:      ");
     try dns_text.writeName(w, allocator, opts, soa.rname());
-    try w.print("\nSerial:     {d}\nRefresh:    {d}s (", .{ soa.serial, soa.refresh });
+    try w.writeByte('\n');
+    try s.labelFmt(w, "Serial:     ", "{d}\n", .{soa.serial});
+    try s.labelFmt(w, "Refresh:    ", "{d}s (", .{soa.refresh});
     try dns_text.writeDuration(w, soa.refresh);
-    try w.print(")\nRetry:      {d}s (", .{soa.retry});
+    try w.writeAll(")\n");
+    try s.labelFmt(w, "Retry:      ", "{d}s (", .{soa.retry});
     try dns_text.writeDuration(w, soa.retry);
-    try w.print(")\nExpire:     {d}s (", .{soa.expire});
+    try w.writeAll(")\n");
+    try s.labelFmt(w, "Expire:     ", "{d}s (", .{soa.expire});
     try dns_text.writeDuration(w, soa.expire);
-    try w.print(")\nMinimum:    {d}s (", .{soa.minimum});
+    try w.writeAll(")\n");
+    try s.labelFmt(w, "Minimum:    ", "{d}s (", .{soa.minimum});
     try dns_text.writeDuration(w, soa.minimum);
     try w.writeAll(")\n");
 }

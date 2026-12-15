@@ -505,10 +505,10 @@ test "tls options parse but are not silently ignored" {
 }
 
 test "trace command parses and enforces its option contract" {
-    var trace = try qiz.cli.parse(std.testing.allocator, &.{ "trace", "example.com", "--trace-max-queries=8", "--cd", "--no-ad" });
+    var trace = try qiz.cli.parse(std.testing.allocator, &.{ "trace", "example.com", "--max-queries=8", "--cd", "--no-ad" });
     defer trace.deinit(std.testing.allocator);
     try std.testing.expectEqual(qiz.options.Command.trace, trace.command);
-    try std.testing.expectEqual(@as(u32, 8), trace.trace_max_queries);
+    try std.testing.expectEqual(@as(u32, 8), trace.max_queries);
     try qiz.validate.options(&trace);
 
     var tcp_trace = try qiz.cli.parse(std.testing.allocator, &.{ "trace", "example.com", "+tcp" });
@@ -532,7 +532,7 @@ test "trace command parses and enforces its option contract" {
     defer doh_trace.deinit(std.testing.allocator);
     try std.testing.expectError(error.ProtocolConflict, qiz.validate.options(&doh_trace));
 
-    var orphan_option = try qiz.cli.parse(std.testing.allocator, &.{ "example.com", "--trace-max-queries=0" });
+    var orphan_option = try qiz.cli.parse(std.testing.allocator, &.{ "example.com", "--max-queries=0" });
     defer orphan_option.deinit(std.testing.allocator);
     try std.testing.expectError(error.UnsupportedFeature, qiz.validate.options(&orphan_option));
 

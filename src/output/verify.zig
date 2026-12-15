@@ -5,6 +5,8 @@ const HttpVersion = @import("../options.zig").HttpVersion;
 const types = @import("../dnssec_types.zig");
 const dns_text = @import("dns_text.zig");
 const rr_text = @import("rr_text.zig");
+const style_mod = @import("style.zig");
+const Style = style_mod.Style;
 
 pub fn print(
     w: *std.Io.Writer,
@@ -24,65 +26,88 @@ fn printHuman(
     opts: *const Options,
     result: *const types.VerifyResult,
 ) !void {
+    const s = Style.init(opts.color_enabled);
     var qtype_buf: [16]u8 = undefined;
     var rcode_buf: [16]u8 = undefined;
     const display_host = result.resolved_ip orelse result.server_host;
 
-    try w.print("Verify {s} {s} -> {s}", .{
-        result.query_name,
-        dns_text.typeName(result.query_type, &qtype_buf),
-        result.status.label(),
-    });
+    try s.write(w, .label, "Verify");
+    try w.writeByte(' ');
+    try s.write(w, .primary, result.query_name);
+    try w.writeByte(' ');
+    try s.write(w, .rr_type, dns_text.typeName(result.query_type, &qtype_buf));
+    try w.writeByte(' ');
+    try s.write(w, .muted, "->");
+    try w.writeByte(' ');
+    try s.write(w, style_mod.verifyStatusRole(result.status, true), result.status.label());
     if (result.response_rcode) |rc| {
-        try w.print(" ({s})", .{dns_text.rcodeName(rc, &rcode_buf)});
+        try w.writeAll(" (");
+        try s.write(w, style_mod.rcodeRole(rc), dns_text.rcodeName(rc, &rcode_buf));
+        try w.writeByte(')');
     }
-    try w.writeAll(" via ");
+    try w.writeByte(' ');
+    try s.write(w, .muted, "via");
+    try w.writeByte(' ');
     if (display_host.len != 0) {
         try dns_text.writeHostPort(w, display_host, result.server_port);
     } else {
         try w.writeAll("unknown");
     }
-    try w.print(" {s}, {d} ms\n\n", .{
-        dns_text.protocolLabel(result.http_version, result.protocol),
-        result.elapsed_ms,
-    });
+    try w.writeByte(' ');
+    try s.write(w, .info, dns_text.protocolLabel(result.http_version, result.protocol));
+    try s.print(w, .muted, ", {d} ms", .{result.elapsed_ms});
+    try w.writeAll("\n\n");
 
     if (result.chain.items.len != 0) {
-        try w.writeAll("Trust chain\n");
+        try s.write(w, .heading, "Trust chain");
+        try w.writeByte('\n');
         var zone_w: usize = "ZONE".len;
         for (result.chain.items) |step| zone_w = @max(zone_w, step.zone.len);
+        try s.begin(w, .table_header);
         try dns_text.printPadded(w, "ZONE", zone_w);
-        try w.writeAll("  STATUS\n");
+        try w.writeAll("  STATUS");
+        try s.end(w, .table_header);
+        try w.writeByte('\n');
         for (result.chain.items) |step| {
             try dns_text.printPadded(w, step.zone, zone_w);
-            try w.print("  {s}\n", .{step.status.label()});
+            try w.writeAll("  ");
+            try s.write(w, style_mod.verifyStatusRole(step.status, false), step.status.label());
+            try w.writeByte('\n');
         }
         try w.writeByte('\n');
     }
 
     if (result.answers.items.len != 0) {
-        try printAnswers(w, allocator, opts, result.answers.items);
+        try printAnswers(w, allocator, opts, s, result.answers.items);
     }
 
     if (result.proof) |p| {
-        try w.print("Proof: {s}\n", .{p.description});
+        try s.write(w, .label, "Proof:");
+        try w.print(" {s}\n", .{p.description});
     }
     if (result.reason) |r| {
-        try w.print("Reason: {s} ({s})\n", .{ r.code(), r.description() });
+        try s.write(w, .label, "Reason:");
+        try w.writeByte(' ');
+        try s.write(w, style_mod.verifyStatusRole(result.status, false), r.code());
+        try w.print(" ({s})\n", .{r.description()});
     } else if (result.error_detail) |detail| {
-        try w.print("Error: {s}\n", .{detail});
+        try s.write(w, .err, "Error:");
+        try w.print(" {s}\n", .{detail});
     }
     if (result.verify_time_overridden) {
         var qt_buf: [32]u8 = undefined;
         var vt_buf: [32]u8 = undefined;
-        try w.print("Query time: {s}\n", .{dns_text.formatIso8601Utc(result.query_time, &qt_buf)});
-        try w.print("Verification time: {s}\n", .{dns_text.formatIso8601Utc(result.verification_time, &vt_buf)});
+        try s.write(w, .label, "Query time:");
+        try w.print(" {s}\n", .{dns_text.formatIso8601Utc(result.query_time, &qt_buf)});
+        try s.write(w, .label, "Verification time:");
+        try w.print(" {s}\n", .{dns_text.formatIso8601Utc(result.verification_time, &vt_buf)});
     }
-    try w.print("Queries: {d}\n", .{result.total_queries});
+    try s.write(w, .label, "Queries:");
+    try w.print(" {d}\n", .{result.total_queries});
 
     if (opts.verbose) {
         try w.writeByte('\n');
-        try printVerboseDetails(w, opts, result);
+        try printVerboseDetails(w, opts, s, result);
     }
 }
 
@@ -90,6 +115,7 @@ fn printAnswers(
     w: *std.Io.Writer,
     allocator: std.mem.Allocator,
     opts: *const Options,
+    s: Style,
     answers: []const types.AnswerRecord,
 ) !void {
     const Rendered = struct {
@@ -134,7 +160,8 @@ fn printAnswers(
         type_w = @max(type_w, tp.len);
     }
 
-    try w.print("Answers ({d})\n", .{answers.len});
+    try s.sectionHeading(w, "Answers", answers.len);
+    try s.begin(w, .table_header);
     try dns_text.printPadded(w, "NAME", name_w);
     try w.writeAll("  ");
     try dns_text.printPadded(w, "TTL", ttl_w);
@@ -143,53 +170,66 @@ fn printAnswers(
     if (mixed_status) {
         try w.writeAll("  ");
         try dns_text.printPadded(w, "STATUS", status_w);
-        try w.writeAll("  VALUE\n");
+        try w.writeAll("  VALUE");
     } else {
-        try w.writeAll("  VALUE\n");
+        try w.writeAll("  VALUE");
     }
+    try s.end(w, .table_header);
+    try w.writeByte('\n');
 
     for (answers, 0..) |ans, i| {
         try dns_text.printPadded(w, ans.name, name_w);
         try w.writeAll("  ");
-        try dns_text.printPadded(w, rows[i].ttl_buf[0..rows[i].ttl_len], ttl_w);
+        try s.printPadded(w, .muted, rows[i].ttl_buf[0..rows[i].ttl_len], ttl_w);
         try w.writeAll("  ");
-        try dns_text.printPadded(w, rows[i].type_buf[0..rows[i].type_len], type_w);
+        try s.printPadded(w, .rr_type, rows[i].type_buf[0..rows[i].type_len], type_w);
         if (mixed_status) {
             try w.writeAll("  ");
-            try dns_text.printPadded(w, ans.status.label(), status_w);
+            try s.printPadded(w, style_mod.verifyStatusRole(ans.status, false), ans.status.label(), status_w);
         }
         try w.writeAll("  ");
-        try w.writeAll(rows[i].value);
+        const val_role: style_mod.Role = if (style_mod.isPrimaryAnswerRtype(ans.rtype)) .primary else .plain;
+        try s.write(w, val_role, rows[i].value);
         try w.writeByte('\n');
     }
     try w.writeByte('\n');
 }
 
-fn printVerboseDetails(w: *std.Io.Writer, opts: *const Options, result: *const types.VerifyResult) !void {
-    try w.writeAll("Validation Details\n");
+fn printVerboseDetails(w: *std.Io.Writer, opts: *const Options, s: Style, result: *const types.VerifyResult) !void {
+    try s.headingLine(w, "Validation Details");
     var qt_buf: [32]u8 = undefined;
     var vt_buf: [32]u8 = undefined;
-    try w.print("Mode: {s}\nQuery time: {s}\nVerification time: {s}\n", .{
-        result.mode.label(),
-        dns_text.formatIso8601Utc(result.query_time, &qt_buf),
-        dns_text.formatIso8601Utc(result.verification_time, &vt_buf),
-    });
+    try s.labelFmt(w, "Mode:", " {s}\n", .{result.mode.label()});
+    try s.labelFmt(w, "Query time:", " {s}\n", .{dns_text.formatIso8601Utc(result.query_time, &qt_buf)});
+    try s.labelFmt(w, "Verification time:", " {s}\n", .{dns_text.formatIso8601Utc(result.verification_time, &vt_buf)});
 
     if (result.trust_anchors.items.len != 0) {
-        try w.writeAll("Trust anchors:\n");
+        try s.write(w, .label, "Trust anchors:");
+        try w.writeByte('\n');
         for (result.trust_anchors.items) |ta| {
             if (ta.digest_type) |dt| {
-                try w.print("  {s} {s} key_tag={d} alg={d} digest={d} ({s})\n", .{ ta.zone, ta.kind, ta.key_tag, ta.algorithm, dt, ta.source });
+                try w.print("  {s} ", .{ta.zone});
+                try s.write(w, .info, ta.kind);
+                try w.print(" key_tag={d} alg={d} digest={d} ", .{ ta.key_tag, ta.algorithm, dt });
+                try s.print(w, .muted, "({s})", .{ta.source});
+                try w.writeByte('\n');
             } else {
-                try w.print("  {s} {s} key_tag={d} alg={d} ({s})\n", .{ ta.zone, ta.kind, ta.key_tag, ta.algorithm, ta.source });
+                try w.print("  {s} ", .{ta.zone});
+                try s.write(w, .info, ta.kind);
+                try w.print(" key_tag={d} alg={d} ", .{ ta.key_tag, ta.algorithm });
+                try s.print(w, .muted, "({s})", .{ta.source});
+                try w.writeByte('\n');
             }
         }
     }
 
     if (result.events.items.len != 0) {
-        try w.writeAll("Steps:\n");
+        try s.write(w, .label, "Steps:");
+        try w.writeByte('\n');
         for (result.events.items) |ev| {
-            try w.print("  [{s}] {s}\n", .{ ev.zone, ev.message });
+            try w.writeAll("  ");
+            try s.print(w, .info, "[{s}]", .{ev.zone});
+            try w.print(" {s}\n", .{ev.message});
         }
     }
 
@@ -197,22 +237,27 @@ fn printVerboseDetails(w: *std.Io.Writer, opts: *const Options, result: *const t
     for (result.queries.items) |q| {
         if (q.ede) |e| {
             if (!any_ede) {
-                try w.writeAll("Upstream EDE (diagnostic, not local verdict):\n");
+                try s.write(w, .warn, "Upstream EDE (diagnostic, not local verdict):");
+                try w.writeByte('\n');
                 any_ede = true;
             }
             if (e.text) |txt| {
                 if (dns_text.isPrintableUtf8(txt)) {
-                    try w.print("  {s}: EDE {d} ({s}) - {s}\n", .{ q.qname, e.code, dns_text.edeName(e.code), txt });
+                    try w.print("  {s}: ", .{q.qname});
+                    try s.print(w, .warn, "EDE {d} ({s})", .{ e.code, dns_text.edeName(e.code) });
+                    try w.print(" - {s}\n", .{txt});
                     continue;
                 }
             }
-            try w.print("  {s}: EDE {d} ({s})\n", .{ q.qname, e.code, dns_text.edeName(e.code) });
+            try w.print("  {s}: ", .{q.qname});
+            try s.print(w, .warn, "EDE {d} ({s})", .{ e.code, dns_text.edeName(e.code) });
+            try w.writeByte('\n');
         }
     }
     try w.writeByte('\n');
 
     if (result.queries.items.len != 0) {
-        try w.print("Queries ({d})\n", .{result.queries.items.len});
+        try s.sectionHeading(w, "Queries", result.queries.items.len);
         var name_w: usize = "NAME".len;
         var type_w: usize = "TYPE".len;
         var srv_w: usize = "SERVER".len;
@@ -230,6 +275,7 @@ fn printVerboseDetails(w: *std.Io.Writer, opts: *const Options, result: *const t
             rcode_w = @max(rcode_w, rc_str.len);
         }
 
+        try s.begin(w, .table_header);
         try w.writeAll("#   ");
         try dns_text.printPadded(w, "NAME", name_w);
         try w.writeAll("  ");
@@ -240,51 +286,71 @@ fn printVerboseDetails(w: *std.Io.Writer, opts: *const Options, result: *const t
         try dns_text.printPadded(w, "PROTO", proto_w);
         try w.writeAll("  ");
         try dns_text.printPadded(w, "RCODE", rcode_w);
-        try w.writeAll("  TIME\n");
+        try w.writeAll("  TIME");
+        try s.end(w, .table_header);
+        try w.writeByte('\n');
 
         for (result.queries.items, 0..) |q, idx| {
             var num_buf: [16]u8 = undefined;
             const num_str = std.fmt.bufPrint(&num_buf, "{d}", .{idx + 1}) catch "0";
-            try dns_text.printPadded(w, num_str, 3);
+            try s.printPadded(w, .muted, num_str, 3);
             try w.writeByte(' ');
             try dns_text.printPadded(w, q.qname, name_w);
             try w.writeAll("  ");
-            try dns_text.printPadded(w, dns_text.typeName(q.qtype, &tb), type_w);
+            try s.printPadded(w, .rr_type, dns_text.typeName(q.qtype, &tb), type_w);
             try w.writeAll("  ");
             try dns_text.printPadded(w, q.server, srv_w);
             try w.writeAll("  ");
-            try dns_text.printPadded(w, dns_text.protocolLabel(q.http_version, q.protocol), proto_w);
+            try s.printPadded(w, .info, dns_text.protocolLabel(q.http_version, q.protocol), proto_w);
             try w.writeAll("  ");
             const rc_str = if (q.rcode) |rc| dns_text.rcodeName(rc, &rb) else (q.error_name orelse "ERROR");
-            try dns_text.printPadded(w, rc_str, rcode_w);
-            try w.print("  {d} ms", .{q.elapsed_ms});
-            if (q.tcp_fallback) try w.writeAll(" [TCP fallback]");
-            if (q.retries != 0) try w.print(" [retries={d}]", .{q.retries});
+            const rc_role = if (q.rcode) |rc| style_mod.rcodeRole(rc) else .err;
+            try s.printPadded(w, rc_role, rc_str, rcode_w);
+            try s.print(w, .muted, "  {d} ms", .{q.elapsed_ms});
+            if (q.tcp_fallback) {
+                try w.writeByte(' ');
+                try s.write(w, .warn, "[TCP fallback]");
+            }
+            if (q.retries != 0) {
+                try w.writeByte(' ');
+                try s.print(w, .warn, "[retries={d}]", .{q.retries});
+            }
             try w.writeByte('\n');
         }
         try w.writeByte('\n');
     }
 
-    try w.writeAll("Transport\n");
-    try w.print("Protocol: {s}\nServer: ", .{dns_text.protocolLabel(result.http_version, result.protocol)});
+    try s.headingLine(w, "Transport");
+    try s.write(w, .label, "Protocol:");
+    try w.writeByte(' ');
+    try s.write(w, .info, dns_text.protocolLabel(result.http_version, result.protocol));
+    try w.writeByte('\n');
+    try s.write(w, .label, "Server:");
+    try w.writeByte(' ');
     if (result.server_host.len != 0) {
         try dns_text.writeHostPort(w, result.server_host, result.server_port);
     } else {
         try w.writeAll("unknown");
     }
     try w.writeByte('\n');
-    if (result.resolved_ip) |ip| try w.print("Resolved IP: {s}\n", .{ip});
+    if (result.resolved_ip) |ip| try s.labelFmt(w, "Resolved IP:", " {s}\n", .{ip});
     if (result.protocol == .dot or result.protocol == .doh or result.protocol == .doq) {
         const sni_label = dns_text.effectiveTlsSni(opts, result.server_host) orelse "none (IP target)";
-        try w.print("TLS SNI: {s}\nTLS insecure: {}\nTLS custom CA: {}\n", .{ sni_label, opts.insecure, opts.tls_ca_file != null });
+        try s.labelFmt(w, "TLS SNI:", " {s}\n", .{sni_label});
+        try s.write(w, .label, "TLS insecure:");
+        try w.writeByte(' ');
+        try s.print(w, if (opts.insecure) .warn else .plain, "{}", .{opts.insecure});
+        try w.writeByte('\n');
+        try s.labelFmt(w, "TLS custom CA:", " {}\n", .{opts.tls_ca_file != null});
         if (result.diagnostics.tls) |tls_info| {
-            if (tls_info.version) |v| try w.print("TLS version: {s}\n", .{v});
-            if (tls_info.cipher) |v| try w.print("TLS cipher: {s}\n", .{v});
-            if (tls_info.alpn) |v| try w.print("TLS ALPN: {s}\n", .{v});
+            if (tls_info.version) |v| try s.labelFmt(w, "TLS version:", " {s}\n", .{v});
+            if (tls_info.cipher) |v| try s.labelFmt(w, "TLS cipher:", " {s}\n", .{v});
+            if (tls_info.alpn) |v| try s.labelFmt(w, "TLS ALPN:", " {s}\n", .{v});
         }
     }
     if (result.protocol == .doh and opts.servers.items.len != 0) {
-        try w.print("DoH method: {s}\nDoH path: {s}\n", .{ @tagName(opts.doh_method), opts.servers.items[0].doh_path });
+        try s.labelFmt(w, "DoH method:", " {s}\n", .{@tagName(opts.doh_method)});
+        try s.labelFmt(w, "DoH path:", " {s}\n", .{opts.servers.items[0].doh_path});
     }
 }
 

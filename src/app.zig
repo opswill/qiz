@@ -9,11 +9,14 @@ const help = @import("output/help.zig");
 const response_output = @import("output/response.zig");
 const rdap_output = @import("output/rdap.zig");
 const verify_output = @import("output/verify.zig");
+const style_mod = @import("output/style.zig");
+const compat_terminal = @import("platform/compat/terminal.zig");
 const resolver = @import("query/resolver_config.zig");
 const trace = @import("query/trace.zig");
 const verify_query = @import("query/verify.zig");
 const rdap = @import("query/rdap.zig");
 const bench = @import("bench/runner.zig");
+const ColorMode = @import("options.zig").ColorMode;
 const Options = @import("options.zig").Options;
 const idn = @import("dns/idn.zig");
 
@@ -26,20 +29,32 @@ pub fn run(
     stdout: *std.Io.Writer,
     stderr: *std.Io.Writer,
 ) !u8 {
+    return runWithEnv(io, allocator, args, null, stdout, stderr);
+}
+
+pub fn runWithEnv(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    args: []const []const u8,
+    env: ?*const std.process.Environ.Map,
+    stdout: *std.Io.Writer,
+    stderr: *std.Io.Writer,
+) !u8 {
     var diag: cli.Diagnostic = .{};
     var opts = cli.parseWithDiagnostic(allocator, args, &diag) catch |err| {
         const help_command = inferHelpCommand(args);
-        if (diag.hasMessage()) {
-            try stderr.print("qiz: {s}: {s}; see '{s}'\n", .{ @errorName(err), diag.message(), help_command });
-        } else {
-            try stderr.print("qiz: {s}; see '{s}'\n", .{ @errorName(err), help_command });
-        }
+        const stderr_color = compat_terminal.resolveColor(io, env, inferColorMode(args), .stderr);
+        try printErrorLine(stderr, stderr_color, @errorName(err), if (diag.hasMessage()) diag.message() else null, help_command);
         return error.InvalidArguments;
     };
     defer opts.deinit(allocator);
 
+    const stdout_color = compat_terminal.resolveColor(io, env, opts.color, .stdout);
+    opts.color_enabled = opts.output == .human and stdout_color;
+    opts.stderr_color_enabled = compat_terminal.resolveColor(io, env, opts.color, .stderr);
+
     if (opts.help) {
-        try help.print(stdout, opts.command);
+        try help.printStyled(stdout, opts.command, stdout_color);
         return 0;
     }
     if (opts.version and opts.command == .query) {
@@ -58,11 +73,7 @@ pub fn run(
             .bench => "qiz bench -h",
             .rdap => "qiz whois -h",
         };
-        if (diag.hasMessage()) {
-            try stderr.print("qiz: {s}: {s}; see '{s}'\n", .{ @errorName(err), diag.message(), help_command });
-        } else {
-            try stderr.print("qiz: {s}; see '{s}'\n", .{ @errorName(err), help_command });
-        }
+        try printErrorLine(stderr, opts.stderr_color_enabled, @errorName(err), if (diag.hasMessage()) diag.message() else null, help_command);
         return switch (err) {
             error.UnsupportedFeature => err,
             else => error.InvalidArguments,
@@ -116,7 +127,7 @@ pub fn run(
                 error.InvalidIdnName,
                 error.UnsupportedFeature,
                 => {
-                    try stderr.print("qiz: {s}; see 'qiz verify -h'\n", .{@errorName(err)});
+                    try printErrorLine(stderr, opts.stderr_color_enabled, @errorName(err), null, "qiz verify -h");
                     return error.InvalidArguments;
                 },
                 else => return err,
@@ -147,6 +158,53 @@ pub fn run(
         return err;
     };
     return 0;
+}
+
+pub fn printErrorLine(
+    w: *std.Io.Writer,
+    color_enabled: bool,
+    err_name: []const u8,
+    detail: ?[]const u8,
+    help_command: ?[]const u8,
+) !void {
+    const s = style_mod.Style.init(color_enabled);
+    try s.write(w, .err_bold, "qiz:");
+    try w.writeByte(' ');
+    try s.write(w, .err, err_name);
+    if (detail) |msg| {
+        try w.print(": {s}", .{msg});
+    }
+    if (help_command) |cmd| {
+        try s.print(w, .muted, "; see '{s}'", .{cmd});
+    }
+    try w.writeByte('\n');
+}
+
+pub fn inferColorMode(args: []const []const u8) ColorMode {
+    var mode: ColorMode = .auto;
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        const arg = args[i];
+        if (std.mem.eql(u8, arg, "--")) break;
+        if (std.mem.eql(u8, arg, "--color")) {
+            if (i + 1 < args.len) {
+                i += 1;
+                if (parseColorHint(args[i])) |parsed| mode = parsed;
+            }
+            continue;
+        }
+        if (std.mem.startsWith(u8, arg, "--color=")) {
+            if (parseColorHint(arg["--color=".len..])) |parsed| mode = parsed;
+        }
+    }
+    return mode;
+}
+
+fn parseColorHint(text: []const u8) ?ColorMode {
+    if (std.ascii.eqlIgnoreCase(text, "auto")) return .auto;
+    if (std.ascii.eqlIgnoreCase(text, "always")) return .always;
+    if (std.ascii.eqlIgnoreCase(text, "never")) return .never;
+    return null;
 }
 
 fn inferHelpCommand(args: []const []const u8) []const u8 {
@@ -212,16 +270,16 @@ fn queryFile(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdout: *
 
 fn validateQueryLine(opts: *const Options, line: QueryLine, stderr: *std.Io.Writer) !void {
     if (opts.ecs != null and line.qclass != 1) {
-        try stderr.print("qiz: EcsClassConflict; see 'qiz -h'\n", .{});
+        try printErrorLine(stderr, opts.stderr_color_enabled, "EcsClassConflict", null, "qiz -h");
         return error.InvalidArguments;
     }
     if (idn.hasNonAscii(line.name)) {
         if (!opts.idn_enabled) {
-            try stderr.print("qiz: UnsupportedFeature; see 'qiz -h'\n", .{});
+            try printErrorLine(stderr, opts.stderr_color_enabled, "UnsupportedFeature", null, "qiz -h");
             return error.UnsupportedFeature;
         }
         if (!std.unicode.utf8ValidateSlice(line.name)) {
-            try stderr.print("qiz: InvalidIdnName; see 'qiz -h'\n", .{});
+            try printErrorLine(stderr, opts.stderr_color_enabled, "InvalidIdnName", null, "qiz -h");
             return error.InvalidArguments;
         }
     }
@@ -240,7 +298,11 @@ fn queryAllHuman(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdou
         queryOnce(io, allocator, opts, stdout, server_index) catch |err| {
             failed = true;
             if (err != error.QueryFailedPrinted) {
-                try stderr.print("qiz: server {s}: {s}\n", .{ opts.servers.items[server_index].host, @errorName(err) });
+                const s = style_mod.Style.init(opts.stderr_color_enabled);
+                try s.write(stderr, .err_bold, "qiz:");
+                try stderr.print(" server {s}: ", .{opts.servers.items[server_index].host});
+                try s.write(stderr, .err, @errorName(err));
+                try stderr.writeByte('\n');
             }
         };
         if (server_index + 1 < opts.servers.items.len and opts.output != .short) try stdout.writeByte('\n');
@@ -289,7 +351,7 @@ fn queryOnce(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdout: *
             try stdout.writeByte('\n');
             return error.QueryFailedPrinted;
         }
-        if (opts.verbose) try response_output.printVerboseQueryWire(stdout, packet);
+        if (opts.verbose) try response_output.printVerboseQueryWireStyled(stdout, opts.color_enabled, packet);
         if (opts.output != .short) {
             try response_output.printQueryFailure(stdout, opts, server_index, err);
             return error.QueryFailedPrinted;

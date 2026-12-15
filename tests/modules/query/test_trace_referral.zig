@@ -676,7 +676,7 @@ test "trace reports UDP to TCP fallback, retries, and single blank line spacing"
         var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
         defer stderr.deinit();
         const code = try qiz.app.run(io, std.testing.allocator, &.{
-            "trace", "app.internal.test", "A", "--root", ref_root, "--trace-max-queries=1", "--retries=0", "--timeout=1000",
+            "trace", "app.internal.test", "A", "--root", ref_root, "--max-queries=1", "--retries=0", "--timeout=1000",
         }, &stdout.writer, &stderr.writer);
         try std.testing.expectEqual(@as(u8, 1), code);
         const out = stdout.written();
@@ -843,7 +843,7 @@ test "trace --json outputs structured delegation hop, authoritative answers, and
         var stderr: std.Io.Writer.Allocating = .init(a);
         defer stderr.deinit();
         const code = try qiz.app.run(io, a, &.{
-            "trace", "app.internal.test", "A", "--root", root, "--trace-max-queries=1", "--retries=0", "--timeout=1000", "--json",
+            "trace", "app.internal.test", "A", "--root", root, "--max-queries=1", "--retries=0", "--timeout=1000", "--json",
         }, &stdout.writer, &stderr.writer);
         try std.testing.expectEqual(@as(u8, 1), code);
 

@@ -238,8 +238,9 @@ EDNS is enabled by default with a `1232`-byte UDP payload size. `BADVERS`/`FORME
 
 | Option | Description |
 |---|---|
-| `--short`, `+short` | Print answer RDATA only (mutually exclusive with `--json`) |
-| `--json` | Emit a JSON document (with `--server-strategy all` or `--file`, failed entries include an `error` field and the command exits non-zero) |
+| `--short`, `+short` | Print answer RDATA only (mutually exclusive with `--json`; never colorized) |
+| `--json` | Emit a JSON document (with `--server-strategy all` or `--file`, failed entries include an `error` field and the command exits non-zero; never colorized) |
+| `--color <auto\|always\|never>` | Control ANSI terminal color across all commands (default `auto`: checks TTY independently per stream, respects non-empty `NO_COLOR` and `TERM=dumb`) |
 | `-v, --verbose` | Append header, full sections, EDNS, TLS/DoH diagnostics, and wire hex to human output |
 | `-T, --timeout <ms>` | Per-query network timeout, default `5000` (excludes system hostname lookup) |
 | `--retries <n>`, `+retry=N` | Retry count (`2` by default for query, `0` for `bench`) |
@@ -290,12 +291,12 @@ Standalone iterative UDP/TCP trace starting from built-in root hints or repeatab
 ```sh
 qiz trace example.com A
 qiz trace example.com A --json
-qiz trace example.com AAAA --tcp --trace-max-queries 32
+qiz trace example.com AAAA --tcp --max-queries 32
 qiz trace internal.example A --root 10.0.0.53 --root 10.0.0.54:5353
 qiz trace -x 1.1.1.1 --verbose
 ```
 
-- `--trace-max-queries <n>` defaults to `64`; supports `--json` (structured per-hop delegation chain), CD/AD, EDNS, `-4/-6`, `--bind`, `--proxy`, `--timeout`, `--retries`, and `-v`.
+- `--max-queries <n>` defaults to `64`; supports `--json` (structured per-hop delegation chain), CD/AD, EDNS, `-4/-6`, `--bind`, `--proxy`, `--timeout`, `--retries`, and `-v`.
 - Falls back to the system resolver when NS glue is unavailable (noted in output); fails over to the next NS on timeout or `FORMERR`/`SERVFAIL`/`NOTIMP`/`REFUSED`; does not follow cross-zone CNAME chains by default.
 - Exits `0` only on an authoritative `NOERROR` or authoritative `NXDOMAIN` response; exits non-zero otherwise.
 - Rejects `@server`/`--server`, `--port`, `--file`, `--short`, DoT/DoH/DoQ, and RD/DO overrides.

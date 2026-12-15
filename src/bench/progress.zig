@@ -1,6 +1,7 @@
 // Benchmark progress counters and stderr reporting.
 const std = @import("std");
 const compat_atomic = @import("../platform/compat/atomic.zig");
+const Style = @import("../output/style.zig").Style;
 
 pub const Progress = struct {
     io: std.Io,
@@ -9,6 +10,7 @@ pub const Progress = struct {
     total: ?u64,
     duration_ms: ?u64,
     terminal_width: ?u16,
+    color_enabled: bool = false,
     done: bool = false,
     completed: compat_atomic.U64 = compat_atomic.U64.init(0),
     failed: compat_atomic.U64 = compat_atomic.U64.init(0),
@@ -19,6 +21,10 @@ pub const Progress = struct {
     err: ?anyerror = null,
 
     pub fn init(io: std.Io, writer: *std.Io.Writer, total: ?u64, duration_ms: ?u64, terminal_width: ?u16) Progress {
+        return initStyled(io, writer, total, duration_ms, terminal_width, false);
+    }
+
+    pub fn initStyled(io: std.Io, writer: *std.Io.Writer, total: ?u64, duration_ms: ?u64, terminal_width: ?u16, color_enabled: bool) Progress {
         return .{
             .io = io,
             .writer = writer,
@@ -26,6 +32,7 @@ pub const Progress = struct {
             .total = total,
             .duration_ms = duration_ms,
             .terminal_width = terminal_width,
+            .color_enabled = color_enabled,
         };
     }
 
@@ -103,13 +110,20 @@ pub const Progress = struct {
         const pct = self.percent(completed, elapsed_ms, final and !interrupted);
         const bar_width = self.barWidth(pct, completed, elapsed_s, qps, failed);
 
+        const s = Style.init(self.color_enabled);
         try self.writer.writeByte('\r');
         if (bar_width == 0) {
-            try self.writer.print("Bench {d: >3}% ", .{pct});
+            try s.write(self.writer, .label, "Bench");
+            try self.writer.writeByte(' ');
+            try s.print(self.writer, .primary, "{d: >3}%", .{pct});
+            try self.writer.writeByte(' ');
         } else {
-            try self.writer.writeAll("Bench [");
-            try self.writeBar(pct, bar_width);
-            try self.writer.print("] {d: >3}% ", .{pct});
+            try s.write(self.writer, .label, "Bench");
+            try self.writer.writeAll(" [");
+            try self.writeBar(s, pct, bar_width);
+            try self.writer.writeAll("] ");
+            try s.print(self.writer, .primary, "{d: >3}%", .{pct});
+            try self.writer.writeByte(' ');
         }
         if (self.total) |total| {
             try self.writer.print("{d}/{d}", .{ completed, total });
@@ -118,7 +132,12 @@ pub const Progress = struct {
         } else {
             try self.writer.print("{d}s {d}", .{ elapsed_s, completed });
         }
-        try self.writer.print(" {d} qps, {d} failed", .{ qps, failed });
+        try self.writer.print(" {d} qps, ", .{qps});
+        if (failed != 0) {
+            try s.print(self.writer, .err, "{d} failed", .{failed});
+        } else {
+            try s.print(self.writer, .muted, "{d} failed", .{failed});
+        }
         try self.writer.writeAll("\x1b[K");
         try self.writer.flush();
     }
@@ -151,9 +170,17 @@ pub const Progress = struct {
         return @min(available, 40);
     }
 
-    fn writeBar(self: *Progress, pct: u64, width: usize) !void {
+    fn writeBar(self: *Progress, s: Style, pct: u64, width: usize) !void {
         const filled: usize = @intCast(@min(@as(u64, width), (pct * width) / 100));
-        for (0..filled) |_| try self.writer.writeByte('#');
-        for (filled..width) |_| try self.writer.writeByte('.');
+        if (filled != 0) {
+            try s.begin(self.writer, .info);
+            for (0..filled) |_| try self.writer.writeByte('#');
+            try s.end(self.writer, .info);
+        }
+        if (filled < width) {
+            try s.begin(self.writer, .muted);
+            for (filled..width) |_| try self.writer.writeByte('.');
+            try s.end(self.writer, .muted);
+        }
     }
 };

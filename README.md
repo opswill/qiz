@@ -238,8 +238,9 @@ EDNS 默认开启，默认 UDP payload size 为 `1232`；遇 `BADVERS`/`FORMERR`
 
 | 参数 | 说明 |
 |---|---|
-| `--short`, `+short` | 仅输出 answer RDATA（与 `--json` 互斥） |
-| `--json` | 输出 JSON 文档（`--server-strategy all` 或 `--file` 下单条失败写入 `error` 字段并最终返回非零） |
+| `--short`, `+short` | 仅输出 answer RDATA（与 `--json` 互斥；永不着色） |
+| `--json` | 输出 JSON 文档（`--server-strategy all` 或 `--file` 下单条失败写入 `error` 字段并最终返回非零；永不着色） |
+| `--color <auto\|always\|never>` | 控制所有子命令的终端着色（默认 `auto`：`stdout`/`stderr` 独立检测 TTY，遵循非空 `NO_COLOR` 与 `TERM=dumb`） |
 | `-v, --verbose` | 在 human 输出后追加 header、完整 section、EDNS、TLS/DoH 诊断与 wire hex |
 | `-T, --timeout <ms>` | 单次网络超时，默认 `5000`（不含系统 hostname lookup） |
 | `--retries <n>`, `+retry=N` | 重试次数（query 默认 `2`，bench 默认 `0`） |
@@ -290,12 +291,12 @@ qiz verify @1.1.1.1 example.com A --verify-time 2026-12-09T00:00:00Z --max-queri
 ```sh
 qiz trace example.com A
 qiz trace example.com A --json
-qiz trace example.com AAAA --tcp --trace-max-queries 32
+qiz trace example.com AAAA --tcp --max-queries 32
 qiz trace internal.example A --root 10.0.0.53 --root 10.0.0.54:5353
 qiz trace -x 1.1.1.1 --verbose
 ```
 
-- `--trace-max-queries <n>` 默认 `64`；支持 `--json`（输出每一跳的结构化委派链）、CD/AD、EDNS、`-4/-6`、`--bind`、`--proxy`、`--timeout`、`--retries`、`-v`。
+- `--max-queries <n>` 默认 `64`；支持 `--json`（输出每一跳的结构化委派链）、CD/AD、EDNS、`-4/-6`、`--bind`、`--proxy`、`--timeout`、`--retries`、`-v`。
 - 无可用 glue 时回退系统 resolver 解析 NS 地址并标记；同区节点遇超时或 `FORMERR`/`SERVFAIL`/`NOTIMP`/`REFUSED` 自动切换下一个 NS；默认不跨区追踪 CNAME。
 - 收到权威 `NOERROR` 或权威 `NXDOMAIN` 时退出码 `0`，其余终止原因返回非零。
 - 不支持 `@server`/`--server`、`--port`、`--file`、`--short`、DoT/DoH/DoQ 及 RD/DO 覆盖。

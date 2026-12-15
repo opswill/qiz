@@ -268,6 +268,13 @@ fn defaultPort(protocol: Protocol) u16 {
     };
 }
 
+pub fn parseColorMode(text: []const u8) !options_mod.ColorMode {
+    if (std.ascii.eqlIgnoreCase(text, "auto")) return .auto;
+    if (std.ascii.eqlIgnoreCase(text, "always")) return .always;
+    if (std.ascii.eqlIgnoreCase(text, "never")) return .never;
+    return error.InvalidColor;
+}
+
 pub fn parseServerStrategy(text: []const u8) !options_mod.ServerStrategy {
     if (std.ascii.eqlIgnoreCase(text, "first")) return .first;
     if (std.ascii.eqlIgnoreCase(text, "all")) return .all;

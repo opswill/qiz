@@ -1,7 +1,7 @@
 // Package manifest, version, and minimum Zig version for qiz.
 .{
     .name = .qiz,
-    .version = "1.1.0",
+    .version = "1.2.0",
     .minimum_zig_version = "0.17.1",
     .fingerprint = 0xae9d93b9a068360c,
     .dependencies = .{},
