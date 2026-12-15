@@ -76,7 +76,7 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
 
         var budget_exhausted = false;
         for (servers.items, 0..) |server, server_index| {
-            if (query_count >= opts.trace_max_queries) {
+            if (query_count >= opts.max_queries) {
                 budget_exhausted = true;
                 break;
             }
@@ -135,11 +135,11 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                     try json_rec.finish(stdout, opts, false, .network_error, @errorName(last_err), last_err, query_count, elapsedMs(io, trace_started));
                 }
             } else if (budget_exhausted) {
-                try stdout.writeAll("\nTrace stopped: max queries reached\n");
+                try trace_output.printStopped(stdout, opts.color_enabled, true, "max queries reached");
             } else if (last_err == error.Timeout) {
-                try stdout.writeAll("\nTrace stopped: timeout\n");
+                try trace_output.printStopped(stdout, opts.color_enabled, true, "timeout");
             } else {
-                try stdout.print("\nTrace stopped: {s}\n", .{@errorName(last_err)});
+                try trace_output.printStopped(stdout, opts.color_enabled, true, @errorName(last_err));
             }
             return false;
         };
@@ -171,18 +171,18 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                     trace_started,
                 );
             }
-            try trace_output.printHop(stdout, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
-            try trace_output.printResult(stdout, full_rcode, if (authoritative_nxdomain) "authoritative (AA)" else "stopped", null);
+            try trace_output.printHop(stdout, opts.color_enabled, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
+            try trace_output.printResult(stdout, opts.color_enabled, full_rcode, if (authoritative_nxdomain) "authoritative (AA)" else "stopped", null);
             if (opts.verbose) {
                 try printHopVerbose(stdout, allocator, &display, &active_hop);
             } else {
                 try response_output.printTraceRecords(stdout, allocator, &display, active_hop.response, full_rcode == 3);
             }
             if (authoritative_nxdomain) {
-                try stdout.print("Trace complete: {d} queries, authoritative NXDOMAIN\n", .{query_count});
+                try trace_output.printComplete(stdout, opts.color_enabled, query_count, "authoritative NXDOMAIN");
                 return true;
             }
-            try stdout.print("Trace stopped: status {s} ({d} queries)\n", .{ rcode_name, query_count });
+            try trace_output.printStoppedStatus(stdout, opts.color_enabled, rcode_name, query_count);
             return false;
         }
         if (header.aa == 1) {
@@ -210,9 +210,9 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                 );
             }
 
-            try trace_output.printHop(stdout, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
+            try trace_output.printHop(stdout, opts.color_enabled, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
             const state = if (header.ancount == 0) "authoritative NODATA (AA)" else "authoritative answer (AA)";
-            try trace_output.printResult(stdout, full_rcode, state, null);
+            try trace_output.printResult(stdout, opts.color_enabled, full_rcode, state, null);
             if (cname_target) |target| {
                 try trace_output.printCnameNotFollowed(stdout, allocator, &display, target);
             }
@@ -221,7 +221,7 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
             } else {
                 try response_output.printTraceRecords(stdout, allocator, &display, active_hop.response, header.ancount == 0);
             }
-            try stdout.print("Trace complete: {d} queries, authoritative response\n", .{query_count});
+            try trace_output.printComplete(stdout, opts.color_enabled, query_count, "authoritative response");
             return true;
         }
 
@@ -257,13 +257,13 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                 );
             }
 
-            try trace_output.printHop(stdout, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
+            try trace_output.printHop(stdout, opts.color_enabled, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
             if (is_cname_referral) {
-                try trace_output.printResult(stdout, full_rcode, "non-authoritative CNAME referral", referral.owner);
+                try trace_output.printResult(stdout, opts.color_enabled, full_rcode, "non-authoritative CNAME referral", referral.owner);
                 try trace_output.printCnameNotFollowed(stdout, allocator, &display, cname_target.?);
             } else {
-                try trace_output.printResult(stdout, full_rcode, "non-authoritative answer", null);
-                try stdout.writeAll("   Warning: non-authoritative response from delegated server\n");
+                try trace_output.printResult(stdout, opts.color_enabled, full_rcode, "non-authoritative answer", null);
+                try trace_output.printWarning(stdout, opts.color_enabled, "non-authoritative response from delegated server");
                 if (cname_target) |target| {
                     try trace_output.printCnameNotFollowed(stdout, allocator, &display, target);
                 }
@@ -274,9 +274,9 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                 try response_output.printTraceRecords(stdout, allocator, &display, active_hop.response, false);
             }
             if (is_cname_referral) {
-                try stdout.writeAll("Trace stopped: non-authoritative CNAME referral (target not followed)\n");
+                try trace_output.printStopped(stdout, opts.color_enabled, false, "non-authoritative CNAME referral (target not followed)");
             } else {
-                try stdout.writeAll("Trace stopped: non-authoritative answer; recursive resolver or DNS interception\n");
+                try trace_output.printStopped(stdout, opts.color_enabled, false, "non-authoritative answer; recursive resolver or DNS interception");
             }
             return false;
         }
@@ -305,11 +305,11 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                         trace_started,
                     );
                 }
-                try trace_output.printHop(stdout, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
-                try trace_output.printResult(stdout, full_rcode, "referral", owner);
-                try trace_output.printDelegation(stdout, referral.ns_names.items.len, referral.servers.items.len, null);
+                try trace_output.printHop(stdout, opts.color_enabled, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
+                try trace_output.printResult(stdout, opts.color_enabled, full_rcode, "referral", owner);
+                try trace_output.printDelegation(stdout, opts.color_enabled, referral.ns_names.items.len, referral.servers.items.len, null);
                 if (opts.verbose) try printHopVerbose(stdout, allocator, &display, &active_hop);
-                try stdout.writeAll("Trace stopped: referral did not make delegation progress\n");
+                try trace_output.printStopped(stdout, opts.color_enabled, false, "referral did not make delegation progress");
                 return false;
             }
         }
@@ -342,18 +342,18 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                         trace_started,
                     );
                 }
-                try trace_output.printHop(stdout, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
-                try trace_output.printResult(stdout, full_rcode, "referral", referral.owner);
-                try trace_output.printDelegation(stdout, 0, 0, null);
+                try trace_output.printHop(stdout, opts.color_enabled, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
+                try trace_output.printResult(stdout, opts.color_enabled, full_rcode, "referral", referral.owner);
+                try trace_output.printDelegation(stdout, opts.color_enabled, 0, 0, null);
                 if (opts.verbose) try printHopVerbose(stdout, allocator, &display, &active_hop);
-                try stdout.writeAll("Trace stopped: referral contained no usable glue addresses\n");
+                try trace_output.printStopped(stdout, opts.color_enabled, false, "referral contained no usable glue addresses");
                 return false;
             }
             var resolved = try resolveNsNames(io, allocator, opts, referral.ns_names.items, &query_count);
             if (resolved.items.len == 0) {
                 freeServerList(allocator, &resolved);
                 if (json_mode) {
-                    const maxed = query_count >= opts.trace_max_queries;
+                    const maxed = query_count >= opts.max_queries;
                     return finishJsonWithHop(
                         io,
                         stdout,
@@ -374,14 +374,14 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                         trace_started,
                     );
                 }
-                try trace_output.printHop(stdout, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
-                try trace_output.printResult(stdout, full_rcode, "referral", referral.owner);
-                try trace_output.printDelegation(stdout, referral.ns_names.items.len, 0, null);
+                try trace_output.printHop(stdout, opts.color_enabled, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
+                try trace_output.printResult(stdout, opts.color_enabled, full_rcode, "referral", referral.owner);
+                try trace_output.printDelegation(stdout, opts.color_enabled, referral.ns_names.items.len, 0, null);
                 if (opts.verbose) try printHopVerbose(stdout, allocator, &display, &active_hop);
-                if (query_count >= opts.trace_max_queries) {
-                    try stdout.writeAll("Trace stopped: max queries reached\n");
+                if (query_count >= opts.max_queries) {
+                    try trace_output.printStopped(stdout, opts.color_enabled, false, "max queries reached");
                 } else {
-                    try stdout.writeAll("Trace stopped: referral contained no usable glue addresses\n");
+                    try trace_output.printStopped(stdout, opts.color_enabled, false, "referral contained no usable glue addresses");
                 }
                 return false;
             }
@@ -408,10 +408,10 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                 },
             ));
         } else {
-            try trace_output.printHop(stdout, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
-            try trace_output.printResult(stdout, full_rcode, "referral", referral.owner);
-            try trace_output.printDelegation(stdout, referral.ns_names.items.len, next.items.len, selected);
-            if (resolved_via_system) try stdout.writeAll("   Note: NS addresses resolved through the system resolver (RD=1)\n");
+            try trace_output.printHop(stdout, opts.color_enabled, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
+            try trace_output.printResult(stdout, opts.color_enabled, full_rcode, "referral", referral.owner);
+            try trace_output.printDelegation(stdout, opts.color_enabled, referral.ns_names.items.len, next.items.len, selected);
+            if (resolved_via_system) try trace_output.printNote(stdout, opts.color_enabled, "NS addresses resolved through the system resolver (RD=1)");
             if (opts.verbose) try printHopVerbose(stdout, allocator, &display, &active_hop);
         }
 
@@ -554,7 +554,7 @@ fn resolveNsNames(
     errdefer freeServerList(allocator, &out);
 
     for (ns_names) |ns_name| {
-        if (query_count.* >= opts.trace_max_queries) break;
+        if (query_count.* >= opts.max_queries) break;
         var ips = try resolveSingleName(io, allocator, opts, system_servers.items, ns_name, query_count);
         defer {
             for (ips.items) |ip| allocator.free(ip);
@@ -593,7 +593,7 @@ fn resolveSingleName(
     };
     for (qtypes) |qtype| {
         for (system_servers) |server_host| {
-            if (query_count.* >= opts.trace_max_queries) return ips;
+            if (query_count.* >= opts.max_queries) return ips;
             const ok = resolveRecord(io, allocator, opts, server_host, name, qtype, &ips, query_count) catch |err| {
                 if (err == error.OutOfMemory or err == error.Canceled) return err;
                 continue;

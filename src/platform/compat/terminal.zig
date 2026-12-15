@@ -1,11 +1,57 @@
 // Cross-platform terminal capability helpers.
 const std = @import("std");
 const builtin = @import("builtin");
+const ColorMode = @import("../../options.zig").ColorMode;
 const posix = std.posix;
 const windows = std.os.windows;
 
+pub const Stream = enum { stdout, stderr };
+
+fn streamFile(stream: Stream) std.Io.File {
+    return switch (stream) {
+        .stdout => std.Io.File.stdout(),
+        .stderr => std.Io.File.stderr(),
+    };
+}
+
+pub fn isTty(io: std.Io, stream: Stream) bool {
+    return streamFile(stream).isTty(io) catch false;
+}
+
+pub fn enableAnsi(io: std.Io, stream: Stream) bool {
+    streamFile(stream).enableAnsiEscapeCodes(io) catch return false;
+    return true;
+}
+
 pub fn enableStderrAnsi(io: std.Io) void {
-    std.Io.File.stderr().enableAnsiEscapeCodes(io) catch {};
+    _ = enableAnsi(io, .stderr);
+}
+
+pub fn resolveColor(
+    io: std.Io,
+    env: ?*const std.process.Environ.Map,
+    mode: ColorMode,
+    stream: Stream,
+) bool {
+    switch (mode) {
+        .never => return false,
+        .always => {
+            if (isTty(io, stream)) _ = enableAnsi(io, stream);
+            return true;
+        },
+        .auto => {
+            if (env) |map| {
+                if (map.get("NO_COLOR")) |val| {
+                    if (val.len != 0) return false;
+                }
+                if (map.get("TERM")) |term| {
+                    if (std.ascii.eqlIgnoreCase(term, "dumb")) return false;
+                }
+            }
+            if (!isTty(io, stream)) return false;
+            return enableAnsi(io, stream);
+        },
+    }
 }
 
 pub fn stderrWidth(io: std.Io) ?u16 {

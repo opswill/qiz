@@ -236,3 +236,100 @@ test "qiz trace exits 1 when custom root returns SERVFAIL" {
     try std.testing.expectEqual(std.process.Child.Term{ .exited = 1 }, trace_res.term);
     try std.testing.expect(std.mem.find(u8, trace_res.stdout, "Trace stopped: status SERVFAIL (1 queries)\n") != null);
 }
+
+test "qiz --color controls ANSI output for help, query, short, json, and errors" {
+    // Invalid --color exits 2.
+    const bad = try runQiz(&.{ "example.com", "--color=invalid" });
+    defer freeResult(bad);
+    try std.testing.expectEqual(std.process.Child.Term{ .exited = 2 }, bad.term);
+    try std.testing.expect(std.mem.find(u8, bad.stderr, "InvalidColor") != null);
+
+    // Non-TTY default (auto) emits no ANSI on help.
+    const help_auto = try runQiz(&.{"--help"});
+    defer freeResult(help_auto);
+    try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, help_auto.term);
+    try std.testing.expect(std.mem.find(u8, help_auto.stdout, "\x1b[") == null);
+
+    // --color=always enables light ANSI styling on help (even if --json is also passed); --color=never disables it.
+    const help_always = try runQiz(&.{ "--color=always", "--help" });
+    defer freeResult(help_always);
+    try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, help_always.term);
+    try std.testing.expect(std.mem.find(u8, help_always.stdout, "\x1b[1;36mUsage:\x1b[0m") != null);
+    try std.testing.expect(std.mem.find(u8, help_always.stdout, "\x1b[2m  --verify-time") != null);
+
+    const help_json_always = try runQiz(&.{ "--json", "--color=always", "--help" });
+    defer freeResult(help_json_always);
+    try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, help_json_always.term);
+    try std.testing.expect(std.mem.find(u8, help_json_always.stdout, "\x1b[1;36mUsage:\x1b[0m") != null);
+
+    // Compact shared option groups in bench/verify help are colorized uniformly.
+    const bench_help_color = try runQiz(&.{ "bench", "--color=always", "-h" });
+    defer freeResult(bench_help_color);
+    try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, bench_help_color.term);
+    try std.testing.expect(std.mem.find(u8, bench_help_color.stdout, "\x1b[36m-P, --protocol <udp|tcp|dot|doh|doq>, --udp/--tcp/--dot/--doh/--doq, --tcp-fallback\x1b[0m") != null);
+    try std.testing.expect(std.mem.find(u8, bench_help_color.stdout, "\x1b[36m--ecs, --cookie, --nsid, --padding\x1b[0m") != null);
+    try std.testing.expect(std.mem.find(u8, bench_help_color.stdout, "Select DNS transport") == null);
+
+    const help_never = try runQiz(&.{ "--color=never", "--help" });
+    defer freeResult(help_never);
+    try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, help_never.term);
+    try std.testing.expect(std.mem.find(u8, help_never.stdout, "\x1b[") == null);
+
+    // --color=always colors CLI errors on stderr too.
+    const err_always = try runQiz(&.{ "--color=always", "--not-a-real-flag" });
+    defer freeResult(err_always);
+    try std.testing.expectEqual(std.process.Child.Term{ .exited = 2 }, err_always.term);
+    try std.testing.expect(std.mem.find(u8, err_always.stderr, "\x1b[1;31mqiz:\x1b[0m") != null);
+
+    // End-to-end query against loopback fake DNS server.
+    var sock = try net.bindUdp(0);
+    defer sock.close(io);
+    const port = sock.address.getPort();
+    const server_arg = try a.print("@127.0.0.1:{d}", .{port});
+    defer a.free(server_arg);
+
+    const State = struct {
+        sock: *std.Io.net.Socket,
+        fn serve(self: *@This()) anyerror!void {
+            while (true) {
+                var req: [512]u8 = undefined;
+                var resp: [512]u8 = undefined;
+                const msg = self.sock.receive(io, &req) catch |err| {
+                    if (net.isPeerGone(err)) continue;
+                    return err;
+                };
+                const payload = try buildAResponse(&resp, msg.data, .{ 198, 51, 100, 77 });
+                self.sock.send(io, &msg.from, payload) catch |err| {
+                    if (net.isPeerGone(err)) continue;
+                    return err;
+                };
+            }
+        }
+    };
+    var state: State = .{ .sock = &sock };
+    var task: ?net.Task = try std.Io.concurrent(io, State.serve, .{&state});
+    defer net.stop(&task);
+
+    // Human query with --color=always includes ANSI.
+    const q_color = try runQiz(&.{ server_arg, "example.com", "A", "--color=always", "--timeout=2000", "--retries=0" });
+    defer freeResult(q_color);
+    try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, q_color.term);
+    try std.testing.expect(std.mem.find(u8, q_color.stdout, "\x1b[32mNOERROR\x1b[0m") != null);
+    try std.testing.expect(std.mem.find(u8, q_color.stdout, "198.51.100.77") != null);
+
+    // --short never emits ANSI even with --color=always.
+    const q_short = try runQiz(&.{ server_arg, "example.com", "A", "--short", "--color=always", "--timeout=2000", "--retries=0" });
+    defer freeResult(q_short);
+    try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, q_short.term);
+    try std.testing.expect(std.mem.find(u8, q_short.stdout, "\x1b[") == null);
+    try std.testing.expectEqualStrings("198.51.100.77\n", q_short.stdout);
+
+    // --json never emits ANSI even with --color=always and remains valid JSON.
+    const q_json = try runQiz(&.{ server_arg, "example.com", "A", "--json", "--color=always", "--timeout=2000", "--retries=0" });
+    defer freeResult(q_json);
+    try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, q_json.term);
+    try std.testing.expect(std.mem.find(u8, q_json.stdout, "\x1b[") == null);
+    const parsed = try std.json.parseFromSlice(std.json.Value, a, q_json.stdout, .{});
+    defer parsed.deinit();
+    try std.testing.expect(parsed.value == .object);
+}

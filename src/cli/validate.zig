@@ -84,7 +84,7 @@ pub fn optionsWithDiagnostic(opts: *const Options, diag: ?*Diagnostic) !void {
 fn validateQuery(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.rdap_base != null) return fail(diag, error.UnsupportedFeature, "--rdap-base is only supported by 'qiz whois'", .{});
     if (opts.trace_roots.items.len != 0) return fail(diag, error.UnsupportedFeature, "--root is only supported by 'qiz trace' and 'qiz verify --iterative'", .{});
-    if (opts.trace_max_queries_set) return fail(diag, error.UnsupportedFeature, "--trace-max-queries is only supported by 'qiz trace'", .{});
+    if (opts.max_queries_set) return fail(diag, error.UnsupportedFeature, "--max-queries is only supported by 'qiz trace' and 'qiz verify'", .{});
     if (opts.verify_options_set) return fail(diag, error.UnsupportedFeature, "DNSSEC verification options are only supported by 'qiz verify'", .{});
     if (opts.bench_options_set) return fail(diag, error.UnsupportedFeature, "benchmark options are only supported by 'qiz bench'", .{});
     if (opts.query_file != null and (opts.name != null or opts.qtype_explicit or opts.qclass_explicit)) {
@@ -96,9 +96,6 @@ fn validateVerify(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.short_requested) return fail(diag, error.OutputConflict, "verify does not support '--short' or '+short'", .{});
     if (opts.query_file != null) return fail(diag, error.UnsupportedFeature, "verify does not support '--file'", .{});
     if (opts.rdap_base != null) return fail(diag, error.UnsupportedFeature, "verify does not support '--rdap-base'", .{});
-    if (opts.trace_max_queries_set) {
-        return fail(diag, error.UnsupportedFeature, "verify does not support '--trace-max-queries'; use '--max-queries' instead", .{});
-    }
     if (opts.bench_options_set) return fail(diag, error.UnsupportedFeature, "verify does not support benchmark options", .{});
     if (opts.verify_iterative) {
         if (opts.servers.items.len != 0) {
@@ -134,7 +131,7 @@ fn validateVerify(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.dns_flags_set) {
         return fail(diag, error.UnsupportedFeature, "verify manages RD, CD, AD, and DO automatically; DNS flag overrides (--rd/--cd/--ad/--dnssec) are not supported", .{});
     }
-    if (opts.verify_max_queries == 0) {
+    if (opts.max_queries == 0) {
         return fail(diag, error.InvalidCount, "--max-queries must be greater than 0", .{});
     }
     if (opts.verify_no_default_anchors and opts.verify_trust_anchors.items.len == 0 and opts.verify_trust_anchor_files.items.len == 0) {
@@ -177,7 +174,7 @@ fn validateTrace(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.trace_fixed_flags_set) {
         return fail(diag, error.UnsupportedFeature, "trace fixes RD=0 and DO=1; --rd/--no-rd/--dnssec cannot override them", .{});
     }
-    if (opts.trace_max_queries == 0) return fail(diag, error.InvalidCount, "--trace-max-queries must be greater than 0", .{});
+    if (opts.max_queries == 0) return fail(diag, error.InvalidCount, "--max-queries must be greater than 0", .{});
     try validateRoots(opts, diag);
 }
 
@@ -216,7 +213,7 @@ fn validateBench(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.verbose) return fail(diag, error.UnsupportedFeature, "bench does not support '--verbose'", .{});
     if (opts.rdap_base != null) return fail(diag, error.UnsupportedFeature, "bench does not support '--rdap-base'", .{});
     if (opts.trace_roots.items.len != 0) return fail(diag, error.UnsupportedFeature, "bench does not support '--root'", .{});
-    if (opts.trace_max_queries_set) return fail(diag, error.UnsupportedFeature, "bench does not support '--trace-max-queries'", .{});
+    if (opts.max_queries_set) return fail(diag, error.UnsupportedFeature, "bench does not support '--max-queries'", .{});
     if (opts.verify_options_set) return fail(diag, error.UnsupportedFeature, "bench does not support verify options", .{});
     if (opts.server_strategy_set) return fail(diag, error.UnsupportedFeature, "bench runs every server and does not support '--server-strategy'", .{});
     if (opts.bench_count == 0) return fail(diag, error.InvalidCount, "--count must be greater than 0", .{});
@@ -253,7 +250,7 @@ fn validateRdap(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.dns_flags_set or opts.edns_options_set or opts.tcp_fallback_set) {
         return fail(diag, error.UnsupportedFeature, "whois does not support DNS flags, EDNS, or --tcp-fallback options", .{});
     }
-    if (opts.trace_roots.items.len != 0 or opts.trace_max_queries_set or opts.verify_options_set or opts.bench_options_set) {
+    if (opts.trace_roots.items.len != 0 or opts.max_queries_set or opts.verify_options_set or opts.bench_options_set) {
         return fail(diag, error.UnsupportedFeature, "whois does not support trace, verify, or benchmark options", .{});
     }
     if (opts.doh_path_set or opts.doh_method_set or opts.http_version_set or opts.doh_headers.items.len != 0 or opts.tls_server_name != null) {

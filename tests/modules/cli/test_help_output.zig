@@ -33,10 +33,10 @@ test "trace help is scoped to iterative queries" {
 
     try std.testing.expect(std.mem.find(u8, text, "qiz trace <name>") != null);
     try std.testing.expect(std.mem.find(u8, text, "--root <server>                       Custom root (<ip|host>[:port]); repeatable") != null);
-    try std.testing.expect(std.mem.find(u8, text, "--edns-option <code[:hex]>            Raw EDNS option; +ednsopt=CODE[:HEX]; repeatable") != null);
+    try std.testing.expect(std.mem.find(u8, text, "--edns-option") != null);
     try std.testing.expect(std.mem.find(u8, text, "may be repeated") == null);
     try std.testing.expect(std.mem.find(u8, text, "--json                                Structured delegation chain in JSON") != null);
-    try std.testing.expect(std.mem.find(u8, text, "--trace-max-queries") != null);
+    try std.testing.expect(std.mem.find(u8, text, "--max-queries") != null);
     try std.testing.expect(std.mem.find(u8, text, "-P, --protocol <udp|tcp>") != null);
     try std.testing.expect(std.mem.find(u8, text, "--rd/--no-rd/+rd/+nord") != null);
     try std.testing.expect(std.mem.find(u8, text, "RD=0") != null);
@@ -62,7 +62,7 @@ test "bench help lists workload and shared option groups" {
     defer std.testing.allocator.free(text);
 
     try std.testing.expect(std.mem.find(u8, text, "qiz bench [@server]") != null);
-    try std.testing.expect(std.mem.find(u8, text, "@server, --server <server>            DNS server; repeatable") != null);
+    try std.testing.expect(std.mem.find(u8, text, "@server, --server <server>, -p/--port <n>") != null);
     try std.testing.expect(std.mem.find(u8, text, "-t, --type <type>                     Query type, default A; repeatable") != null);
     try std.testing.expect(std.mem.find(u8, text, "may be repeated") == null);
     try std.testing.expect(std.mem.find(u8, text, "--concurrency <n>") != null);

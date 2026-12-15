@@ -26,7 +26,7 @@ test "verify command parses all 5 validation options and validates conflicts" {
         try std.testing.expectEqual(@as(usize, 1), opts.verify_trust_anchor_files.items.len);
         try std.testing.expect(opts.verify_no_default_anchors);
         try std.testing.expectEqualStrings("+24h", opts.verify_time.?);
-        try std.testing.expectEqual(@as(u32, 32), opts.verify_max_queries);
+        try std.testing.expectEqual(@as(u32, 32), opts.max_queries);
         try qiz.validate.options(&opts);
     }
 
@@ -68,7 +68,6 @@ test "verify command parses all 5 validation options and validates conflicts" {
         .{ .args = &.{ "verify", "example.com", "--max-queries=0" }, .err = error.InvalidCount },
         .{ .args = &.{ "verify", "example.com", "--verify-time=not-a-time" }, .err = error.InvalidVerifyTime },
         .{ .args = &.{ "verify", "example.com", "--root", "1.1.1.1" }, .err = error.UnsupportedFeature },
-        .{ .args = &.{ "verify", "example.com", "--trace-max-queries=10" }, .err = error.UnsupportedFeature },
         .{ .args = &.{ "verify", "--iterative", "@1.1.1.1", "example.com" }, .err = error.UnsupportedFeature },
         .{ .args = &.{ "verify", "--iterative", "--port", "5353", "example.com" }, .err = error.UnsupportedFeature },
         .{ .args = &.{ "verify", "--iterative", "--server-strategy", "first", "example.com" }, .err = error.UnsupportedFeature },

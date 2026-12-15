@@ -203,9 +203,9 @@ fn parseInner(
             try parse_values.appendTraceRoot(allocator, &opts, val);
             continue;
         }
-        if (try optionValue(args, &i, "--trace-max-queries", null, failing_value)) |val| {
-            opts.trace_max_queries = try std.fmt.parseInt(u32, val, 10);
-            opts.trace_max_queries_set = true;
+        if (try optionValue(args, &i, "--max-queries", null, failing_value)) |val| {
+            opts.max_queries = try std.fmt.parseInt(u32, val, 10);
+            opts.max_queries_set = true;
             continue;
         }
         if (try optionValue(args, &i, "--trust-anchor", null, failing_value)) |val| {
@@ -225,12 +225,6 @@ fn parseInner(
         }
         if (try optionValue(args, &i, "--verify-time", null, failing_value)) |val| {
             opts.verify_time = val;
-            opts.verify_options_set = true;
-            continue;
-        }
-        if (try optionValue(args, &i, "--max-queries", null, failing_value)) |val| {
-            opts.verify_max_queries = try std.fmt.parseInt(u32, val, 10);
-            opts.verify_max_queries_set = true;
             opts.verify_options_set = true;
             continue;
         }
@@ -425,6 +419,10 @@ fn parseInner(
             opts.output = .json;
             continue;
         }
+        if (try optionValue(args, &i, "--color", null, failing_value)) |val| {
+            opts.color = try parse_values.parseColorMode(val);
+            continue;
+        }
         if (try optionValue(args, &i, "--timeout", "-T", failing_value)) |val| {
             opts.timeout_ms = try std.fmt.parseInt(u32, val, 10);
             opts.timeout_set = true;
@@ -551,6 +549,7 @@ fn formatParseDiagnostic(diag: *Diagnostic, err: anyerror, token: []const u8, va
         error.InvalidProxy => diag.set("invalid proxy '{s}' (expected socks5://[user:pass@]host:port)", .{subject}),
         error.Socks5CredentialTooLong => diag.set("SOCKS5 username/password exceeds 255 bytes in '{s}'", .{subject}),
         error.UnknownProtocol => diag.set("unknown protocol '{s}' (expected udp, tcp, dot, doh, or doq)", .{subject}),
+        error.InvalidColor => diag.set("invalid --color value '{s}' (expected auto, always, or never)", .{subject}),
         error.UnknownServerStrategy => diag.set("unknown server strategy '{s}' (expected first, all, or race)", .{subject}),
         error.UnknownBenchFileMode => diag.set("unknown file mode '{s}' (expected cycle or random)", .{subject}),
         error.UnknownDohMethod => diag.set("unknown DoH method '{s}' (expected post or get)", .{subject}),

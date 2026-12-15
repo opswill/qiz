@@ -131,7 +131,7 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options) !type
     const started = std.Io.Clock.Timestamp.now(io, .awake);
     const total_budget_ms: u64 = @min(@as(u64, 120_000), @max(@as(u64, 30_000), @as(u64, opts.timeout_ms) * 6));
     const deadline = started.addDuration(.{ .raw = .fromMilliseconds(@intCast(total_budget_ms)), .clock = .awake });
-    var remaining_requests: u32 = opts.verify_max_queries;
+    var remaining_requests: u32 = opts.max_queries;
 
     var fetch_ctx = FetchContext{
         .io = io,

@@ -15,6 +15,7 @@ const udp_mux = @import("mux/udp_readiness.zig");
 const udp_mux_iocp = @import("mux/udp_iocp.zig");
 const worker_pool = @import("worker_pool.zig");
 const workload = @import("workload.zig");
+const Style = @import("../output/style.zig").Style;
 
 const QueryLine = workload.QueryLine;
 const BenchStats = bench_stats.Stats;
@@ -68,14 +69,22 @@ pub fn runWithProgress(io: std.Io, allocator: std.mem.Allocator, opts: *const Op
     try transport.preconnect(io, allocator);
     try transport.prepare(io, allocator);
     if (compat_signal.isInterrupted()) {
-        if (stderr) |w| try w.writeAll("qiz: benchmark interrupted before measured phase\n");
+        if (stderr) |w| {
+            const s = Style.init(opts.stderr_color_enabled);
+            try s.write(w, .warn, "qiz:");
+            try w.writeAll(" benchmark interrupted before measured phase\n");
+        }
         return error.BenchInterrupted;
     }
 
     if (opts.bench_warmup_count != 0 or opts.bench_warmup_duration_ms != null) {
         try runWarmup(io, allocator, opts, queries.items, &rng, &transport);
         if (compat_signal.isInterrupted()) {
-            if (stderr) |w| try w.writeAll("qiz: benchmark interrupted during warmup\n");
+            if (stderr) |w| {
+                const s = Style.init(opts.stderr_color_enabled);
+                try s.write(w, .warn, "qiz:");
+                try w.writeAll(" benchmark interrupted during warmup\n");
+            }
             return error.BenchInterrupted;
         }
         try transport.resetForMeasuredRun(io, allocator);
@@ -87,7 +96,7 @@ pub fn runWithProgress(io: std.Io, allocator: std.mem.Allocator, opts: *const Op
     defer allocator.free(server_stats);
     for (server_stats) |*server_stat| server_stat.* = .{};
     if (opts.bench_progress and stderr != null) compat_terminal.enableStderrAnsi(io);
-    var progress: ?bench_progress.Progress = if (opts.bench_progress and stderr != null) bench_progress.Progress.init(io, stderr.?, progressTotal(opts), bench_schedule.durationMs(opts, false), compat_terminal.stderrWidth(io)) else null;
+    var progress: ?bench_progress.Progress = if (opts.bench_progress and stderr != null) bench_progress.Progress.initStyled(io, stderr.?, progressTotal(opts), bench_schedule.durationMs(opts, false), compat_terminal.stderrWidth(io), opts.stderr_color_enabled) else null;
     var progress_thread: ?std.Thread = if (progress) |*p| try std.Thread.spawn(.{}, bench_progress.Progress.monitor, .{p}) else null;
     defer if (progress) |*p| {
         p.stop();

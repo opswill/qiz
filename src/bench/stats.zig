@@ -5,7 +5,9 @@ const DohMethod = @import("../options.zig").DohMethod;
 const HttpVersion = @import("../options.zig").HttpVersion;
 const Protocol = @import("../options.zig").Protocol;
 const dns = @import("../dns/wire.zig");
+const style_mod = @import("../output/style.zig");
 const LatencyDistribution = @import("latency_distribution.zig").LatencyDistribution;
+const Style = style_mod.Style;
 
 const latency_bounds_ms = [_]u64{ 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000 };
 
@@ -213,111 +215,162 @@ pub fn writeHuman(w: *std.Io.Writer, opts: *const Options, server_index: ?usize,
 }
 
 pub fn writeHumanWithStatus(w: *std.Io.Writer, opts: *const Options, server_index: ?usize, stats: *const Stats, elapsed_ns: u128, interrupted: bool) !void {
+    const s = Style.init(opts.color_enabled);
     var type_buf: [16]u8 = undefined;
     const total = stats.success + stats.failed;
     const server = if (opts.servers.items.len == 0) null else if (server_index) |i| opts.servers.items[i] else opts.servers.items[0];
-    try w.writeAll("DNS Benchmark\n");
-    if (interrupted and server_index == null) try w.writeAll("Status:      interrupted (partial results)\n");
-    if (server) |s| {
-        try w.writeAll("Target:      ");
-        try writeHostPort(w, s.host, s.port);
-        try w.print(" {s}\n", .{protocolName(opts.protocol)});
-    } else {
-        try w.print("Target:      system resolver {s}\n", .{protocolName(opts.protocol)});
+    try s.write(w, .heading, "DNS Benchmark");
+    try w.writeByte('\n');
+    if (interrupted and server_index == null) {
+        try s.write(w, .label, "Status:      ");
+        try s.write(w, .warn, "interrupted (partial results)");
+        try w.writeByte('\n');
     }
-    if (server_index == null and opts.servers.items.len > 1) try w.print("Servers:     {d}\n", .{opts.servers.items.len});
-    try w.print("Query:       {s} ", .{opts.name orelse "(file)"});
+    if (server) |srv| {
+        try s.write(w, .label, "Target:      ");
+        try writeHostPort(w, srv.host, srv.port);
+        try w.writeByte(' ');
+        try s.write(w, .info, protocolName(opts.protocol));
+        try w.writeByte('\n');
+    } else {
+        try s.write(w, .label, "Target:      ");
+        try w.writeAll("system resolver ");
+        try s.write(w, .info, protocolName(opts.protocol));
+        try w.writeByte('\n');
+    }
+    if (server_index == null and opts.servers.items.len > 1) {
+        try s.write(w, .label, "Servers:     ");
+        try w.print("{d}\n", .{opts.servers.items.len});
+    }
+    try s.write(w, .label, "Query:       ");
+    try s.write(w, .primary, opts.name orelse "(file)");
+    try w.writeByte(' ');
     if (opts.bench_types.items.len > 1) {
         for (opts.bench_types.items, 0..) |qtype, idx| {
             if (idx != 0) try w.writeByte(',');
-            try w.writeAll(typeName(qtype, &type_buf));
+            try s.write(w, .rr_type, typeName(qtype, &type_buf));
         }
         try w.writeByte('\n');
     } else {
         const display_type = if (opts.bench_types.items.len == 1) opts.bench_types.items[0] else opts.qtype;
-        try w.print("{s}\n", .{typeName(display_type, &type_buf)});
+        try s.write(w, .rr_type, typeName(display_type, &type_buf));
+        try w.writeByte('\n');
     }
-    try w.print("Concurrency: {d}\n", .{opts.bench_concurrency});
-    if (server_index == null) try writeBenchConfig(w, opts);
+    try s.write(w, .label, "Concurrency: ");
+    try w.print("{d}\n", .{opts.bench_concurrency});
+    if (server_index == null) try writeBenchConfig(w, s, opts);
     if (opts.bench_warmup_count != 0) {
-        try w.print("Warmup:      {d} requests\n", .{opts.bench_warmup_count});
+        try s.write(w, .label, "Warmup:      ");
+        try w.print("{d} requests\n", .{opts.bench_warmup_count});
     } else if (opts.bench_warmup_duration_ms) |ms| {
-        try w.print("Warmup:      {d} ms\n", .{ms});
+        try s.write(w, .label, "Warmup:      ");
+        try w.print("{d} ms\n", .{ms});
     }
-    try w.print("Requests:    {d}\nDuration:    ", .{total});
+    try s.write(w, .label, "Requests:    ");
+    try w.print("{d}\n", .{total});
+    try s.write(w, .label, "Duration:    ");
     try writeSeconds2(w, elapsed_ns);
     try w.writeAll("\n\n");
-    try w.print("Throughput:  {d} successful qps\n", .{(@as(u128, stats.success) * std.time.ns_per_s) / elapsed_ns});
-    if (stats.failed != 0) try w.print("Attempt rate: {d} qps\n", .{(@as(u128, total) * std.time.ns_per_s) / elapsed_ns});
+    try s.write(w, .label, "Throughput:  ");
+    try s.print(w, if (stats.success != 0) .ok_bold else .err_bold, "{d} successful qps", .{(@as(u128, stats.success) * std.time.ns_per_s) / elapsed_ns});
     try w.writeByte('\n');
-    try w.writeAll("Latency (percentiles approximate)\n  min        ");
-    try writeMillis2(w, if (stats.success == 0) 0 else stats.min_ns);
-    try w.writeAll("\n  avg        ");
-    try writeMillis2(w, if (stats.success == 0) 0 else stats.total_ns / stats.success);
-    try w.writeAll("\n  p50        ");
-    try writeMillis2(w, stats.percentileNs(50));
-    try w.writeAll("\n  p90        ");
-    try writeMillis2(w, stats.percentileNs(90));
-    try w.writeAll("\n  p95        ");
-    try writeMillis2(w, stats.percentileNs(95));
-    try w.writeAll("\n  p99        ");
-    try writeMillis2(w, stats.percentileNs(99));
-    try w.writeAll("\n  max        ");
-    try writeMillis2(w, stats.max_ns);
-    try w.writeAll("\n\n");
-    try writeLatencyHistogram(w, stats);
-    try w.print(
-        "Results\n  success       {d}\n  failed        {d}\n  timeout       {d}\n  network       {d}\n  id_mismatch   {d}\n  rcode_error   {d}\n  negative      {d}\n  validation    {d}\n  retry_count   {d}\n  retry_success {d}\n\nResponses\n  NOERROR       {d}\n  FORMERR       {d}\n  SERVFAIL      {d}\n  NXDOMAIN      {d}\n  NOTIMP        {d}\n  REFUSED       {d}\n  BADVERS       {d}\n  BADCOOKIE     {d}\n  other         {d}\n\nResponse Size\n  min           {d} B\n  avg           {d} B\n  max           {d} B\n",
-        .{
-            stats.success,
-            stats.failed,
-            stats.timeout_failed,
-            stats.network_failed,
-            stats.id_mismatch_failed,
-            stats.rcode_failed,
-            stats.negative_failed,
-            stats.validation_failed,
-            stats.retry_count,
-            stats.retry_success,
-            stats.rcode_counts[0],
-            stats.rcode_counts[1],
-            stats.rcode_counts[2],
-            stats.rcode_counts[3],
-            stats.rcode_counts[4],
-            stats.rcode_counts[5],
-            stats.badvers_failed,
-            stats.badcookie_failed,
-            otherRcodes(stats),
-            if (stats.success == 0) 0 else stats.response_min_bytes,
-            if (stats.success == 0) 0 else stats.response_bytes_total / stats.success,
-            stats.response_max_bytes,
-        },
-    );
+    if (stats.failed != 0) {
+        try s.write(w, .label, "Attempt rate: ");
+        try w.print("{d} qps\n", .{(@as(u128, total) * std.time.ns_per_s) / elapsed_ns});
+    }
+    try w.writeByte('\n');
+    try s.headingLine(w, "Latency (percentiles approximate)");
+    try writeLatencyRow(w, s, "  min        ", if (stats.success == 0) 0 else stats.min_ns, .plain);
+    try writeLatencyRow(w, s, "  avg        ", if (stats.success == 0) 0 else stats.total_ns / stats.success, .plain);
+    try writeLatencyRow(w, s, "  p50        ", stats.percentileNs(50), .primary);
+    try writeLatencyRow(w, s, "  p90        ", stats.percentileNs(90), .plain);
+    try writeLatencyRow(w, s, "  p95        ", stats.percentileNs(95), .plain);
+    try writeLatencyRow(w, s, "  p99        ", stats.percentileNs(99), .primary);
+    try writeLatencyRow(w, s, "  max        ", stats.max_ns, .plain);
+    try w.writeByte('\n');
+    try writeLatencyHistogram(w, s, stats);
+
+    try s.headingLine(w, "Results");
+    try writeCountRow(w, s, "  success       ", stats.success, if (stats.success != 0) .ok else .muted);
+    try writeCountRow(w, s, "  failed        ", stats.failed, if (stats.failed != 0) .err else .muted);
+    try writeCountRow(w, s, "  timeout       ", stats.timeout_failed, if (stats.timeout_failed != 0) .err else .muted);
+    try writeCountRow(w, s, "  network       ", stats.network_failed, if (stats.network_failed != 0) .err else .muted);
+    try writeCountRow(w, s, "  id_mismatch   ", stats.id_mismatch_failed, if (stats.id_mismatch_failed != 0) .err else .muted);
+    try writeCountRow(w, s, "  rcode_error   ", stats.rcode_failed, if (stats.rcode_failed != 0) .err else .muted);
+    try writeCountRow(w, s, "  negative      ", stats.negative_failed, if (stats.negative_failed != 0) .warn else .muted);
+    try writeCountRow(w, s, "  validation    ", stats.validation_failed, if (stats.validation_failed != 0) .err else .muted);
+    try writeCountRow(w, s, "  retry_count   ", stats.retry_count, if (stats.retry_count != 0) .warn else .muted);
+    try writeCountRow(w, s, "  retry_success ", stats.retry_success, if (stats.retry_success != 0) .plain else .muted);
+    try w.writeByte('\n');
+
+    try s.headingLine(w, "Responses");
+    try writeCountRow(w, s, "  NOERROR       ", stats.rcode_counts[0], if (stats.rcode_counts[0] != 0) .ok else .muted);
+    try writeCountRow(w, s, "  FORMERR       ", stats.rcode_counts[1], if (stats.rcode_counts[1] != 0) .err else .muted);
+    try writeCountRow(w, s, "  SERVFAIL      ", stats.rcode_counts[2], if (stats.rcode_counts[2] != 0) .err else .muted);
+    try writeCountRow(w, s, "  NXDOMAIN      ", stats.rcode_counts[3], if (stats.rcode_counts[3] != 0) .warn else .muted);
+    try writeCountRow(w, s, "  NOTIMP        ", stats.rcode_counts[4], if (stats.rcode_counts[4] != 0) .err else .muted);
+    try writeCountRow(w, s, "  REFUSED       ", stats.rcode_counts[5], if (stats.rcode_counts[5] != 0) .err else .muted);
+    try writeCountRow(w, s, "  BADVERS       ", stats.badvers_failed, if (stats.badvers_failed != 0) .err else .muted);
+    try writeCountRow(w, s, "  BADCOOKIE     ", stats.badcookie_failed, if (stats.badcookie_failed != 0) .err else .muted);
+    const other = otherRcodes(stats);
+    try writeCountRow(w, s, "  other         ", other, if (other != 0) .err else .muted);
+    try w.writeByte('\n');
+
+    try s.headingLine(w, "Response Size");
+    try s.labelFmt(w, "  min           ", "{d} B\n", .{if (stats.success == 0) 0 else stats.response_min_bytes});
+    try s.labelFmt(w, "  avg           ", "{d} B\n", .{if (stats.success == 0) 0 else stats.response_bytes_total / stats.success});
+    try s.labelFmt(w, "  max           ", "{d} B\n", .{stats.response_max_bytes});
 }
 
-fn writeBenchConfig(w: *std.Io.Writer, opts: *const Options) !void {
+fn writeLatencyRow(w: *std.Io.Writer, s: Style, label: []const u8, ns: u128, val_role: style_mod.Role) !void {
+    try s.write(w, .label, label);
+    try s.begin(w, val_role);
+    try writeMillis2(w, ns);
+    try s.end(w, val_role);
+    try w.writeByte('\n');
+}
+
+fn writeCountRow(w: *std.Io.Writer, s: Style, label: []const u8, count: u64, role: style_mod.Role) !void {
+    try s.write(w, .label, label);
+    try s.print(w, role, "{d}", .{count});
+    try w.writeByte('\n');
+}
+
+fn writeBenchConfig(w: *std.Io.Writer, s: Style, opts: *const Options) !void {
     if (opts.bench_duration_ms) |ms| {
-        try w.writeAll("Schedule:    duration ");
+        try s.write(w, .label, "Schedule:    ");
+        try w.writeAll("duration ");
         try writeDurationMs(w, ms);
         try w.writeByte('\n');
     }
-    if (opts.bench_connections) |connections| try w.print("Connections: {d}\n", .{connections});
-    if (opts.bench_rate) |rate| try w.print("Rate:        {d} qps\n", .{rate});
+    if (opts.bench_connections) |connections| {
+        try s.write(w, .label, "Connections: ");
+        try w.print("{d}\n", .{connections});
+    }
+    if (opts.bench_rate) |rate| {
+        try s.write(w, .label, "Rate:        ");
+        try w.print("{d} qps\n", .{rate});
+    }
     if (opts.query_file) |path| {
-        try w.print("Workload:    file {s}, mode {s}", .{ path, @tagName(opts.bench_file_mode) });
+        try s.write(w, .label, "Workload:    ");
+        try w.print("file {s}, mode {s}", .{ path, @tagName(opts.bench_file_mode) });
         if (opts.bench_shuffle) try w.writeAll(", shuffle");
         if (opts.bench_seed) |seed| try w.print(", seed {d}", .{seed});
         try w.writeByte('\n');
     }
-    if (opts.bench_random_label_len != 0) try w.print("Random:      left-label {d}\n", .{opts.bench_random_label_len});
+    if (opts.bench_random_label_len != 0) {
+        try s.write(w, .label, "Random:      ");
+        try w.print("left-label {d}\n", .{opts.bench_random_label_len});
+    }
     if (hasFailCondition(opts)) {
-        try w.writeAll("Fail on:     ");
+        try s.write(w, .label, "Fail on:     ");
         try writeFailConditions(w, opts);
         try w.writeByte('\n');
     }
     if (opts.protocol == .doh) {
         const doh_path = if (opts.servers.items.len != 0) opts.servers.items[0].doh_path else opts.doh_path;
-        try w.print("HTTP:        {s} {s} ({s})", .{ dohMethodName(opts.doh_method), doh_path, httpVersionName(opts.http_version) });
+        try s.write(w, .label, "HTTP:        ");
+        try w.print("{s} {s} ({s})", .{ dohMethodName(opts.doh_method), doh_path, httpVersionName(opts.http_version) });
         if (opts.doh_headers.items.len != 0) {
             try w.print(", {d} custom {s}", .{
                 opts.doh_headers.items.len,
@@ -327,7 +380,8 @@ fn writeBenchConfig(w: *std.Io.Writer, opts: *const Options) !void {
         try w.writeByte('\n');
     }
     if ((opts.protocol == .dot or opts.protocol == .doh or opts.protocol == .doq) and (opts.tls_server_name != null or opts.insecure or opts.tls_ca_file != null)) {
-        try w.print("TLS:         sni={s}, insecure={}, custom_ca={}\n", .{ opts.tls_server_name orelse "default", opts.insecure, opts.tls_ca_file != null });
+        try s.write(w, .label, "TLS:         ");
+        try w.print("sni={s}, insecure={}, custom_ca={}\n", .{ opts.tls_server_name orelse "default", opts.insecure, opts.tls_ca_file != null });
     }
 }
 
@@ -373,13 +427,22 @@ fn writeListItem(w: *std.Io.Writer, first: *bool, text: []const u8) !void {
     try w.writeAll(text);
 }
 
-fn writeLatencyHistogram(w: *std.Io.Writer, stats: *const Stats) !void {
+fn writeLatencyHistogram(w: *std.Io.Writer, s: Style, stats: *const Stats) !void {
     if (stats.success == 0) return;
-    try w.writeAll("Latency Histogram\n");
+    try s.headingLine(w, "Latency Histogram");
     for (stats.latency_buckets, 0..) |count, i| {
-        try writeHistogramLabel(w, &latency_bounds_ms, i);
-        try w.print(" {d: >8}  ", .{count});
-        try writePercent2(w, count, stats.success);
+        try writeHistogramLabel(w, s, &latency_bounds_ms, i);
+        if (count == 0) {
+            try s.print(w, .muted, " {d: >8}  ", .{count});
+            try s.begin(w, .muted);
+            try writePercent2(w, count, stats.success);
+            try s.end(w, .muted);
+        } else {
+            try w.print(" {d: >8}  ", .{count});
+            try s.begin(w, .info);
+            try writePercent2(w, count, stats.success);
+            try s.end(w, .info);
+        }
         try w.writeByte('\n');
     }
     try w.writeByte('\n');
@@ -390,7 +453,7 @@ fn writePercent2(w: *std.Io.Writer, count: u64, total: u64) !void {
     try w.print("{d}.{d:0>2}%", .{ scaled / 100, scaled % 100 });
 }
 
-fn writeHistogramLabel(w: *std.Io.Writer, bounds_ms: []const u64, index: usize) !void {
+fn writeHistogramLabel(w: *std.Io.Writer, s: Style, bounds_ms: []const u64, index: usize) !void {
     var buf: [32]u8 = undefined;
     const label = if (index == 0)
         try std.mem.print(&buf, "<{d}ms", .{bounds_ms[0]})
@@ -400,8 +463,7 @@ fn writeHistogramLabel(w: *std.Io.Writer, bounds_ms: []const u64, index: usize) 
         try std.mem.print(&buf, "{d}-{d}ms", .{ bounds_ms[index - 1], bounds_ms[index] });
 
     try w.writeAll("  ");
-    try w.writeAll(label);
-    for (label.len..10) |_| try w.writeByte(' ');
+    try s.printPadded(w, .label, label, 10);
 }
 
 fn dohMethodName(method: DohMethod) []const u8 {

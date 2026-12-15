@@ -5,16 +5,23 @@ const idn = @import("../dns/idn.zig");
 const HttpVersion = @import("../options.zig").HttpVersion;
 const Options = @import("../options.zig").Options;
 const Protocol = @import("../options.zig").Protocol;
+const Style = @import("style.zig").Style;
 
 pub fn writeHex(w: *std.Io.Writer, bytes: []const u8) !void {
     for (bytes) |b| try w.print("{x:0>2}", .{b});
 }
 
 pub fn writeWireHex(w: *std.Io.Writer, label: []const u8, bytes: []const u8) !void {
-    try w.print("{s} {d} B\n", .{ label, bytes.len });
+    return writeWireHexStyled(w, Style.init(false), label, bytes);
+}
+
+pub fn writeWireHexStyled(w: *std.Io.Writer, s: Style, label: []const u8, bytes: []const u8) !void {
+    try s.write(w, .label, label);
+    try s.print(w, .muted, " {d} B", .{bytes.len});
+    try w.writeByte('\n');
     var i: usize = 0;
     while (i < bytes.len) : (i += 16) {
-        try w.print("{x:0>4}:", .{i});
+        try s.print(w, .muted, "{x:0>4}:", .{i});
         for (bytes[i..@min(i + 16, bytes.len)]) |b| try w.print(" {x:0>2}", .{b});
         try w.writeByte('\n');
     }

@@ -56,7 +56,7 @@ fn expectBenchWithJsonl(ctx: BenchJsonlContext, stdout: []const u8) !void {
 
 test "network trace: iterative UDP and TCP trace resolve example.com A" {
     try canary.runSingle("trace-udp", &.{
-        "trace", "example.com", "A", "--udp", "-4", "--trace-max-queries", "32",
+        "trace", "example.com", "A", "--udp", "-4", "--max-queries", "32",
     }, 6000, 30, &[_][]const u8{
         "Trace example.com. A over UDP (iterative, RD=0)",
         "1. Zone .",
@@ -65,7 +65,7 @@ test "network trace: iterative UDP and TCP trace resolve example.com A" {
     }, canary.expectContainsAll);
 
     try canary.runSingle("trace-tcp", &.{
-        "trace", "example.com", "A", "--tcp", "-4", "--trace-max-queries", "32",
+        "trace", "example.com", "A", "--tcp", "-4", "--max-queries", "32",
     }, 6000, 30, &[_][]const u8{
         "Trace example.com. A over TCP (iterative, RD=0)",
         "1. Zone .",
@@ -76,7 +76,7 @@ test "network trace: iterative UDP and TCP trace resolve example.com A" {
 
 test "network trace: reverse PTR (-x), --verbose, and --no-edns options succeed" {
     try canary.runSingle("trace-ptr-verbose", &.{
-        "trace", "-x", "8.8.8.8", "-4", "--trace-max-queries", "32", "--verbose",
+        "trace", "-x", "8.8.8.8", "-4", "--max-queries", "32", "--verbose",
     }, 6000, 30, &[_][]const u8{
         "Trace 8.8.8.8.in-addr.arpa. PTR over UDP (iterative, RD=0)",
         "Root hints",
@@ -86,7 +86,7 @@ test "network trace: reverse PTR (-x), --verbose, and --no-edns options succeed"
     }, canary.expectContainsAll);
 
     try canary.runSingle("trace-no-edns-cd", &.{
-        "trace", "example.com", "A", "-4", "--no-edns", "--cd", "--trace-max-queries", "32",
+        "trace", "example.com", "A", "-4", "--no-edns", "--cd", "--max-queries", "32",
     }, 6000, 30, &[_][]const u8{
         "Trace example.com. A over UDP (iterative, RD=0)",
         "1. Zone .",

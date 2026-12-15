@@ -6,24 +6,35 @@ const Protocol = @import("../options.zig").Protocol;
 const Server = @import("../options.zig").Server;
 const dns_text = @import("dns_text.zig");
 const json_output = @import("json.zig");
+const style_mod = @import("style.zig");
+const Style = style_mod.Style;
 
 pub fn printStart(stdout: *std.Io.Writer, opts: *const Options, servers: []const Server) !void {
+    const s = Style.init(opts.color_enabled);
     var type_buf: [16]u8 = undefined;
-    try stdout.writeAll("Trace ");
+    try s.write(stdout, .label, "Trace");
+    try stdout.writeByte(' ');
+    try s.begin(stdout, .primary);
     try printAbsoluteName(stdout, opts.name.?);
-    try stdout.print(" {s} over {s} (iterative, RD=0)\n", .{
-        dns_text.typeName(opts.qtype, &type_buf),
-        protocolName(opts.protocol),
-    });
+    try s.end(stdout, .primary);
+    try stdout.writeByte(' ');
+    try s.write(stdout, .rr_type, dns_text.typeName(opts.qtype, &type_buf));
+    try stdout.writeByte(' ');
+    try s.write(stdout, .muted, "over");
+    try stdout.writeByte(' ');
+    try s.write(stdout, .info, protocolName(opts.protocol));
+    try s.write(stdout, .muted, " (iterative, RD=0)");
+    try stdout.writeByte('\n');
     if (opts.trace_roots.items.len != 0) {
+        try s.write(stdout, .label, "Bootstrap:");
         if (servers.len == 1) {
-            try stdout.writeAll("Bootstrap: custom root ");
+            try stdout.writeAll(" custom root ");
             try dns_text.writeHostPort(stdout, servers[0].host, servers[0].port);
             try stdout.writeByte('\n');
         } else {
             const preview_limit: usize = 3;
             const shown = @min(servers.len, preview_limit);
-            try stdout.print("Bootstrap: {d} custom roots (", .{servers.len});
+            try stdout.print(" {d} custom roots (", .{servers.len});
             for (servers[0..shown], 0..) |server, i| {
                 if (i != 0) try stdout.writeAll(", ");
                 try dns_text.writeHostPort(stdout, server.host, server.port);
@@ -32,20 +43,27 @@ pub fn printStart(stdout: *std.Io.Writer, opts: *const Options, servers: []const
             try stdout.writeAll(")\n");
         }
     } else {
-        try stdout.print("Bootstrap: {d} root servers, {d} addresses\n", .{ countUniqueServerNames(servers), servers.len });
+        try s.write(stdout, .label, "Bootstrap:");
+        try stdout.print(" {d} root servers, {d} addresses\n", .{ countUniqueServerNames(servers), servers.len });
     }
-    if (opts.edns) try stdout.writeAll("DNSSEC: DO=1, validation disabled\n");
+    if (opts.edns) {
+        try s.write(stdout, .label, "DNSSEC:");
+        try stdout.writeByte(' ');
+        try s.write(stdout, .muted, "DO=1, validation disabled");
+        try stdout.writeByte('\n');
+    }
     if (opts.verbose) {
         if (opts.trace_roots.items.len != 0) {
-            if (servers.len > 1) try printCustomRoots(stdout, servers);
+            if (servers.len > 1) try printCustomRoots(stdout, s, servers);
         } else {
-            try printRootHints(stdout, servers);
+            try printRootHints(stdout, s, servers);
         }
     }
 }
 
 pub fn printHop(
     stdout: *std.Io.Writer,
+    color_enabled: bool,
     requested_protocol: Protocol,
     used_protocol: Protocol,
     step: u32,
@@ -56,21 +74,33 @@ pub fn printHop(
     elapsed_ms: u64,
     response_len: usize,
 ) !void {
-    try stdout.print("\n{d}. Zone ", .{step});
+    const s = Style.init(color_enabled);
+    try stdout.writeByte('\n');
+    try s.begin(stdout, .heading);
+    try stdout.print("{d}. Zone ", .{step});
     try printZoneName(stdout, zone);
-    try stdout.writeAll("\n   Server: ");
+    try s.end(stdout, .heading);
+    try stdout.writeAll("\n   ");
+    try s.write(stdout, .label, "Server:");
+    try stdout.writeByte(' ');
     if (!std.mem.eql(u8, server_name, host)) {
         try printNamedHostPort(stdout, server_name, host, port);
     } else {
         try dns_text.writeHostPort(stdout, host, port);
     }
-    try stdout.writeAll("\n   Transport: ");
+    try stdout.writeAll("\n   ");
+    try s.write(stdout, .label, "Transport:");
+    try stdout.writeByte(' ');
     if (requested_protocol == .udp and used_protocol == .tcp) {
-        try stdout.writeAll("UDP -> TCP");
+        try s.write(stdout, .warn, "UDP -> TCP");
     } else {
-        try stdout.writeAll(protocolName(used_protocol));
+        try s.write(stdout, .info, protocolName(used_protocol));
     }
-    try stdout.print("\n   Time: {d} ms\n   Response: {d} B\n", .{ elapsed_ms, response_len });
+    try stdout.writeAll("\n   ");
+    try s.write(stdout, .label, "Time:");
+    try stdout.print(" {d} ms\n   ", .{elapsed_ms});
+    try s.write(stdout, .label, "Response:");
+    try stdout.print(" {d} B\n", .{response_len});
 }
 
 pub fn printCnameNotFollowed(
@@ -79,25 +109,82 @@ pub fn printCnameNotFollowed(
     opts: *const Options,
     target: []const u8,
 ) !void {
-    try stdout.writeAll("   Note: CNAME target ");
+    const s = Style.init(opts.color_enabled);
+    try stdout.writeAll("   ");
+    try s.write(stdout, .info, "Note:");
+    try stdout.writeAll(" CNAME target ");
     try dns_text.writeName(stdout, allocator, opts, target);
     try stdout.writeAll(" was not followed\n");
 }
 
-pub fn printResult(stdout: *std.Io.Writer, full_rcode: u16, state: []const u8, referral_owner: ?[]const u8) !void {
+pub fn printNote(stdout: *std.Io.Writer, color_enabled: bool, text: []const u8) !void {
+    const s = Style.init(color_enabled);
+    try stdout.writeAll("   ");
+    try s.write(stdout, .info, "Note:");
+    try stdout.print(" {s}\n", .{text});
+}
+
+pub fn printWarning(stdout: *std.Io.Writer, color_enabled: bool, text: []const u8) !void {
+    const s = Style.init(color_enabled);
+    try stdout.writeAll("   ");
+    try s.write(stdout, .warn, "Warning:");
+    try stdout.print(" {s}\n", .{text});
+}
+
+pub fn printComplete(stdout: *std.Io.Writer, color_enabled: bool, query_count: u32, detail: []const u8) !void {
+    const s = Style.init(color_enabled);
+    try s.write(stdout, .ok, "Trace complete:");
+    try stdout.print(" {d} queries, {s}\n", .{ query_count, detail });
+}
+
+pub fn printStopped(stdout: *std.Io.Writer, color_enabled: bool, leading_newline: bool, detail: []const u8) !void {
+    const s = Style.init(color_enabled);
+    if (leading_newline) try stdout.writeByte('\n');
+    try s.write(stdout, .err, "Trace stopped:");
+    try stdout.print(" {s}\n", .{detail});
+}
+
+pub fn printStoppedStatus(stdout: *std.Io.Writer, color_enabled: bool, rcode_name: []const u8, query_count: u32) !void {
+    const s = Style.init(color_enabled);
+    try s.write(stdout, .err, "Trace stopped:");
+    try stdout.print(" status {s} ({d} queries)\n", .{ rcode_name, query_count });
+}
+
+pub fn printResult(stdout: *std.Io.Writer, color_enabled: bool, full_rcode: u16, state: []const u8, referral_owner: ?[]const u8) !void {
+    const s = Style.init(color_enabled);
     var rcode_buf: [16]u8 = undefined;
-    try stdout.print("   Result: {s}, {s}", .{ dns_text.rcodeName(full_rcode, &rcode_buf), state });
+    try stdout.writeAll("   ");
+    try s.write(stdout, .label, "Result:");
+    try stdout.writeByte(' ');
+    try s.write(stdout, style_mod.rcodeRole(full_rcode), dns_text.rcodeName(full_rcode, &rcode_buf));
+    try stdout.writeAll(", ");
+    const state_role: style_mod.Role = if (std.mem.startsWith(u8, state, "authoritative"))
+        .ok
+    else if (std.mem.eql(u8, state, "referral"))
+        .info
+    else if (std.mem.startsWith(u8, state, "non-authoritative"))
+        .warn
+    else
+        .err;
+    try s.write(stdout, state_role, state);
     if (referral_owner) |owner| {
         try stdout.writeAll(" to ");
+        try s.begin(stdout, .primary);
         try printZoneName(stdout, owner);
+        try s.end(stdout, .primary);
     }
     try stdout.writeByte('\n');
 }
 
-pub fn printDelegation(stdout: *std.Io.Writer, ns_count: usize, address_count: usize, selected: ?Server) !void {
-    try stdout.print("   Delegation: {d} NS, {d} addresses\n", .{ ns_count, address_count });
+pub fn printDelegation(stdout: *std.Io.Writer, color_enabled: bool, ns_count: usize, address_count: usize, selected: ?Server) !void {
+    const s = Style.init(color_enabled);
+    try stdout.writeAll("   ");
+    try s.write(stdout, .label, "Delegation:");
+    try stdout.print(" {d} NS, {d} addresses\n", .{ ns_count, address_count });
     if (selected) |server| {
-        try stdout.writeAll("   Next: ");
+        try stdout.writeAll("   ");
+        try s.write(stdout, .label, "Next:");
+        try stdout.writeByte(' ');
         if (std.mem.eql(u8, server.original, server.host)) {
             try writeBracketedHost(stdout, server.host);
         } else {
@@ -180,18 +267,24 @@ fn countUniqueServerNames(servers: []const Server) usize {
     return count;
 }
 
-fn printCustomRoots(stdout: *std.Io.Writer, servers: []const Server) !void {
+fn printCustomRoots(stdout: *std.Io.Writer, s: Style, servers: []const Server) !void {
     if (servers.len == 0) return;
-    try stdout.writeAll("\nCustom roots\n");
+    try stdout.writeByte('\n');
+    try s.write(stdout, .heading, "Custom roots");
+    try stdout.writeByte('\n');
     for (servers) |server| {
         try dns_text.writeHostPort(stdout, server.host, server.port);
         try stdout.writeByte('\n');
     }
 }
 
-fn printRootHints(stdout: *std.Io.Writer, servers: []const Server) !void {
+fn printRootHints(stdout: *std.Io.Writer, s: Style, servers: []const Server) !void {
     if (servers.len == 0) return;
-    try stdout.writeAll("\nRoot hints\nNAME                 IPv4             IPv6\n");
+    try stdout.writeByte('\n');
+    try s.write(stdout, .heading, "Root hints");
+    try stdout.writeByte('\n');
+    try s.write(stdout, .table_header, "NAME                 IPv4             IPv6");
+    try stdout.writeByte('\n');
     for (servers, 0..) |server, i| {
         var seen = false;
         for (servers[0..i]) |prev| {
