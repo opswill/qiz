@@ -177,6 +177,7 @@ const FetchContext = struct {
     const IterLogCtx = struct {
         allocator: std.mem.Allocator,
         result: *types.VerifyResult,
+        stage: types.QueryStage,
     };
 
     fn fetch(
@@ -219,7 +220,7 @@ const FetchContext = struct {
                 self.opts.servers.items[self.sticky_server_index orelse 0].host
             else
                 "unknown";
-            try self.logFailure(allocator, qname_fqdn, qtype, srv, q_elapsed, @errorName(err));
+            try self.logFailure(allocator, queryStage(purpose), qname_fqdn, qtype, srv, q_elapsed, @errorName(err));
             return .{ .err = mapExecError(err) };
         };
         errdefer exec_res.deinit(allocator);
@@ -258,6 +259,7 @@ const FetchContext = struct {
         errdefer allocator.free(srv_copy);
 
         try self.result.queries.append(allocator, .{
+            .stage = queryStage(purpose),
             .qname = qname_copy,
             .qtype = qtype,
             .server = srv_copy,
@@ -288,6 +290,7 @@ const FetchContext = struct {
         var log_ctx = IterLogCtx{
             .allocator = allocator,
             .result = self.result,
+            .stage = queryStage(purpose),
         };
         var out = iter.resolve(
             self.io,
@@ -340,8 +343,14 @@ const FetchContext = struct {
         errdefer ctx.allocator.free(qname_copy);
         const srv_copy = try ctx.allocator.dupe(u8, event.server_host);
         errdefer ctx.allocator.free(srv_copy);
+        const referral_copy: ?[]u8 = if (event.referral_zone) |z|
+            try formatFqdnZone(ctx.allocator, z)
+        else
+            null;
+        errdefer if (referral_copy) |z| ctx.allocator.free(z);
 
         try ctx.result.queries.append(ctx.allocator, .{
+            .stage = ctx.stage,
             .qname = qname_copy,
             .qtype = event.qtype,
             .server = srv_copy,
@@ -350,6 +359,7 @@ const FetchContext = struct {
             .elapsed_ms = event.elapsed_ms,
             .retries = event.retries,
             .tcp_fallback = event.tcp_fallback,
+            .referral_zone = referral_copy,
             .error_name = event.error_name,
             .ede = ede,
         });
@@ -384,6 +394,7 @@ const FetchContext = struct {
     fn logFailure(
         self: *FetchContext,
         allocator: std.mem.Allocator,
+        stage: types.QueryStage,
         qname: []const u8,
         qtype: u16,
         server: []const u8,
@@ -395,6 +406,7 @@ const FetchContext = struct {
         const srv_copy = try allocator.dupe(u8, server);
         errdefer allocator.free(srv_copy);
         try self.result.queries.append(allocator, .{
+            .stage = stage,
             .qname = qname_copy,
             .qtype = qtype,
             .server = srv_copy,
@@ -405,6 +417,22 @@ const FetchContext = struct {
         });
     }
 };
+
+fn queryStage(purpose: validator.FetchPurpose) types.QueryStage {
+    return switch (purpose) {
+        .target => .target,
+        .chain => .chain,
+    };
+}
+
+fn formatFqdnZone(allocator: std.mem.Allocator, zone: []const u8) std.mem.Allocator.Error![]u8 {
+    if (zone.len == 0) return allocator.dupe(u8, ".");
+    if (zone[zone.len - 1] == '.') return allocator.dupe(u8, zone);
+    const out = try allocator.alloc(u8, zone.len + 1);
+    @memcpy(out[0..zone.len], zone);
+    out[zone.len] = '.';
+    return out;
+}
 
 fn extractFullRcode(packet: []const u8) ?u16 {
     const hdr = dns.parseHeader(packet) catch return null;

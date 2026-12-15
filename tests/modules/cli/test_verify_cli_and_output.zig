@@ -175,13 +175,24 @@ test "verify human, verbose, and JSON Schema v1 output formats match specificati
     });
     try res.addEvent(a, "example.com.", "RRSIG verified", .{});
     try res.queries.append(a, .{
+        .stage = .target,
         .qname = try a.dupe(u8, "example.com."),
         .qtype = 1,
         .server = try a.dupe(u8, "1.1.1.1"),
         .protocol = .udp,
         .rcode = 0,
         .elapsed_ms = 12,
+        .referral_zone = try a.dupe(u8, "com."),
         .ede = .{ .code = 6, .text = try a.dupe(u8, "upstream hint") },
+    });
+    try res.queries.append(a, .{
+        .stage = .chain,
+        .qname = try a.dupe(u8, "com."),
+        .qtype = 43,
+        .server = try a.dupe(u8, "1.1.1.1"),
+        .protocol = .udp,
+        .rcode = 0,
+        .elapsed_ms = 8,
     });
 
     // 1. Default human output
@@ -206,7 +217,11 @@ test "verify human, verbose, and JSON Schema v1 output formats match specificati
         const txt = out.written();
         try std.testing.expect(std.mem.find(u8, txt, "Validation Details\n") != null);
         try std.testing.expect(std.mem.find(u8, txt, "Upstream EDE (diagnostic, not local verdict):") != null);
-        try std.testing.expect(std.mem.find(u8, txt, "Queries (1)\n") != null);
+        try std.testing.expect(std.mem.find(u8, txt, "Queries (2)\n") != null);
+        try std.testing.expect(std.mem.find(u8, txt, "#   STAGE   NAME") != null);
+        try std.testing.expect(std.mem.find(u8, txt, "target  example.com.") != null);
+        try std.testing.expect(std.mem.find(u8, txt, "[referral -> com.]") != null);
+        try std.testing.expect(std.mem.find(u8, txt, "chain   com.") != null);
         try std.testing.expect(std.mem.find(u8, txt, "Transport\n") != null);
     }
 
@@ -226,7 +241,13 @@ test "verify human, verbose, and JSON Schema v1 output formats match specificati
         try std.testing.expectEqualStrings("NOERROR", obj.get("response").?.object.get("rcode").?.string);
         try std.testing.expectEqualStrings("positive", obj.get("response").?.object.get("kind").?.string);
         try std.testing.expectEqual(@as(usize, 1), obj.get("answer").?.array.items.len);
-        try std.testing.expectEqual(@as(usize, 1), obj.get("queries").?.array.items.len);
+        try std.testing.expectEqual(@as(usize, 2), obj.get("queries").?.array.items.len);
+        const q0 = obj.get("queries").?.array.items[0].object;
+        try std.testing.expectEqualStrings("target", q0.get("stage").?.string);
+        try std.testing.expectEqualStrings("com.", q0.get("referral_zone").?.string);
+        const q1 = obj.get("queries").?.array.items[1].object;
+        try std.testing.expectEqualStrings("chain", q1.get("stage").?.string);
+        try std.testing.expect(q1.get("referral_zone") == null);
         try std.testing.expectEqual(@as(usize, 1), obj.get("events").?.array.items.len);
         try std.testing.expectEqualStrings("recursive", obj.get("validation").?.object.get("mode").?.string);
         try std.testing.expect(obj.get("reason").? == .null);

@@ -207,7 +207,20 @@ pub const EdeInfo = struct {
     }
 };
 
+pub const QueryStage = enum {
+    target,
+    chain,
+
+    pub fn label(self: QueryStage) []const u8 {
+        return switch (self) {
+            .target => "target",
+            .chain => "chain",
+        };
+    }
+};
+
 pub const QueryLogEntry = struct {
+    stage: QueryStage = .target,
     qname: []u8,
     qtype: u16,
     server: []u8,
@@ -217,12 +230,14 @@ pub const QueryLogEntry = struct {
     elapsed_ms: u64 = 0,
     retries: u16 = 0,
     tcp_fallback: bool = false,
+    referral_zone: ?[]u8 = null,
     error_name: ?[]const u8 = null,
     ede: ?EdeInfo = null,
 
     pub fn deinit(self: *QueryLogEntry, allocator: std.mem.Allocator) void {
         allocator.free(self.qname);
         allocator.free(self.server);
+        if (self.referral_zone) |z| allocator.free(z);
         if (self.ede) |*e| e.deinit(allocator);
     }
 };
