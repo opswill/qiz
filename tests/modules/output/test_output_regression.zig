@@ -209,3 +209,47 @@ fn renderHumanCheck(allocator: std.mem.Allocator, packet: []const u8) !void {
     var out: std.Io.Writer.Discarding = .init(&discard_buf);
     try qiz.output.printResponse(&out.writer, allocator, &opts, .udp, 0, packet, packet, 1, 0, .http1, null);
 }
+
+test "single query --json emits structured JSON error on transport failure" {
+    const port = try fake_dns.closedTcpPort();
+    const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{port});
+    defer std.testing.allocator.free(server_arg);
+
+    var stdout: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer stdout.deinit();
+    var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer stderr.deinit();
+
+    const code = try qiz.app.run(std.testing.io, std.testing.allocator, &.{
+        server_arg, "example.com", "A", "--tcp", "--json", "--proxy", "socks5://127.0.0.1:1", "--retries=0", "--timeout=500",
+    }, &stdout.writer, &stderr.writer);
+    try std.testing.expectEqual(@as(u8, 1), code);
+    try std.testing.expect(std.mem.endsWith(u8, stdout.written(), "\n"));
+
+    const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, stdout.written(), .{});
+    defer parsed.deinit();
+    const obj = parsed.value.object;
+    try std.testing.expectEqualStrings("example.com", obj.get("query").?.object.get("name").?.string);
+    const server_obj = obj.get("server").?.object;
+    try std.testing.expectEqualStrings("tcp", server_obj.get("protocol").?.string);
+    const proxy_obj = server_obj.get("proxy").?.object;
+    try std.testing.expectEqualStrings("socks5", proxy_obj.get("scheme").?.string);
+    try std.testing.expectEqualStrings("127.0.0.1", proxy_obj.get("address").?.string);
+    try std.testing.expectEqual(@as(i64, 1), proxy_obj.get("port").?.integer);
+    try std.testing.expectEqual(false, proxy_obj.get("auth").?.bool);
+    try std.testing.expect(obj.get("error").?.object.get("code").?.string.len > 0);
+    try std.testing.expect(obj.get("error").?.object.get("message").?.string.len > 0);
+
+    // Pre-network request build failure reports retries=0 even when --retries > 0.
+    var build_out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer build_out.deinit();
+    var build_err: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer build_err.deinit();
+    const build_code = try qiz.app.run(std.testing.io, std.testing.allocator, &.{
+        server_arg, "a..b.example", "A", "--json", "--retries=3",
+    }, &build_out.writer, &build_err.writer);
+    try std.testing.expectEqual(@as(u8, 1), build_code);
+    const build_parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, build_out.written(), .{});
+    defer build_parsed.deinit();
+    try std.testing.expectEqual(@as(i64, 0), build_parsed.value.object.get("timing").?.object.get("retries").?.integer);
+}

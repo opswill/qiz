@@ -132,7 +132,7 @@ pub fn runWithProgress(io: std.Io, allocator: std.mem.Allocator, opts: *const Op
             const server = opts.servers.items[server_index];
             try stdout.writeAll("{\"server\":{\"address\":");
             try bench_stats.writeJsonString(stdout, server.host);
-            try stdout.print(",\"port\":{d}}},", .{server.port});
+            try stdout.print(",\"port\":{d},\"protocol\":\"{s}\"}},", .{ server.port, @tagName(opts.protocol) });
             try bench_stats.writeJson(stdout, server_stat, elapsed_ns);
             try stdout.writeByte('}');
         }

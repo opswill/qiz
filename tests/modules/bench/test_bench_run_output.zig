@@ -126,7 +126,7 @@ test "bench human output includes non-default run configuration" {
 test "bench json escapes server names" {
     var opts: qiz.options.Options = .{ .command = .bench, .name = "example.com", .protocol = .dot, .output = .json, .json_requested = true, .bench_count = 1, .server_strategy = .all };
     defer opts.deinit(std.testing.allocator);
-    try opts.servers.append(std.testing.allocator, .{ .original = "bad", .host = "bad\"\\server", .port = 853 });
+    try opts.servers.append(std.testing.allocator, .{ .original = "bad", .host = "bad\"\\server\x01", .port = 853 });
 
     var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer out.deinit();
@@ -134,7 +134,10 @@ test "bench json escapes server names" {
     const text = try out.toOwnedSlice();
     defer std.testing.allocator.free(text);
 
-    try std.testing.expect(std.mem.find(u8, text, "\"address\":\"bad\\\"\\\\server\"") != null);
+    try std.testing.expect(std.mem.find(u8, text, "\"address\":\"bad\\\"\\\\server\\u0001\"") != null);
+    try std.testing.expect(std.mem.find(u8, text, "\"protocol\":\"dot\"") != null);
+    const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, text, .{});
+    defer parsed.deinit();
 }
 
 test "bench type option can repeat" {

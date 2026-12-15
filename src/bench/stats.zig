@@ -449,16 +449,64 @@ pub fn writeJsonString(w: *std.Io.Writer, text: []const u8) !void {
 }
 
 fn writeJsonStringContent(w: *std.Io.Writer, text: []const u8) !void {
-    for (text) |c| switch (c) {
-        '"' => try w.writeAll("\\\""),
-        '\\' => try w.writeAll("\\\\"),
-        '\n' => try w.writeAll("\\n"),
-        '\r' => try w.writeAll("\\r"),
-        '\t' => try w.writeAll("\\t"),
-        0x08 => try w.writeAll("\\b"),
-        0x0c => try w.writeAll("\\f"),
-        else => if (c < 0x20 or c == 0x7f) try w.print("\\u00{x:0>2}", .{c}) else try w.writeByte(c),
-    };
+    var i: usize = 0;
+    while (i < text.len) {
+        const c = text[i];
+        switch (c) {
+            '"' => {
+                try w.writeAll("\\\"");
+                i += 1;
+            },
+            '\\' => {
+                try w.writeAll("\\\\");
+                i += 1;
+            },
+            '\n' => {
+                try w.writeAll("\\n");
+                i += 1;
+            },
+            '\r' => {
+                try w.writeAll("\\r");
+                i += 1;
+            },
+            '\t' => {
+                try w.writeAll("\\t");
+                i += 1;
+            },
+            0x08 => {
+                try w.writeAll("\\b");
+                i += 1;
+            },
+            0x0c => {
+                try w.writeAll("\\f");
+                i += 1;
+            },
+            else => {
+                if (c < 0x20 or c == 0x7f) {
+                    try w.print("\\u00{x:0>2}", .{c});
+                    i += 1;
+                } else if (c < 0x80) {
+                    try w.writeByte(c);
+                    i += 1;
+                } else {
+                    const seq_len = std.unicode.utf8ByteSequenceLength(c) catch {
+                        try w.print("\\u00{x:0>2}", .{c});
+                        i += 1;
+                        continue;
+                    };
+                    if (i + seq_len <= text.len) {
+                        if (std.unicode.utf8Decode(text[i .. i + seq_len])) |_| {
+                            try w.writeAll(text[i .. i + seq_len]);
+                            i += seq_len;
+                            continue;
+                        } else |_| {}
+                    }
+                    try w.print("\\u00{x:0>2}", .{c});
+                    i += 1;
+                }
+            },
+        }
+    }
 }
 
 fn benchErrorKind(err: anyerror) []const u8 {

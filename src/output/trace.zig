@@ -1,10 +1,11 @@
-// Human output formatting for iterative DNS trace hops and root hints.
+// Human and JSON output formatting for iterative DNS trace hops and root hints.
 const std = @import("std");
 const dns = @import("../dns/wire.zig");
 const Options = @import("../options.zig").Options;
 const Protocol = @import("../options.zig").Protocol;
 const Server = @import("../options.zig").Server;
 const dns_text = @import("dns_text.zig");
+const json_output = @import("json.zig");
 
 pub fn printStart(stdout: *std.Io.Writer, opts: *const Options, servers: []const Server) !void {
     var type_buf: [16]u8 = undefined;
@@ -221,4 +222,348 @@ fn findServerAddress(servers: []const Server, name: []const u8, want_v6: bool) ?
 
 fn trimDot(name: []const u8) []const u8 {
     return if (std.mem.endsWith(u8, name, ".")) name[0 .. name.len - 1] else name;
+}
+
+pub const HopKind = enum {
+    referral,
+    authoritative_answer,
+    authoritative_nodata,
+    authoritative_nxdomain,
+    non_authoritative_cname_referral,
+    non_authoritative_answer,
+    @"error",
+
+    pub fn label(self: HopKind) []const u8 {
+        return switch (self) {
+            .referral => "referral",
+            .authoritative_answer => "authoritative_answer",
+            .authoritative_nodata => "authoritative_nodata",
+            .authoritative_nxdomain => "authoritative_nxdomain",
+            .non_authoritative_cname_referral => "non_authoritative_cname_referral",
+            .non_authoritative_answer => "non_authoritative_answer",
+            .@"error" => "error",
+        };
+    }
+};
+
+pub const Outcome = enum {
+    authoritative_answer,
+    authoritative_nodata,
+    authoritative_nxdomain,
+    error_rcode,
+    non_authoritative_cname_referral,
+    non_authoritative_answer,
+    no_delegation_progress,
+    no_usable_glue,
+    max_queries_reached,
+    timeout,
+    network_error,
+
+    pub fn label(self: Outcome) []const u8 {
+        return switch (self) {
+            .authoritative_answer => "authoritative_answer",
+            .authoritative_nodata => "authoritative_nodata",
+            .authoritative_nxdomain => "authoritative_nxdomain",
+            .error_rcode => "error_rcode",
+            .non_authoritative_cname_referral => "non_authoritative_cname_referral",
+            .non_authoritative_answer => "non_authoritative_answer",
+            .no_delegation_progress => "no_delegation_progress",
+            .no_usable_glue => "no_usable_glue",
+            .max_queries_reached => "max_queries_reached",
+            .timeout => "timeout",
+            .network_error => "network_error",
+        };
+    }
+};
+
+pub const DelegationInfo = struct {
+    zone: ?[]const u8,
+    ns_names: []const []const u8,
+    addresses: []const Server,
+    next: ?Server,
+    resolved_via_system: bool,
+};
+
+pub const HopRecord = struct {
+    step: u32,
+    zone: []const u8,
+    server_name: []const u8,
+    server_host: []const u8,
+    server_port: u16,
+    protocol: Protocol,
+    elapsed_ms: u64,
+    retries: u16,
+    packet: []const u8,
+    header: dns.Header,
+    full_rcode: u16,
+    kind: HopKind,
+    cname_not_followed: ?[]const u8 = null,
+    delegation: ?DelegationInfo = null,
+};
+
+pub const JsonRecorder = struct {
+    allocator: std.mem.Allocator,
+    bootstrap: std.Io.Writer.Allocating,
+    hops: std.Io.Writer.Allocating,
+    hop_count: u32 = 0,
+
+    pub fn init(allocator: std.mem.Allocator) JsonRecorder {
+        return .{
+            .allocator = allocator,
+            .bootstrap = .init(allocator),
+            .hops = .init(allocator),
+        };
+    }
+
+    pub fn deinit(self: *JsonRecorder) void {
+        self.bootstrap.deinit();
+        self.hops.deinit();
+    }
+
+    pub fn recordBootstrap(self: *JsonRecorder, opts: *const Options, servers: []const Server) !void {
+        const w = &self.bootstrap.writer;
+        const is_custom = opts.trace_roots.items.len != 0;
+        const mode = if (is_custom) "custom_roots" else "root_hints";
+        const server_count = if (is_custom) servers.len else countUniqueServerNames(servers);
+        writeBootstrapJson(w, mode, server_count, servers, is_custom or opts.verbose) catch |err| switch (err) {
+            error.WriteFailed => return error.OutOfMemory,
+        };
+    }
+
+    pub fn appendHop(self: *JsonRecorder, opts: *const Options, display_opts: *const Options, hop: HopRecord) !void {
+        const w = &self.hops.writer;
+        if (self.hop_count != 0) {
+            w.writeByte(',') catch return error.OutOfMemory;
+        }
+        writeHopJson(w, self.allocator, opts, display_opts, hop) catch |err| switch (err) {
+            error.WriteFailed => return error.OutOfMemory,
+            else => |e| return e,
+        };
+        self.hop_count += 1;
+    }
+
+    pub fn finish(
+        self: *JsonRecorder,
+        stdout: *std.Io.Writer,
+        opts: *const Options,
+        complete: bool,
+        outcome: Outcome,
+        reason: ?[]const u8,
+        err: ?anyerror,
+        query_count: u32,
+        elapsed_ms: u64,
+    ) !void {
+        var doc: std.Io.Writer.Allocating = .init(self.allocator);
+        defer doc.deinit();
+        writeTraceDocument(&doc.writer, opts, self.bootstrap.written(), self.hops.written(), self.hop_count, complete, outcome, reason, err, query_count, elapsed_ms) catch |write_err| switch (write_err) {
+            error.WriteFailed => return error.OutOfMemory,
+        };
+        try stdout.writeAll(doc.written());
+    }
+};
+
+fn writeBootstrapJson(
+    w: *std.Io.Writer,
+    mode: []const u8,
+    server_count: usize,
+    servers: []const Server,
+    include_servers: bool,
+) !void {
+    try w.print("{{\"mode\":\"{s}\",\"server_count\":{d},\"address_count\":{d}", .{
+        mode,
+        server_count,
+        servers.len,
+    });
+    if (include_servers) {
+        try w.writeAll(",\"servers\":[");
+        for (servers, 0..) |server, i| {
+            if (i != 0) try w.writeByte(',');
+            try writeServerRefJson(w, server);
+        }
+        try w.writeByte(']');
+    }
+    try w.writeByte('}');
+}
+
+fn writeHopJson(
+    w: *std.Io.Writer,
+    allocator: std.mem.Allocator,
+    opts: *const Options,
+    display_opts: *const Options,
+    hop: HopRecord,
+) !void {
+    const response_edns = try dns.edns.parseEdnsFromPacket(hop.packet, allocator);
+    defer if (response_edns) |edns| edns.deinitView(allocator);
+
+    var rcode_buf: [16]u8 = undefined;
+    try w.print("{{\"step\":{d},\"zone\":", .{hop.step});
+    try writeZoneJsonString(w, hop.zone);
+    try w.writeAll(",\"server\":{\"name\":");
+    if (!std.mem.eql(u8, hop.server_name, hop.server_host)) {
+        try dns_text.writeJsonString(w, hop.server_name);
+    } else {
+        try w.writeAll("null");
+    }
+    try w.writeAll(",\"address\":");
+    try writeAddressJsonString(w, hop.server_host);
+    try w.print(",\"port\":{d},\"protocol\":\"{s}\"}}", .{ hop.server_port, @tagName(hop.protocol) });
+
+    try w.print(",\"timing\":{{\"query_ms\":{d},\"tcp_fallback\":{},\"retries\":{d}}}", .{
+        hop.elapsed_ms,
+        dns_text.isTcpFallback(opts, hop.protocol),
+        hop.retries,
+    });
+
+    try w.print(",\"result\":{{\"kind\":\"{s}\",\"authoritative\":{}", .{
+        hop.kind.label(),
+        hop.header.aa == 1,
+    });
+    if (hop.cname_not_followed) |target| {
+        try w.writeAll(",\"cname_not_followed\":");
+        try dns_text.writeJsonName(w, allocator, display_opts, target);
+    }
+    try w.writeByte('}');
+
+    if (hop.delegation) |deleg| {
+        try w.writeAll(",\"delegation\":{\"zone\":");
+        if (deleg.zone) |z| {
+            try writeZoneJsonString(w, z);
+        } else {
+            try w.writeAll("null");
+        }
+        try w.writeAll(",\"ns_names\":[");
+        for (deleg.ns_names, 0..) |ns, i| {
+            if (i != 0) try w.writeByte(',');
+            try dns_text.writeJsonName(w, allocator, display_opts, ns);
+        }
+        try w.writeAll("],\"addresses\":[");
+        for (deleg.addresses, 0..) |addr, i| {
+            if (i != 0) try w.writeByte(',');
+            try writeServerRefJson(w, addr);
+        }
+        try w.writeAll("],\"next\":");
+        if (deleg.next) |next_srv| {
+            try writeServerRefJson(w, next_srv);
+        } else {
+            try w.writeAll("null");
+        }
+        try w.print(",\"resolved_via_system\":{}}}", .{deleg.resolved_via_system});
+    }
+
+    try w.print(",\"response\":{{\"rcode\":\"{s}\",\"answer_count\":{d},\"size_bytes\":{d},\"flags\":{{\"aa\":{},\"tc\":{},\"rd\":{},\"ra\":{},\"ad\":{},\"cd\":{}}}", .{
+        dns_text.rcodeName(hop.full_rcode, &rcode_buf),
+        hop.header.ancount,
+        hop.packet.len,
+        hop.header.aa == 1,
+        hop.header.tc == 1,
+        hop.header.rd == 1,
+        hop.header.ra == 1,
+        hop.header.ad == 1,
+        hop.header.cd == 1,
+    });
+    try json_output.printSections(w, allocator, display_opts, hop.packet, hop.header);
+    if (response_edns) |edns| try json_output.printEdns(w, &edns);
+    try w.writeAll("}}");
+}
+
+fn writeTraceDocument(
+    w: *std.Io.Writer,
+    opts: *const Options,
+    bootstrap_json: []const u8,
+    hops_json: []const u8,
+    hop_count: u32,
+    complete: bool,
+    outcome: Outcome,
+    reason: ?[]const u8,
+    err: ?anyerror,
+    query_count: u32,
+    elapsed_ms: u64,
+) !void {
+    var qtype_buf: [16]u8 = undefined;
+    var qclass_buf: [16]u8 = undefined;
+    try w.writeAll("{\"query\":{\"name\":");
+    try dns_text.writeJsonString(w, opts.name.?);
+    try w.print(",\"type\":\"{s}\",\"class\":\"{s}\",\"flags\":{{\"rd\":false,\"cd\":{},\"ad\":{}}}}},\"protocol\":\"{s}\",\"edns\":{},\"do\":{}", .{
+        dns_text.typeName(opts.qtype, &qtype_buf),
+        dns_text.className(opts.qclass, &qclass_buf),
+        opts.cd,
+        opts.ad,
+        @tagName(opts.protocol),
+        opts.edns,
+        opts.edns,
+    });
+    if (opts.proxy) |proxy| {
+        try w.writeAll(",\"proxy\":{\"scheme\":\"socks5\",\"address\":");
+        try dns_text.writeJsonString(w, proxy.host);
+        try w.print(",\"port\":{d},\"auth\":{}}}", .{ proxy.port, proxy.username != null });
+    }
+    try w.writeAll(",\"bootstrap\":");
+    if (bootstrap_json.len != 0) {
+        try w.writeAll(bootstrap_json);
+    } else {
+        try w.writeAll("null");
+    }
+    try w.print(",\"complete\":{},\"outcome\":\"{s}\",\"reason\":", .{ complete, outcome.label() });
+    if (reason) |r| {
+        try dns_text.writeJsonString(w, r);
+    } else {
+        try w.writeAll("null");
+    }
+    try w.writeAll(",\"error\":");
+    if (err) |e| {
+        try w.writeAll("{\"code\":");
+        try dns_text.writeJsonString(w, @errorName(e));
+        try w.writeAll(",\"message\":");
+        try dns_text.writeJsonString(w, dns_text.errorDescription(e));
+        try w.writeByte('}');
+    } else {
+        try w.writeAll("null");
+    }
+    try w.writeAll(",\"hops\":[");
+    try w.writeAll(hops_json);
+    try w.print("],\"stats\":{{\"queries\":{d},\"hops\":{d},\"elapsed_ms\":{d}}}}}\n", .{
+        query_count,
+        hop_count,
+        elapsed_ms,
+    });
+}
+
+fn writeServerRefJson(w: *std.Io.Writer, server: Server) !void {
+    try w.writeAll("{\"name\":");
+    if (!std.mem.eql(u8, server.original, server.host)) {
+        try dns_text.writeJsonString(w, server.original);
+    } else {
+        try w.writeAll("null");
+    }
+    try w.writeAll(",\"address\":");
+    try writeAddressJsonString(w, server.host);
+    try w.print(",\"port\":{d}}}", .{server.port});
+}
+
+fn writeZoneJsonString(w: *std.Io.Writer, name: []const u8) !void {
+    if (name.len == 0 or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "root")) {
+        try w.writeAll("\".\"");
+        return;
+    }
+    var buf: [256]u8 = undefined;
+    if (std.mem.endsWith(u8, name, ".")) {
+        try dns_text.writeJsonString(w, name);
+    } else if (name.len + 1 <= buf.len) {
+        @memcpy(buf[0..name.len], name);
+        buf[name.len] = '.';
+        try dns_text.writeJsonString(w, buf[0 .. name.len + 1]);
+    } else {
+        try dns_text.writeJsonString(w, name);
+    }
+}
+
+fn writeAddressJsonString(w: *std.Io.Writer, host: []const u8) !void {
+    const parsed = dns.ip_literal.parse(host) catch return dns_text.writeJsonString(w, host);
+    var buf: [64]u8 = undefined;
+    var tmp = std.Io.Writer.fixed(&buf);
+    switch (parsed) {
+        .ip4 => |ip| tmp.print("{d}.{d}.{d}.{d}", .{ ip[0], ip[1], ip[2], ip[3] }) catch return dns_text.writeJsonString(w, host),
+        .ip6 => |ip| dns.writeIpv6(&tmp, ip) catch return dns_text.writeJsonString(w, host),
+    }
+    try dns_text.writeJsonString(w, buf[0..tmp.end]);
 }

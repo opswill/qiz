@@ -184,10 +184,11 @@ fn printTrace(w: *std.Io.Writer) !void {
         \\  --padding <n>, --no-padding           Padding; +padding=N, +nopadding
         \\
         \\Output:
+        \\  --json                                Structured delegation chain in JSON
         \\  -v, --verbose                         Detailed human diagnostics
         \\  -h, --help                            Show trace help
         \\
-        \\Not supported: @server/--server, --port, --server-strategy, --file, --short, --json,
+        \\Not supported: @server/--server, --port, --server-strategy, --file, --short,
         \\  -V/--version, --rd/--no-rd/+rd/+nord, --dnssec/+dnssec, DoT/DoH/DoQ,
         \\  TLS/DoH settings, verify, Whois, and bench options.
         \\
@@ -215,7 +216,7 @@ fn printWhois(w: *std.Io.Writer) !void {
         \\  -T, --timeout <ms>                    Network timeout, default 3000; excludes host lookup
         \\
         \\Output:
-        \\  --json                                Pretty RDAP JSON
+        \\  --json                                Compact RDAP JSON document
         \\  -v, --verbose                         Human details, notices, and links
         \\  -h, --help                            Show Whois help
         \\

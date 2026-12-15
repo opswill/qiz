@@ -16,7 +16,7 @@ fn expectVerifyJson(expected: VerifyJsonExpect, stdout: []const u8) !void {
     defer parsed.deinit();
     if (parsed.value != .object) return error.ExpectedJsonObject;
     const root = parsed.value.object;
-    if ((try canary.requireInt(root, "schema_version")) != 1) return error.UnexpectedSchemaVersion;
+    if (root.get("schema_version") != null) return error.UnexpectedSchemaVersion;
 
     const status = try canary.requireString(root, "status");
     if (!std.mem.eql(u8, status, expected.status)) return error.UnexpectedVerifyStatus;

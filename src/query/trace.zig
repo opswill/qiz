@@ -46,6 +46,8 @@ const HopResponse = struct {
 
 /// Returns true when the trace reaches an authoritative NOERROR or NXDOMAIN response.
 pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdout: *std.Io.Writer) !bool {
+    const json_mode = opts.output == .json;
+    const trace_started = std.Io.Clock.Timestamp.now(io, .awake);
     const target_ascii = if (opts.idn_enabled)
         try idn.toAscii(allocator, opts.name.?)
     else
@@ -55,7 +57,13 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
     var servers = try iterative.initialServers(allocator, opts);
     defer iterative.freeServerList(allocator, &servers);
 
-    try trace_output.printStart(stdout, opts, servers.items);
+    var json_rec = trace_output.JsonRecorder.init(allocator);
+    defer json_rec.deinit();
+    if (json_mode) {
+        try json_rec.recordBootstrap(opts, servers.items);
+    } else {
+        try trace_output.printStart(stdout, opts, servers.items);
+    }
 
     var step: u32 = 0;
     var query_count: u32 = 0;
@@ -107,7 +115,7 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
             hop = .{
                 .response = result.response,
                 .query_packet = packet,
-                .elapsed_ms = @intCast(@max(0, started.durationTo(std.Io.Clock.Timestamp.now(io, .awake)).raw.toMilliseconds())),
+                .elapsed_ms = elapsedMs(io, started),
                 .host = host_copy,
                 .name = name_copy,
                 .port = server.port,
@@ -118,7 +126,15 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
             break;
         }
         var active_hop = hop orelse {
-            if (budget_exhausted) {
+            if (json_mode) {
+                if (budget_exhausted) {
+                    try json_rec.finish(stdout, opts, false, .max_queries_reached, "max queries reached", null, query_count, elapsedMs(io, trace_started));
+                } else if (last_err == error.Timeout) {
+                    try json_rec.finish(stdout, opts, false, .timeout, "timeout", last_err, query_count, elapsedMs(io, trace_started));
+                } else {
+                    try json_rec.finish(stdout, opts, false, .network_error, @errorName(last_err), last_err, query_count, elapsedMs(io, trace_started));
+                }
+            } else if (budget_exhausted) {
                 try stdout.writeAll("\nTrace stopped: max queries reached\n");
             } else if (last_err == error.Timeout) {
                 try stdout.writeAll("\nTrace stopped: timeout\n");
@@ -138,6 +154,23 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
             var rcode_buf: [16]u8 = undefined;
             const rcode_name = dns_text.rcodeName(full_rcode, &rcode_buf);
             const authoritative_nxdomain = full_rcode == 3 and header.aa == 1;
+            if (json_mode) {
+                var reason_buf: [64]u8 = undefined;
+                const reason: ?[]const u8 = if (authoritative_nxdomain) null else std.fmt.bufPrint(&reason_buf, "status {s}", .{rcode_name}) catch rcode_name;
+                return finishJsonWithHop(
+                    io,
+                    stdout,
+                    &json_rec,
+                    opts,
+                    &display,
+                    makeHopRecord(step + 1, current_zone, &active_hop, header, full_rcode, if (authoritative_nxdomain) .authoritative_nxdomain else .@"error", null, null),
+                    authoritative_nxdomain,
+                    if (authoritative_nxdomain) .authoritative_nxdomain else .error_rcode,
+                    reason,
+                    query_count,
+                    trace_started,
+                );
+            }
             try trace_output.printHop(stdout, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
             try trace_output.printResult(stdout, full_rcode, if (authoritative_nxdomain) "authoritative (AA)" else "stopped", null);
             if (opts.verbose) {
@@ -158,12 +191,30 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
             else
                 AnswerSummary{};
             defer answer_summary.deinit(allocator);
+            const cname_target = unfollowedCnameTarget(&answer_summary, opts.qtype);
+
+            if (json_mode) {
+                const is_nodata = header.ancount == 0;
+                return finishJsonWithHop(
+                    io,
+                    stdout,
+                    &json_rec,
+                    opts,
+                    &display,
+                    makeHopRecord(step + 1, current_zone, &active_hop, header, full_rcode, if (is_nodata) .authoritative_nodata else .authoritative_answer, cname_target, null),
+                    true,
+                    if (is_nodata) .authoritative_nodata else .authoritative_answer,
+                    null,
+                    query_count,
+                    trace_started,
+                );
+            }
 
             try trace_output.printHop(stdout, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
             const state = if (header.ancount == 0) "authoritative NODATA (AA)" else "authoritative answer (AA)";
             try trace_output.printResult(stdout, full_rcode, state, null);
-            if (unfollowedCnameTarget(&answer_summary, opts.qtype)) |cname_target| {
-                try trace_output.printCnameNotFollowed(stdout, allocator, &display, cname_target);
+            if (cname_target) |target| {
+                try trace_output.printCnameNotFollowed(stdout, allocator, &display, target);
             }
             if (opts.verbose) {
                 try printHopVerbose(stdout, allocator, &display, &active_hop);
@@ -183,6 +234,29 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
 
             const cname_target = unfollowedCnameTarget(&answer_summary, opts.qtype);
             const is_cname_referral = cname_target != null and referral.ns_names.items.len != 0 and header.ra == 0;
+            if (json_mode) {
+                const deleg: ?trace_output.DelegationInfo = if (is_cname_referral) .{
+                    .zone = referral.owner,
+                    .ns_names = referral.ns_names.items,
+                    .addresses = referral.servers.items,
+                    .next = null,
+                    .resolved_via_system = false,
+                } else null;
+                return finishJsonWithHop(
+                    io,
+                    stdout,
+                    &json_rec,
+                    opts,
+                    &display,
+                    makeHopRecord(step + 1, current_zone, &active_hop, header, full_rcode, if (is_cname_referral) .non_authoritative_cname_referral else .non_authoritative_answer, cname_target, deleg),
+                    false,
+                    if (is_cname_referral) .non_authoritative_cname_referral else .non_authoritative_answer,
+                    if (is_cname_referral) "non-authoritative CNAME referral (target not followed)" else "non-authoritative answer; recursive resolver or DNS interception",
+                    query_count,
+                    trace_started,
+                );
+            }
+
             try trace_output.printHop(stdout, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
             if (is_cname_referral) {
                 try trace_output.printResult(stdout, full_rcode, "non-authoritative CNAME referral", referral.owner);
@@ -210,6 +284,27 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
         // Validate delegation scope and forward progress to prevent infinite loops or off-path referrals.
         if (referral.owner) |owner| {
             if (!iterative.isSubdomainOf(target_ascii.text, owner) or !iterative.isStrictDescendant(owner, current_zone)) {
+                if (json_mode) {
+                    return finishJsonWithHop(
+                        io,
+                        stdout,
+                        &json_rec,
+                        opts,
+                        &display,
+                        makeHopRecord(step + 1, current_zone, &active_hop, header, full_rcode, .referral, null, .{
+                            .zone = owner,
+                            .ns_names = referral.ns_names.items,
+                            .addresses = referral.servers.items,
+                            .next = null,
+                            .resolved_via_system = false,
+                        }),
+                        false,
+                        .no_delegation_progress,
+                        "referral did not make delegation progress",
+                        query_count,
+                        trace_started,
+                    );
+                }
                 try trace_output.printHop(stdout, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
                 try trace_output.printResult(stdout, full_rcode, "referral", owner);
                 try trace_output.printDelegation(stdout, referral.ns_names.items.len, referral.servers.items.len, null);
@@ -226,6 +321,27 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
         var resolved_via_system = false;
         if (next.items.len == 0) {
             if (referral.ns_names.items.len == 0) {
+                if (json_mode) {
+                    return finishJsonWithHop(
+                        io,
+                        stdout,
+                        &json_rec,
+                        opts,
+                        &display,
+                        makeHopRecord(step + 1, current_zone, &active_hop, header, full_rcode, .referral, null, .{
+                            .zone = referral.owner,
+                            .ns_names = &.{},
+                            .addresses = &.{},
+                            .next = null,
+                            .resolved_via_system = false,
+                        }),
+                        false,
+                        .no_usable_glue,
+                        "referral contained no usable glue addresses",
+                        query_count,
+                        trace_started,
+                    );
+                }
                 try trace_output.printHop(stdout, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
                 try trace_output.printResult(stdout, full_rcode, "referral", referral.owner);
                 try trace_output.printDelegation(stdout, 0, 0, null);
@@ -236,6 +352,28 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
             var resolved = try resolveNsNames(io, allocator, opts, referral.ns_names.items, &query_count);
             if (resolved.items.len == 0) {
                 freeServerList(allocator, &resolved);
+                if (json_mode) {
+                    const maxed = query_count >= opts.trace_max_queries;
+                    return finishJsonWithHop(
+                        io,
+                        stdout,
+                        &json_rec,
+                        opts,
+                        &display,
+                        makeHopRecord(step + 1, current_zone, &active_hop, header, full_rcode, .referral, null, .{
+                            .zone = referral.owner,
+                            .ns_names = referral.ns_names.items,
+                            .addresses = &.{},
+                            .next = null,
+                            .resolved_via_system = false,
+                        }),
+                        false,
+                        if (maxed) .max_queries_reached else .no_usable_glue,
+                        if (maxed) "max queries reached" else "referral contained no usable glue addresses",
+                        query_count,
+                        trace_started,
+                    );
+                }
                 try trace_output.printHop(stdout, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
                 try trace_output.printResult(stdout, full_rcode, "referral", referral.owner);
                 try trace_output.printDelegation(stdout, referral.ns_names.items.len, 0, null);
@@ -252,11 +390,30 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
         }
 
         const selected = next.items[0];
-        try trace_output.printHop(stdout, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
-        try trace_output.printResult(stdout, full_rcode, "referral", referral.owner);
-        try trace_output.printDelegation(stdout, referral.ns_names.items.len, next.items.len, selected);
-        if (resolved_via_system) try stdout.writeAll("   Note: NS addresses resolved through the system resolver (RD=1)\n");
-        if (opts.verbose) try printHopVerbose(stdout, allocator, &display, &active_hop);
+        if (json_mode) {
+            try json_rec.appendHop(opts, &display, makeHopRecord(
+                step + 1,
+                current_zone,
+                &active_hop,
+                header,
+                full_rcode,
+                .referral,
+                null,
+                .{
+                    .zone = referral.owner,
+                    .ns_names = referral.ns_names.items,
+                    .addresses = next.items,
+                    .next = selected,
+                    .resolved_via_system = resolved_via_system,
+                },
+            ));
+        } else {
+            try trace_output.printHop(stdout, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
+            try trace_output.printResult(stdout, full_rcode, "referral", referral.owner);
+            try trace_output.printDelegation(stdout, referral.ns_names.items.len, next.items.len, selected);
+            if (resolved_via_system) try stdout.writeAll("   Note: NS addresses resolved through the system resolver (RD=1)\n");
+            if (opts.verbose) try printHopVerbose(stdout, allocator, &display, &active_hop);
+        }
 
         const new_zone = if (referral.owner) |owner|
             try allocator.dupe(u8, owner)
@@ -268,7 +425,60 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
         servers = next;
         next = .empty;
     }
+    if (json_mode) {
+        try json_rec.finish(stdout, opts, false, .no_usable_glue, "no servers available", null, query_count, elapsedMs(io, trace_started));
+    }
     return false;
+}
+
+fn finishJsonWithHop(
+    io: std.Io,
+    stdout: *std.Io.Writer,
+    json_rec: *trace_output.JsonRecorder,
+    opts: *const Options,
+    display: *const Options,
+    hop: trace_output.HopRecord,
+    complete: bool,
+    outcome: trace_output.Outcome,
+    reason: ?[]const u8,
+    query_count: u32,
+    trace_started: std.Io.Clock.Timestamp,
+) !bool {
+    try json_rec.appendHop(opts, display, hop);
+    try json_rec.finish(stdout, opts, complete, outcome, reason, null, query_count, elapsedMs(io, trace_started));
+    return complete;
+}
+
+fn elapsedMs(io: std.Io, started: std.Io.Clock.Timestamp) u64 {
+    return @intCast(@max(0, started.durationTo(std.Io.Clock.Timestamp.now(io, .awake)).raw.toMilliseconds()));
+}
+
+fn makeHopRecord(
+    step: u32,
+    zone: []const u8,
+    active_hop: *const HopResponse,
+    header: dns.Header,
+    full_rcode: u16,
+    kind: trace_output.HopKind,
+    cname_not_followed: ?[]const u8,
+    delegation: ?trace_output.DelegationInfo,
+) trace_output.HopRecord {
+    return .{
+        .step = step,
+        .zone = zone,
+        .server_name = active_hop.name,
+        .server_host = active_hop.host,
+        .server_port = active_hop.port,
+        .protocol = active_hop.protocol,
+        .elapsed_ms = active_hop.elapsed_ms,
+        .retries = active_hop.retries,
+        .packet = active_hop.response,
+        .header = header,
+        .full_rcode = full_rcode,
+        .kind = kind,
+        .cname_not_followed = cname_not_followed,
+        .delegation = delegation,
+    };
 }
 
 fn printHopVerbose(
