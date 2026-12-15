@@ -147,10 +147,10 @@ test "network query: IDN Punycode conversion resolves Unicode domain" {
     }, canary.expectDnsJson);
 }
 
-test "network query: DNSSEC (+dnssec +ad) returns DO bit, AD flag, and RRSIG" {
+test "network query: DNSSEC (--dnssec --ad) returns DO bit, AD flag, and RRSIG" {
     const candidates = [_]Candidate{
-        .{ .label = "dnssec-google-doh2", .args = &.{ "@8.8.8.8", "example.com", "A", "+dnssec", "+ad", "--doh", "--http2", "--tls-server-name", "dns.google", "--json" } },
-        .{ .label = "dnssec-cloudflare-doh2", .args = &.{ "@1.1.1.1", "example.com", "A", "+dnssec", "+ad", "--doh", "--http2", "--tls-server-name", "cloudflare-dns.com", "--json" } },
+        .{ .label = "dnssec-google-doh2", .args = &.{ "@8.8.8.8", "example.com", "A", "--dnssec", "--ad", "--doh", "--http2", "--tls-server-name", "dns.google", "--json" } },
+        .{ .label = "dnssec-cloudflare-doh2", .args = &.{ "@1.1.1.1", "example.com", "A", "--dnssec", "--ad", "--doh", "--http2", "--tls-server-name", "cloudflare-dns.com", "--json" } },
         .{ .label = "dnssec-dot-8844", .args = &.{ "@8.8.4.4", "example.com", "A", "--dnssec", "--ad", "--dot", "--tls-server-name", "dns.google", "--json" } },
         .{ .label = "dnssec-dot-1111", .args = &.{ "@1.1.1.1", "example.com", "A", "--dnssec", "--ad", "--dot", "--tls-server-name", "cloudflare-dns.com", "--json" } },
     };
@@ -168,7 +168,7 @@ test "network query: --cd and --no-rd propagate DNS header flags" {
     const cd_candidates = [_]Candidate{
         .{ .label = "cd-google-doh2", .args = &.{ "@8.8.8.8", "example.com", "A", "--cd", "--doh", "--http2", "--tls-server-name", "dns.google", "--json" } },
         .{ .label = "cd-cloudflare-doh2", .args = &.{ "@1.1.1.1", "example.com", "A", "--cd", "--doh", "--http2", "--tls-server-name", "cloudflare-dns.com", "--json" } },
-        .{ .label = "cd-alidns-udp", .args = &.{ "@223.5.5.5", "example.com", "A", "+cd", "--json" } },
+        .{ .label = "cd-alidns-udp", .args = &.{ "@223.5.5.5", "example.com", "A", "--cd", "--json" } },
     };
     try canary.runCandidates("flag-cd", &cd_candidates, DnsJsonExpect{
         .query_cd = true,
@@ -178,7 +178,7 @@ test "network query: --cd and --no-rd propagate DNS header flags" {
 
     const nord_candidates = [_]Candidate{
         .{ .label = "nord-root-a-v4", .args = &.{ "@198.41.0.4", ".", "NS", "--no-rd", "--json" } },
-        .{ .label = "nord-root-b-v4", .args = &.{ "@170.247.170.2", ".", "NS", "+nord", "--json" } },
+        .{ .label = "nord-root-b-v4", .args = &.{ "@170.247.170.2", ".", "NS", "--no-rd", "--json" } },
         .{ .label = "nord-root-f-v6", .args = &.{ "@[2001:500:2f::f]", ".", "NS", "--no-rd", "--json" } },
         .{ .label = "nord-root-a-v6", .args = &.{ "@[2001:503:ba3e::2:30]", ".", "NS", "--no-rd", "--json" } },
     };
@@ -192,7 +192,7 @@ test "network query: --cd and --no-rd propagate DNS header flags" {
 test "network query: --no-edns omits OPT record from response" {
     const candidates = [_]Candidate{
         .{ .label = "no-edns-google-doh2", .args = &.{ "@8.8.8.8", "example.com", "A", "--no-edns", "--doh", "--http2", "--tls-server-name", "dns.google", "--json" } },
-        .{ .label = "no-edns-cloudflare-doh2", .args = &.{ "@1.1.1.1", "example.com", "A", "+noedns", "--doh", "--http2", "--tls-server-name", "cloudflare-dns.com", "--json" } },
+        .{ .label = "no-edns-cloudflare-doh2", .args = &.{ "@1.1.1.1", "example.com", "A", "--no-edns", "--doh", "--http2", "--tls-server-name", "cloudflare-dns.com", "--json" } },
         .{ .label = "no-edns-alidns-udp", .args = &.{ "@223.5.5.5", "example.com", "A", "--no-edns", "--json" } },
     };
     try canary.runCandidates("no-edns", &candidates, DnsJsonExpect{
@@ -204,7 +204,7 @@ test "network query: --no-edns omits OPT record from response" {
 test "network query: --nsid receives server identifier in EDNS" {
     const candidates = [_]Candidate{
         .{ .label = "nsid-google-doh2", .args = &.{ "@8.8.8.8", "example.com", "A", "--nsid", "--doh", "--http2", "--tls-server-name", "dns.google", "--json" } },
-        .{ .label = "nsid-cloudflare-dot", .args = &.{ "@1.1.1.1", "example.com", "A", "+nsid", "--dot", "--tls-server-name", "cloudflare-dns.com", "--json" } },
+        .{ .label = "nsid-cloudflare-dot", .args = &.{ "@1.1.1.1", "example.com", "A", "--nsid", "--dot", "--tls-server-name", "cloudflare-dns.com", "--json" } },
         .{ .label = "nsid-google-dot", .args = &.{ "@8.8.4.4", "example.com", "A", "--nsid", "--dot", "--tls-server-name", "dns.google", "--json" } },
         .{ .label = "nsid-google-udp", .args = &.{ "@8.8.8.8", "example.com", "A", "--nsid", "--json" } },
     };
@@ -218,9 +218,9 @@ test "network query: --nsid receives server identifier in EDNS" {
 test "network query: --ecs and --ecs=0 interoperate with public ECS resolvers" {
     const ecs_candidates = [_]Candidate{
         .{ .label = "ecs-google-doh2", .args = &.{ "@8.8.8.8", "example.com", "A", "--ecs", "1.2.3.0/24", "--doh", "--http2", "--tls-server-name", "dns.google", "--json" } },
-        .{ .label = "ecs-google-dot", .args = &.{ "@8.8.4.4", "example.com", "A", "+subnet=1.2.3.0/24", "--dot", "--tls-server-name", "dns.google", "--json" } },
+        .{ .label = "ecs-google-dot", .args = &.{ "@8.8.4.4", "example.com", "A", "--ecs=1.2.3.0/24", "--dot", "--tls-server-name", "dns.google", "--json" } },
         .{ .label = "ecs-alidns-doh2", .args = &.{ "@223.5.5.5", "example.com", "A", "--ecs", "1.2.3.0/24", "--doh", "--http2", "--tls-server-name", "dns.alidns.com", "--json" } },
-        .{ .label = "ecs-google-udp", .args = &.{ "@8.8.8.8", "example.com", "A", "+subnet=1.2.3.0/24", "--json" } },
+        .{ .label = "ecs-google-udp", .args = &.{ "@8.8.8.8", "example.com", "A", "--ecs=1.2.3.0/24", "--json" } },
     };
     try canary.runCandidates("edns-ecs", &ecs_candidates, DnsJsonExpect{
         .edns = .present,
@@ -232,7 +232,7 @@ test "network query: --ecs and --ecs=0 interoperate with public ECS resolvers" {
 
     const ecs_optout_candidates = [_]Candidate{
         .{ .label = "ecs-optout-google", .args = &.{ "@8.8.8.8", "example.com", "A", "--ecs=0", "--doh", "--http2", "--tls-server-name", "dns.google", "--json" } },
-        .{ .label = "ecs-optout-cloudflare", .args = &.{ "@1.1.1.1", "example.com", "A", "+subnet=0", "--doh", "--http2", "--tls-server-name", "cloudflare-dns.com", "--json" } },
+        .{ .label = "ecs-optout-cloudflare", .args = &.{ "@1.1.1.1", "example.com", "A", "--ecs=0", "--doh", "--http2", "--tls-server-name", "cloudflare-dns.com", "--json" } },
         .{ .label = "ecs-optout-alidns", .args = &.{ "@223.5.5.5", "example.com", "A", "--ecs=0", "--doh", "--http2", "--tls-server-name", "dns.alidns.com", "--json" } },
     };
     try canary.runCandidates("edns-ecs-optout", &ecs_optout_candidates, DnsJsonExpect{
@@ -263,7 +263,7 @@ test "network query: --cookie receives matching DNS cookie from root servers" {
 test "network query: --padding, --bufsize, and raw --edns-option interoperate over DoT/DoH" {
     const candidates = [_]Candidate{
         .{ .label = "edns-ext-dot-1111", .args = &.{ "@1.1.1.1", "example.com", "A", "--dot", "--tls-server-name", "cloudflare-dns.com", "--bufsize", "1400", "--padding", "128", "--edns-option", "65001:0102", "--json" } },
-        .{ .label = "edns-ext-doh-google", .args = &.{ "@8.8.8.8", "example.com", "A", "--doh", "--http2", "--tls-server-name", "dns.google", "+bufsize=1400", "+padding=128", "+ednsopt=65001:0102", "--json" } },
+        .{ .label = "edns-ext-doh-google", .args = &.{ "@8.8.8.8", "example.com", "A", "--doh", "--http2", "--tls-server-name", "dns.google", "--bufsize=1400", "--padding=128", "--edns-option=65001:0102", "--json" } },
         .{ .label = "edns-ext-dot-google", .args = &.{ "@8.8.4.4", "example.com", "A", "--dot", "--tls-server-name", "dns.google", "--bufsize", "1400", "--padding", "128", "--edns-option", "65001:0102", "--json" } },
         .{ .label = "edns-ext-doh-alidns", .args = &.{ "@223.5.5.5", "example.com", "A", "--doh", "--http2", "--tls-server-name", "dns.alidns.com", "--bufsize", "1400", "--padding", "128", "--edns-option", "65001:0102", "--json" } },
     };
@@ -275,10 +275,10 @@ test "network query: --padding, --bufsize, and raw --edns-option interoperate ov
 
 test "network query: UDP truncation triggers TCP fallback and --no-tcp-fallback preserves TC" {
     const fallback_candidates = [_]Candidate{
-        .{ .label = "fallback-1111", .args = &.{ "@1.1.1.1", ".", "NS", "+dnssec", "+bufsize=512", "--tcp-fallback", "--json" } },
-        .{ .label = "fallback-8888", .args = &.{ "@8.8.8.8", ".", "NS", "+dnssec", "+bufsize=512", "--tcp-fallback", "--json" } },
-        .{ .label = "fallback-2235", .args = &.{ "@223.5.5.5", ".", "NS", "+dnssec", "+bufsize=512", "--tcp-fallback", "--json" } },
-        .{ .label = "fallback-9999", .args = &.{ "@9.9.9.9", ".", "NS", "+dnssec", "+bufsize=512", "--tcp-fallback", "--json" } },
+        .{ .label = "fallback-1111", .args = &.{ "@1.1.1.1", ".", "NS", "--dnssec", "--bufsize=512", "--tcp-fallback", "--json" } },
+        .{ .label = "fallback-8888", .args = &.{ "@8.8.8.8", ".", "NS", "--dnssec", "--bufsize=512", "--tcp-fallback", "--json" } },
+        .{ .label = "fallback-2235", .args = &.{ "@223.5.5.5", ".", "NS", "--dnssec", "--bufsize=512", "--tcp-fallback", "--json" } },
+        .{ .label = "fallback-9999", .args = &.{ "@9.9.9.9", ".", "NS", "--dnssec", "--bufsize=512", "--tcp-fallback", "--json" } },
     };
     try canary.runCandidates("udp-tcp-fallback", &fallback_candidates, DnsJsonExpect{
         .protocol = "tcp",
@@ -288,10 +288,10 @@ test "network query: UDP truncation triggers TCP fallback and --no-tcp-fallback 
     }, canary.expectDnsJson);
 
     const no_fallback_candidates = [_]Candidate{
-        .{ .label = "no-fallback-1111", .args = &.{ "@1.1.1.1", ".", "NS", "+dnssec", "+bufsize=512", "--no-tcp-fallback", "--json" } },
-        .{ .label = "no-fallback-8888", .args = &.{ "@8.8.8.8", ".", "NS", "+dnssec", "+bufsize=512", "--no-tcp-fallback", "--json" } },
-        .{ .label = "no-fallback-2235", .args = &.{ "@223.5.5.5", ".", "NS", "+dnssec", "+bufsize=512", "--no-tcp-fallback", "--json" } },
-        .{ .label = "no-fallback-9999", .args = &.{ "@9.9.9.9", ".", "NS", "+dnssec", "+bufsize=512", "--no-tcp-fallback", "--json" } },
+        .{ .label = "no-fallback-1111", .args = &.{ "@1.1.1.1", ".", "NS", "--dnssec", "--bufsize=512", "--no-tcp-fallback", "--json" } },
+        .{ .label = "no-fallback-8888", .args = &.{ "@8.8.8.8", ".", "NS", "--dnssec", "--bufsize=512", "--no-tcp-fallback", "--json" } },
+        .{ .label = "no-fallback-2235", .args = &.{ "@223.5.5.5", ".", "NS", "--dnssec", "--bufsize=512", "--no-tcp-fallback", "--json" } },
+        .{ .label = "no-fallback-9999", .args = &.{ "@9.9.9.9", ".", "NS", "--dnssec", "--bufsize=512", "--no-tcp-fallback", "--json" } },
     };
     try canary.runCandidates("udp-no-tcp-fallback", &no_fallback_candidates, DnsJsonExpect{
         .protocol = "udp",
@@ -347,15 +347,15 @@ test "network query: --file executes batch queries with JSON responses output" {
     try canary.runCandidates("query-file", &candidates, &[_][]const u8{ "A", "AAAA" }, expectResponsesArrayWithTypes);
 }
 
-test "network query: human, +short, and --verbose format TLS, DoH2, and DoQ responses" {
+test "network query: human, --short, and --verbose format TLS, DoH2, and DoQ responses" {
     const short_v4_candidates = [_]Candidate{
-        .{ .label = "short-v4-google-doh2", .args = &.{ "@8.8.8.8", "example.com", "A", "--doh", "--http2", "--tls-server-name", "dns.google", "+short" } },
+        .{ .label = "short-v4-google-doh2", .args = &.{ "@8.8.8.8", "example.com", "A", "--doh", "--http2", "--tls-server-name", "dns.google", "--short" } },
         .{ .label = "short-v4-alidns-udp", .args = &.{ "@223.5.5.5", "example.com", "A", "--short" } },
     };
     try canary.runCandidates("output-short-v4", &short_v4_candidates, {}, canary.expectIpv4Lines);
 
     const short_v6_candidates = [_]Candidate{
-        .{ .label = "short-v6-google-doh2", .args = &.{ "@8.8.8.8", "example.com", "AAAA", "--doh", "--http2", "--tls-server-name", "dns.google", "+short" } },
+        .{ .label = "short-v6-google-doh2", .args = &.{ "@8.8.8.8", "example.com", "AAAA", "--doh", "--http2", "--tls-server-name", "dns.google", "--short" } },
         .{ .label = "short-v6-alidns-udp", .args = &.{ "@223.5.5.5", "example.com", "AAAA", "--short" } },
     };
     try canary.runCandidates("output-short-v6", &short_v6_candidates, {}, canary.expectIpv6Lines);

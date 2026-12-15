@@ -72,7 +72,7 @@ test "plain query file runs each query" {
     var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer stderr.deinit();
 
-    try std.testing.expectEqual(@as(u8, 0), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ server_arg, "+tcp", "--file", path, "--timeout", "500" }, &stdout.writer, &stderr.writer));
+    try std.testing.expectEqual(@as(u8, 0), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ server_arg, "--tcp", "--file", path, "--timeout", "500" }, &stdout.writer, &stderr.writer));
     const text = try stdout.toOwnedSlice();
     defer std.testing.allocator.free(text);
     try std.testing.expect(std.mem.find(u8, text, "one.example. A ->") != null);
@@ -97,7 +97,7 @@ test "plain query file supports json array output" {
     var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer stderr.deinit();
 
-    try std.testing.expectEqual(@as(u8, 0), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ server_arg, "+tcp", "--file", path, "--json", "--timeout", "500" }, &stdout.writer, &stderr.writer));
+    try std.testing.expectEqual(@as(u8, 0), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ server_arg, "--tcp", "--file", path, "--json", "--timeout", "500" }, &stdout.writer, &stderr.writer));
     const text = try stdout.toOwnedSlice();
     defer std.testing.allocator.free(text);
     try std.testing.expect(std.mem.startsWith(u8, text, "{\"responses\":["));
@@ -128,7 +128,7 @@ test "plain query file json keeps per-server array closed" {
     var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer stderr.deinit();
 
-    try std.testing.expectEqual(@as(u8, 0), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ first_arg, second_arg, "+tcp", "--server-strategy", "all", "--file", path, "--json", "--timeout", "500" }, &stdout.writer, &stderr.writer));
+    try std.testing.expectEqual(@as(u8, 0), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ first_arg, second_arg, "--tcp", "--server-strategy", "all", "--file", path, "--json", "--timeout", "500" }, &stdout.writer, &stderr.writer));
     const text = try stdout.toOwnedSlice();
     defer std.testing.allocator.free(text);
 
@@ -151,13 +151,13 @@ test "plain query file failure returns nonzero with structured json error entry"
     defer human_out.deinit();
     var human_err: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer human_err.deinit();
-    try std.testing.expectEqual(@as(u8, 1), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ oversized, "+tcp", "--file", path }, &human_out.writer, &human_err.writer));
+    try std.testing.expectEqual(@as(u8, 1), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ oversized, "--tcp", "--file", path }, &human_out.writer, &human_err.writer));
 
     var json_out: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer json_out.deinit();
     var json_err: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer json_err.deinit();
-    try std.testing.expectEqual(@as(u8, 1), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ oversized, "+tcp", "--file", path, "--json" }, &json_out.writer, &json_err.writer));
+    try std.testing.expectEqual(@as(u8, 1), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ oversized, "--tcp", "--file", path, "--json" }, &json_out.writer, &json_err.writer));
     const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, json_out.written(), .{});
     defer parsed.deinit();
     const responses = parsed.value.object.get("responses").?.array.items;

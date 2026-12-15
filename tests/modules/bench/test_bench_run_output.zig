@@ -188,7 +188,7 @@ test "bench file accepts generic type and class mnemonics" {
     defer server.deinit();
     const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
     defer std.testing.allocator.free(server_arg);
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "+tcp", "--file", path, "--count=1" });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "--tcp", "--file", path, "--count=1" });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
 

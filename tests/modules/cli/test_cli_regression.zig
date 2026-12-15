@@ -15,11 +15,21 @@ test "repeated -x replaces previous reverse name without leaking" {
     try std.testing.expectEqualStrings("8.8.8.8.in-addr.arpa.", opts.name.?);
 }
 
-test "cookie without value does not swallow a 16-character domain name" {
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "--cookie", "mail.example.com" });
-    defer opts.deinit(std.testing.allocator);
-    try std.testing.expectEqualStrings("", opts.cookie.?);
-    try std.testing.expectEqualStrings("mail.example.com", opts.name.?);
+test "cookie without equals does not consume the following argument" {
+    var domain = try qiz.cli.parse(std.testing.allocator, &.{ "--cookie", "mail.example.com" });
+    defer domain.deinit(std.testing.allocator);
+    try std.testing.expectEqualStrings("", domain.cookie.?);
+    try std.testing.expectEqualStrings("mail.example.com", domain.name.?);
+
+    var hex_positional = try qiz.cli.parse(std.testing.allocator, &.{ "--cookie", "0102030405060708" });
+    defer hex_positional.deinit(std.testing.allocator);
+    try std.testing.expectEqualStrings("", hex_positional.cookie.?);
+    try std.testing.expectEqualStrings("0102030405060708", hex_positional.name.?);
+
+    var explicit = try qiz.cli.parse(std.testing.allocator, &.{ "--cookie=0102030405060708", "example.com" });
+    defer explicit.deinit(std.testing.allocator);
+    try std.testing.expectEqualStrings("0102030405060708", explicit.cookie.?);
+    try std.testing.expectEqualStrings("example.com", explicit.name.?);
 }
 
 test "server parser rejects bare @ and chained transport schemes" {
@@ -36,7 +46,7 @@ test "double-dash terminates option parsing for positional domain names" {
 
 test "validation rejects empty TLS SNI, port zero proxy/rdap, bench -x type conflict, and stray file-mode" {
     {
-        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "@1.1.1.1", "+dot", "--tls-server-name=", "example.com" });
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "@1.1.1.1", "--dot", "--tls-server-name=", "example.com" });
         defer opts.deinit(std.testing.allocator);
         try std.testing.expectError(error.InvalidTlsServerName, qiz.validate.options(&opts));
     }

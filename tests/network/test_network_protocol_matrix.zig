@@ -20,11 +20,11 @@ test "network protocol: UDP resolves example.com A across public resolvers" {
     }, canary.expectDnsJson);
 }
 
-test "network protocol: UDP URI with +udp shortcut and explicit port override" {
+test "network protocol: UDP URI with --udp shortcut and explicit port override" {
     const candidates = [_]Candidate{
-        .{ .label = "udp-uri-alidns", .args = &.{ "@udp://223.5.5.5", "example.com", "A", "+udp", "-p", "53", "--retries", "1", "--json" } },
-        .{ .label = "udp-uri-cloudflare", .args = &.{ "@udp://1.1.1.1", "example.com", "A", "+udp", "-p", "53", "--retries", "1", "--json" } },
-        .{ .label = "udp-uri-google", .args = &.{ "@udp://8.8.8.8", "example.com", "A", "+udp", "-p", "53", "--retries", "1", "--json" } },
+        .{ .label = "udp-uri-alidns", .args = &.{ "@udp://223.5.5.5", "example.com", "A", "--udp", "-p", "53", "--retries", "1", "--json" } },
+        .{ .label = "udp-uri-cloudflare", .args = &.{ "@udp://1.1.1.1", "example.com", "A", "--udp", "-p", "53", "--retries", "1", "--json" } },
+        .{ .label = "udp-uri-google", .args = &.{ "@udp://8.8.8.8", "example.com", "A", "--udp", "-p", "53", "--retries", "1", "--json" } },
     };
     try canary.runCandidates("udp-uri", &candidates, DnsJsonExpect{
         .protocol = "udp",
@@ -33,7 +33,7 @@ test "network protocol: UDP URI with +udp shortcut and explicit port override" {
     }, canary.expectDnsJson);
 }
 
-test "network protocol: TCP resolves example.com A via URI and +tcp shortcut" {
+test "network protocol: TCP resolves example.com A via URI and --tcp shortcut" {
     const uri_candidates = [_]Candidate{
         .{ .label = "tcp-uri-cloudflare", .args = &.{ "@tcp://1.1.1.1", "example.com", "A", "--json" } },
         .{ .label = "tcp-uri-google", .args = &.{ "@tcp://8.8.8.8", "example.com", "A", "--json" } },
@@ -49,8 +49,8 @@ test "network protocol: TCP resolves example.com A via URI and +tcp shortcut" {
     const flag_candidates = [_]Candidate{
         .{ .label = "tcp-flag-cloudflare", .args = &.{ "--server", "1.1.1.1", "example.com", "A", "-P", "tcp", "--port", "53", "--json" } },
         .{ .label = "tcp-flag-google", .args = &.{ "--server", "8.8.8.8", "example.com", "A", "--protocol", "tcp", "--port", "53", "--json" } },
-        .{ .label = "tcp-flag-quad9", .args = &.{ "--server", "9.9.9.9", "example.com", "A", "+tcp", "--port", "53", "--json" } },
-        .{ .label = "tcp-flag-alidns", .args = &.{ "--server", "223.5.5.5", "example.com", "A", "+tcp", "--port", "53", "--json" } },
+        .{ .label = "tcp-flag-quad9", .args = &.{ "--server", "9.9.9.9", "example.com", "A", "--tcp", "--port", "53", "--json" } },
+        .{ .label = "tcp-flag-alidns", .args = &.{ "--server", "223.5.5.5", "example.com", "A", "--tcp", "--port", "53", "--json" } },
     };
     try canary.runCandidates("tcp-flag", &flag_candidates, DnsJsonExpect{
         .protocol = "tcp",

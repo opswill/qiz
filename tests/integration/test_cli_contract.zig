@@ -57,7 +57,7 @@ test "qiz rejects invalid CLI options with exit code 2" {
         &.{ "trace", "example.com", "--no-rd" },
         &.{ "trace", "example.com", "--root", "udp://127.0.0.1" },
         &.{ "@https://127.0.0.1/dns-query", "example.com", "--doh-header", "Host: evil.example" },
-        &.{ "@127.0.0.1", "example.com", "--doh-header", "X-Test: 1" },
+        &.{ "@127.0.0.1", "example.com", "--udp", "--doh-header", "X-Test: 1" },
     };
     for (cases) |args| {
         const result = try runQiz(args);
@@ -126,7 +126,7 @@ test "qiz executes UDP query and bench JSON against a local fake DNS server" {
     var task: ?net.Task = try std.Io.concurrent(io, State.serve, .{&state});
     defer net.stop(&task);
 
-    const short_res = try runQiz(&.{ server_arg, "example.test", "A", "+short", "--retries=0", "--timeout=2000" });
+    const short_res = try runQiz(&.{ server_arg, "example.test", "A", "--short", "--retries=0", "--timeout=2000" });
     defer freeResult(short_res);
     try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, short_res.term);
     try std.testing.expectEqualStrings("198.51.100.42\n", short_res.stdout);

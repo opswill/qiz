@@ -55,7 +55,7 @@ qiz bench [@server] <name> [type] [class] [options]  # DNS benchmark
 # Basic and encrypted-transport queries
 qiz example.com
 qiz @1.1.1.1 example.com A
-qiz @8.8.8.8 example.com AAAA +short
+qiz @8.8.8.8 example.com AAAA --short
 qiz -x 1.1.1.1 @8.8.8.8
 qiz @https://dns.google/dns-query example.com A --http2
 qiz @https://dns.adguard-dns.com/dns-query example.com A --http3
@@ -149,9 +149,9 @@ Class names that are not built in require `CLASS<n>` or a number. For example, s
 | `-p, --port <port>` | Override server port |
 | `-t, --type <type>` | Query type, default `A` (repeatable in `bench`) |
 | `-c, --class <class>` | Query class, default `IN` |
-| `-x <ip>` | Reverse PTR lookup (IPv4 or IPv6) |
+| `-x, --reverse <ip>` | Reverse PTR lookup (IPv4 or IPv6) |
 | `-f, --file <path>` | Batch query file with `name [type] [class]` per line (`#` comments supported; 1 MiB limit) |
-| `--idn`, `--no-idn`, `+idn`, `+noidn` | Toggle Punycode conversion for Unicode labels (enabled by default; does not run full IDNA2008 validation) |
+| `--idn`, `--no-idn` | Toggle Punycode conversion for Unicode labels (enabled by default; does not run full IDNA2008 validation) |
 | `-h, --help` | Show help |
 | `-V, --version` | Show version (top-level `qiz` only) |
 | `-v, --verbose` | Print full DNS header, sections, EDNS, transport/TLS/HTTP diagnostics, and wire hex |
@@ -164,10 +164,10 @@ Class names that are not built in require `CLASS<n>` or a number. For example, s
 | Option | Description |
 |---|---|
 | `-P, --protocol <p>` | Select transport: `udp`, `tcp`, `dot`, `doh`, `doq` |
-| `--udp`, `--tcp`, `--dot`, `--doh`, `--doq` | Transport shortcuts (`+udp`, `+tcp`, `+dot`, `+doh`, `+doq` also supported) |
+| `--udp`, `--tcp`, `--dot`, `--doh`, `--doq` | Transport shortcuts |
 | `--server-strategy <first\|all\|race>` | Multi-server strategy (normal query only), default `first` |
-| `-4`, `-6` | Force IPv4 or IPv6 |
-| `-b, --bind <addr[#port]>` | Bind local source address and optional port |
+| `-4, --ipv4`, `-6, --ipv6` | Force IPv4 or IPv6 |
+| `-b, --bind <addr>` | Bind local source address and optional port (`addr[#port]`, `ipv4:port`, or `[ipv6]:port`) |
 | `--proxy <socks5://[user:pass@]host:port>` | SOCKS5 proxy (port required; UDP/DoH3/DoQ require UDP ASSOCIATE support) |
 | `--no-proxy` | Disable proxy |
 
@@ -201,11 +201,11 @@ qiz @1.1.1.1 @8.8.8.8 example.com A --server-strategy race
 
 | Option | Description |
 |---|---|
-| `--doh-path <path>` | DoH endpoint path (must start with `/`), default `/dns-query` |
-| `--doh-method <post\|get>` | DoH HTTP method, default `post` |
-| `--doh-header <name:value>` | Custom DoH HTTP header (repeatable; supported by DoH1/DoH2/DoH3 and `bench`); rejects `Host`, `Content-Length`, `Content-Type`, `Accept`, and hop-by-hop headers |
-| `--http-version <1.1\|2\|3>` | Explicitly select DoH HTTP version |
-| `--http1`, `--http2`, `--http3` | DoH HTTP version shortcuts |
+| `--doh-path <path>` | DoH endpoint path (must start with `/`), default `/dns-query` (implies `--doh`) |
+| `--doh-method <post\|get>` | DoH HTTP method, default `post` (implies `--doh`) |
+| `--doh-header <name:value>` | Custom DoH HTTP header (repeatable; supported by DoH1/DoH2/DoH3 and `bench`; implies `--doh`); rejects `Host`, `Content-Length`, `Content-Type`, `Accept`, and hop-by-hop headers |
+| `--http-version <1.1\|2\|3>` | Explicitly select DoH HTTP version (`1` is accepted for `1.1`; implies `--doh`) |
+| `--http1`, `--http2`, `--http3` | DoH HTTP/1.1, HTTP/2, and HTTP/3 shortcuts (implies `--doh`) |
 | `--tls-server-name <name>` | Override TLS SNI and certificate verification name |
 | `--tls-ca-file <path>` | Custom CA certificate bundle |
 | `--insecure` | Skip TLS certificate verification (debugging only) |
@@ -219,17 +219,17 @@ EDNS is enabled by default with a `1232`-byte UDP payload size. `BADVERS`/`FORME
 
 | Option | Description |
 |---|---|
-| `--rd`, `--no-rd`, `+rd`, `+nord` | Set or clear RD (enabled by default) |
-| `--cd`, `--no-cd`, `+cd`, `+nocd` | Set or clear CD |
-| `--ad`, `--no-ad`, `+ad`, `+noad` | Set or clear AD |
-| `--dnssec`, `+dnssec` | Set EDNS DO bit |
-| `--edns`, `--no-edns`, `+edns`, `+noedns` | Enable or disable EDNS |
-| `--bufsize <n>`, `+bufsize=N` | EDNS UDP payload size, default `1232` |
-| `--edns-option <code[:hex]>`, `+ednsopt=CODE[:HEX]` | Add raw EDNS option; repeatable |
-| `--ecs <cidr\|0>`, `--no-ecs`, `+subnet=CIDR\|0`, `+nosubnet` | Send or disable EDNS Client Subnet (`0` sends opt-out) |
-| `--cookie[=hex]`, `--no-cookie`, `+cookie[=HEX]`, `+nocookie` | Send or disable DNS Cookie (auto-generated when value is omitted) |
-| `--nsid`, `--no-nsid`, `+nsid`, `+nonsid` | Request or disable NSID |
-| `--padding <n>`, `--no-padding`, `+padding=N`, `+nopadding` | Add or disable fixed-length EDNS padding |
+| `--rd`, `--no-rd` | Set or clear RD (enabled by default) |
+| `--cd`, `--no-cd` | Set or clear CD |
+| `--ad`, `--no-ad` | Set or clear AD |
+| `--dnssec`, `--no-dnssec` | Set or clear EDNS DO bit |
+| `--edns`, `--no-edns` | Enable or disable EDNS |
+| `--bufsize <n>` | EDNS UDP payload size, default `1232` |
+| `--edns-option <code[:hex]>` | Add raw EDNS option; repeatable |
+| `--ecs <cidr\|0>`, `--no-ecs` | Send or disable EDNS Client Subnet (`0` sends opt-out) |
+| `--cookie[=hex]`, `--no-cookie` | Send or disable DNS Cookie (auto-generated when value is omitted; pass explicit value as `--cookie=<hex>`) |
+| `--nsid`, `--no-nsid` | Request or disable NSID |
+| `--padding <n>`, `--no-padding` | Add or disable fixed-length EDNS padding |
 
 > [!NOTE]
 > `--no-edns` cannot be combined with DNSSEC, ECS, Cookie, NSID, padding, bufsize, or raw EDNS options.
@@ -238,12 +238,12 @@ EDNS is enabled by default with a `1232`-byte UDP payload size. `BADVERS`/`FORME
 
 | Option | Description |
 |---|---|
-| `--short`, `+short` | Print answer RDATA only (mutually exclusive with `--json`; never colorized) |
+| `--short`, `--no-short` | Print answer RDATA only (mutually exclusive with `--json`; never colorized) |
 | `--json` | Emit a JSON document (with `--server-strategy all` or `--file`, failed entries include an `error` field and the command exits non-zero; never colorized) |
 | `--color <auto\|always\|never>` | Control ANSI terminal color across all commands (default `auto`: checks TTY independently per stream, respects non-empty `NO_COLOR` and `TERM=dumb`) |
 | `-v, --verbose` | Append header, full sections, EDNS, TLS/DoH diagnostics, and wire hex to human output |
-| `-T, --timeout <ms>` | Per-query network timeout, default `5000` (excludes system hostname lookup) |
-| `--retries <n>`, `+retry=N` | Retry count (`2` by default for query, `0` for `bench`) |
+| `-T, --timeout <ms\|duration>` | Per-query network timeout in ms or `<n>[ms\|s\|m\|h]`, default `5000ms` (excludes system hostname lookup) |
+| `--retries <n>` | Retry count (`2` by default for query, `0` for `bench`) |
 | `--tcp-fallback`, `--no-tcp-fallback` | Retry over TCP when a UDP response has `TC=1` (enabled by default; UDP only) |
 
 ---

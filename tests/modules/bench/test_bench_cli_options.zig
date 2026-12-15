@@ -63,7 +63,7 @@ test "bench concurrency supports implemented transports" {
     defer udp.deinit(std.testing.allocator);
     try qiz.validate.options(&udp);
 
-    var tcp = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "example.com", "+tcp", "--concurrency=2" });
+    var tcp = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "example.com", "--tcp", "--concurrency=2" });
     defer tcp.deinit(std.testing.allocator);
     try qiz.validate.options(&tcp);
 
@@ -132,7 +132,7 @@ test "bench connections accept udp tcp dot doh and doq" {
     defer udp_proxy.deinit(std.testing.allocator);
     try std.testing.expectError(error.UnsupportedFeature, qiz.validate.options(&udp_proxy));
 
-    var tcp = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "example.com", "+tcp", "--connections", "1" });
+    var tcp = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "example.com", "--tcp", "--connections", "1" });
     defer tcp.deinit(std.testing.allocator);
     try qiz.validate.options(&tcp);
 
@@ -156,11 +156,11 @@ test "bench connections accept udp tcp dot doh and doq" {
     defer doq.deinit(std.testing.allocator);
     try qiz.validate.options(&doq);
 
-    var many = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "@1.1.1.1", "example.com", "+tcp", "--connections", "2" });
+    var many = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "@1.1.1.1", "example.com", "--tcp", "--connections", "2" });
     defer many.deinit(std.testing.allocator);
     try qiz.validate.options(&many);
 
-    var concurrent = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "@1.1.1.1", "example.com", "+tcp", "--connections", "2", "--concurrency", "2" });
+    var concurrent = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "@1.1.1.1", "example.com", "--tcp", "--connections", "2", "--concurrency", "2" });
     defer concurrent.deinit(std.testing.allocator);
     try qiz.validate.options(&concurrent);
 }
@@ -173,4 +173,27 @@ test "bench rejects a multi-server count that overflows tokens" {
     var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer out.deinit();
     try std.testing.expectError(error.InvalidCount, qiz.bench.run(std.testing.io, std.testing.allocator, &opts, &out.writer));
+}
+
+test "bench --fail accepts case-insensitive condition names" {
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{
+        "bench",
+        "@1.1.1.1",
+        "example.com",
+        "--fail",
+        "TIMEOUT",
+        "--fail=Network",
+        "--fail=RCODE",
+        "--fail=Negative",
+        "--fail=IdMismatch",
+        "--fail=VALIDATION",
+    });
+    defer opts.deinit(std.testing.allocator);
+    try qiz.validate.options(&opts);
+    try std.testing.expect(opts.fail_timeout);
+    try std.testing.expect(opts.fail_network);
+    try std.testing.expect(opts.fail_rcode);
+    try std.testing.expect(opts.fail_negative);
+    try std.testing.expect(opts.fail_idmismatch);
+    try std.testing.expect(opts.fail_validation);
 }

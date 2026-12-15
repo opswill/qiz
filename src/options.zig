@@ -77,6 +77,7 @@ pub const Options = struct {
     color_enabled: bool = false,
     stderr_color_enabled: bool = false,
     short_requested: bool = false,
+    short_option_set: bool = false,
     json_requested: bool = false,
     verbose: bool = false,
     idn_enabled: bool = true,

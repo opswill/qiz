@@ -30,7 +30,7 @@ test "TCP mux warmup followed by measured run succeeds with clean connections" {
     const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
     defer std.testing.allocator.free(server_arg);
     var opts = try qiz.cli.parse(std.testing.allocator, &.{
-        "bench", server_arg, "+tcp", "example.com", "--warmup=2", "--count=4", "--concurrency=2", "--connections=1", "--timeout=500", "--json",
+        "bench", server_arg, "--tcp", "example.com", "--warmup=2", "--count=4", "--concurrency=2", "--connections=1", "--timeout=500", "--json",
     });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
@@ -46,7 +46,7 @@ test "warmup failures do not abort benchmark before measured phase" {
     const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{port});
     defer std.testing.allocator.free(server_arg);
     var opts = try qiz.cli.parse(std.testing.allocator, &.{
-        "bench", server_arg, "+tcp", "example.com", "--warmup=1", "--count=2", "--concurrency=1", "--timeout=200", "--json",
+        "bench", server_arg, "--tcp", "example.com", "--warmup=1", "--count=2", "--concurrency=1", "--timeout=200", "--json",
     });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
