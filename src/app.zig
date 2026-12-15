@@ -84,11 +84,21 @@ pub fn run(
             defer failure.deinit(allocator);
             var result = rdap.lookupWithFailure(io, allocator, &opts, &failure) catch |err| {
                 if (err == error.OutOfMemory or err == error.Canceled) return err;
+                if (opts.output == .json and err != error.InvalidRdapTarget) {
+                    try rdap_output.printJsonFailure(stdout, &opts, err, failure.target_kind, failure.last_status, failure.attempts.items);
+                    return 1;
+                }
                 try rdap_output.printFailure(stderr, &opts, err, failure.target_kind, failure.last_status, failure.attempts.items);
                 return if (err == error.InvalidRdapTarget) error.InvalidArguments else 1;
             };
             defer result.deinit(allocator);
-            try rdap_output.print(stdout, allocator, &opts, &result);
+            rdap_output.print(stdout, allocator, &opts, &result) catch |err| {
+                if (opts.output == .json and err == error.InvalidRdapJson) {
+                    try rdap_output.printJsonFailure(stdout, &opts, err, result.target.kind, result.status, result.attempts.items);
+                    return 1;
+                }
+                return err;
+            };
             return 0;
         },
         .trace => {
@@ -257,7 +267,14 @@ fn queryJsonValue(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdo
 }
 
 fn queryOnce(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdout: *std.Io.Writer, server_index: ?usize) !void {
-    const packet = try request.build(allocator, opts);
+    const packet = request.build(allocator, opts) catch |err| {
+        if (opts.output == .json and err != error.OutOfMemory) {
+            try response_output.printJsonErrorValue(stdout, opts, server_index, err, 0, 0);
+            try stdout.writeByte('\n');
+            return error.QueryFailedPrinted;
+        }
+        return err;
+    };
     defer allocator.free(packet);
 
     const started = std.Io.Clock.Timestamp.now(io, .awake);
@@ -265,7 +282,14 @@ fn queryOnce(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdout: *
         execute.queryServer(io, allocator, opts, packet, idx)
     else
         execute.query(io, allocator, opts, packet)) catch |err| {
-        if (opts.verbose and opts.output != .json) try response_output.printVerboseQueryWire(stdout, packet);
+        if (err == error.OutOfMemory or err == error.Canceled) return err;
+        if (opts.output == .json) {
+            const elapsed_ms: u64 = @intCast(@max(0, started.durationTo(std.Io.Clock.Timestamp.now(io, .awake)).raw.toMilliseconds()));
+            try response_output.printJsonErrorValue(stdout, opts, server_index, err, elapsed_ms, opts.retries);
+            try stdout.writeByte('\n');
+            return error.QueryFailedPrinted;
+        }
+        if (opts.verbose) try response_output.printVerboseQueryWire(stdout, packet);
         if (opts.output != .short) {
             try response_output.printQueryFailure(stdout, opts, server_index, err);
             return error.QueryFailedPrinted;
@@ -307,7 +331,7 @@ fn queryAllJsonItems(io: std.Io, allocator: std.mem.Allocator, opts: *Options, s
 fn queryOnceJsonValue(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdout: *std.Io.Writer, server_index: ?usize) !bool {
     const packet = request.build(allocator, opts) catch |err| {
         if (err == error.OutOfMemory) return err;
-        try response_output.printJsonErrorValue(stdout, opts, server_index, err, 0);
+        try response_output.printJsonErrorValue(stdout, opts, server_index, err, 0, 0);
         return false;
     };
     defer allocator.free(packet);
@@ -318,7 +342,7 @@ fn queryOnceJsonValue(io: std.Io, allocator: std.mem.Allocator, opts: *Options, 
         execute.query(io, allocator, opts, packet)) catch |err| {
         if (err == error.OutOfMemory or err == error.Canceled) return err;
         const elapsed_ms: u64 = @intCast(@max(0, started.durationTo(std.Io.Clock.Timestamp.now(io, .awake)).raw.toMilliseconds()));
-        try response_output.printJsonErrorValue(stdout, opts, server_index, err, elapsed_ms);
+        try response_output.printJsonErrorValue(stdout, opts, server_index, err, elapsed_ms, opts.retries);
         return false;
     };
     defer result.deinit(allocator);

@@ -181,6 +181,22 @@ test "qiz trace --root executes against a local authoritative UDP server" {
     try std.testing.expect(std.mem.find(u8, trace_res.stdout, expected_bootstrap) != null);
     try std.testing.expect(std.mem.find(u8, trace_res.stdout, "authoritative answer (AA)") != null);
     try std.testing.expect(std.mem.find(u8, trace_res.stdout, "198.51.100.99") != null);
+
+    const trace_json_res = try runQiz(&.{ "trace", "internal.test", "A", "--root", root_arg, "--retries=0", "--timeout=2000", "--json" });
+    defer freeResult(trace_json_res);
+    try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, trace_json_res.term);
+    const parsed = try std.json.parseFromSlice(std.json.Value, a, trace_json_res.stdout, .{});
+    defer parsed.deinit();
+    const obj = parsed.value.object;
+    try std.testing.expectEqual(true, obj.get("complete").?.bool);
+    try std.testing.expectEqualStrings("authoritative_answer", obj.get("outcome").?.string);
+    const hops = obj.get("hops").?.array.items;
+    try std.testing.expectEqual(@as(usize, 1), hops.len);
+    const hop0 = hops[0].object;
+    try std.testing.expectEqualStrings(".", hop0.get("zone").?.string);
+    const answers = hop0.get("response").?.object.get("sections").?.object.get("answer").?.array.items;
+    try std.testing.expectEqual(@as(usize, 1), answers.len);
+    try std.testing.expectEqualStrings("198.51.100.99", answers[0].object.get("address").?.string);
 }
 
 test "qiz trace exits 1 when custom root returns SERVFAIL" {

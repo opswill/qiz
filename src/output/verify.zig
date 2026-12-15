@@ -1,4 +1,4 @@
-// Human-readable (default / verbose) and JSON Schema v1 output formatting for `qiz verify`.
+// Human-readable (default / verbose) and JSON output formatting for `qiz verify`.
 const std = @import("std");
 const Options = @import("../options.zig").Options;
 const HttpVersion = @import("../options.zig").HttpVersion;
@@ -300,7 +300,7 @@ fn printJson(
     var qt_buf: [32]u8 = undefined;
     var vt_buf: [32]u8 = undefined;
 
-    try w.writeAll("{\"schema_version\":1,\"status\":");
+    try w.writeAll("{\"status\":");
     try dns_text.writeJsonString(w, result.status.label());
 
     try w.writeAll(",\"query\":{\"name\":");

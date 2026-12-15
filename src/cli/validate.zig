@@ -165,8 +165,8 @@ fn validateTrace(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.rdap_base != null) return fail(diag, error.UnsupportedFeature, "trace does not support --rdap-base", .{});
     if (opts.verify_options_set) return fail(diag, error.UnsupportedFeature, "trace does not support verify options", .{});
     if (opts.bench_options_set) return fail(diag, error.UnsupportedFeature, "trace does not support benchmark options", .{});
-    if (opts.json_requested or opts.short_requested) {
-        return fail(diag, error.OutputConflict, "trace does not support '--json' or '--short'", .{});
+    if (opts.short_requested) {
+        return fail(diag, error.OutputConflict, "trace does not support '--short'", .{});
     }
     if (opts.protocol != .udp and opts.protocol != .tcp) {
         return fail(diag, error.ProtocolConflict, "trace only supports UDP or TCP (not '{s}')", .{@tagName(opts.protocol)});

@@ -814,3 +814,255 @@ test "IterativeResolver fails over across roots and stops at parent on DS referr
     try std.testing.expectEqual(@as(u32, 2), budget.requests_sent);
     try std.testing.expectEqual(parent_srv.port, out.server_port);
 }
+
+test "trace --json outputs structured delegation hop, authoritative answers, and stop states" {
+    const a = std.testing.allocator;
+
+    // 1. Referral hop with NS + glue followed by max_queries_reached.
+    {
+        var ref_sections: std.ArrayList(u8) = .empty;
+        defer ref_sections.deinit(a);
+        try appendNameRr(&ref_sections, a, "internal.test", 2, 300, "ns1.internal.test");
+        try appendNameRr(&ref_sections, a, "internal.test", 2, 300, "ns2.internal.test");
+        try appendARr(&ref_sections, a, "ns1.internal.test", 300, .{ 198, 51, 100, 53 });
+        var ref_srv: StaticUdpServer = .{
+            .flags_hi = 0x80,
+            .flags_lo = 0x00,
+            .ancount = 0,
+            .nscount = 2,
+            .arcount = 1,
+            .sections = ref_sections.items,
+        };
+        try ref_srv.start();
+        defer ref_srv.stopAndClose();
+        const root = try a.print("127.0.0.1:{d}", .{ref_srv.port});
+        defer a.free(root);
+
+        var stdout: std.Io.Writer.Allocating = .init(a);
+        defer stdout.deinit();
+        var stderr: std.Io.Writer.Allocating = .init(a);
+        defer stderr.deinit();
+        const code = try qiz.app.run(io, a, &.{
+            "trace", "app.internal.test", "A", "--root", root, "--trace-max-queries=1", "--retries=0", "--timeout=1000", "--json",
+        }, &stdout.writer, &stderr.writer);
+        try std.testing.expectEqual(@as(u8, 1), code);
+
+        const parsed = try std.json.parseFromSlice(std.json.Value, a, stdout.written(), .{});
+        defer parsed.deinit();
+        const obj = parsed.value.object;
+        try std.testing.expectEqual(false, obj.get("complete").?.bool);
+        try std.testing.expectEqualStrings("max_queries_reached", obj.get("outcome").?.string);
+        try std.testing.expectEqualStrings("max queries reached", obj.get("reason").?.string);
+        try std.testing.expect(obj.get("error").? == .null);
+
+        const query_obj = obj.get("query").?.object;
+        try std.testing.expectEqualStrings("app.internal.test", query_obj.get("name").?.string);
+        try std.testing.expectEqualStrings("A", query_obj.get("type").?.string);
+        try std.testing.expectEqualStrings("IN", query_obj.get("class").?.string);
+        const query_flags = query_obj.get("flags").?.object;
+        try std.testing.expectEqual(false, query_flags.get("rd").?.bool);
+        try std.testing.expectEqual(false, query_flags.get("cd").?.bool);
+        try std.testing.expectEqual(false, query_flags.get("ad").?.bool);
+
+        const bootstrap = obj.get("bootstrap").?.object;
+        try std.testing.expectEqualStrings("custom_roots", bootstrap.get("mode").?.string);
+        try std.testing.expectEqual(@as(i64, 1), bootstrap.get("server_count").?.integer);
+        try std.testing.expectEqual(@as(i64, 1), bootstrap.get("address_count").?.integer);
+        try std.testing.expectEqual(@as(usize, 1), bootstrap.get("servers").?.array.items.len);
+
+        const hops = obj.get("hops").?.array.items;
+        try std.testing.expectEqual(@as(usize, 1), hops.len);
+        const hop0 = hops[0].object;
+        try std.testing.expectEqual(@as(i64, 1), hop0.get("step").?.integer);
+        try std.testing.expectEqualStrings(".", hop0.get("zone").?.string);
+        try std.testing.expectEqualStrings("127.0.0.1", hop0.get("server").?.object.get("address").?.string);
+        try std.testing.expectEqual(@as(i64, ref_srv.port), hop0.get("server").?.object.get("port").?.integer);
+        try std.testing.expectEqualStrings("udp", hop0.get("server").?.object.get("protocol").?.string);
+        try std.testing.expectEqualStrings("referral", hop0.get("result").?.object.get("kind").?.string);
+        try std.testing.expectEqual(false, hop0.get("result").?.object.get("authoritative").?.bool);
+
+        const deleg = hop0.get("delegation").?.object;
+        try std.testing.expectEqualStrings("internal.test.", deleg.get("zone").?.string);
+        try std.testing.expectEqual(@as(usize, 2), deleg.get("ns_names").?.array.items.len);
+        try std.testing.expectEqualStrings("ns1.internal.test", deleg.get("ns_names").?.array.items[0].string);
+        try std.testing.expectEqualStrings("ns2.internal.test", deleg.get("ns_names").?.array.items[1].string);
+        try std.testing.expectEqual(@as(usize, 1), deleg.get("addresses").?.array.items.len);
+        const next_srv = deleg.get("next").?.object;
+        try std.testing.expectEqualStrings("ns1.internal.test", next_srv.get("name").?.string);
+        try std.testing.expectEqualStrings("198.51.100.53", next_srv.get("address").?.string);
+        try std.testing.expectEqual(@as(i64, 53), next_srv.get("port").?.integer);
+        try std.testing.expectEqual(false, deleg.get("resolved_via_system").?.bool);
+
+        const resp = hop0.get("response").?.object;
+        try std.testing.expectEqualStrings("NOERROR", resp.get("rcode").?.string);
+        try std.testing.expectEqual(@as(i64, 0), resp.get("answer_count").?.integer);
+        try std.testing.expectEqual(@as(usize, 2), resp.get("sections").?.object.get("authority").?.array.items.len);
+        try std.testing.expectEqual(@as(usize, 1), resp.get("sections").?.object.get("additional").?.array.items.len);
+
+        const stats = obj.get("stats").?.object;
+        try std.testing.expectEqual(@as(i64, 1), stats.get("queries").?.integer);
+        try std.testing.expectEqual(@as(i64, 1), stats.get("hops").?.integer);
+    }
+
+    // 2. Authoritative answer with unfollowed CNAME + authoritative NXDOMAIN.
+    {
+        var cname_sections: std.ArrayList(u8) = .empty;
+        defer cname_sections.deinit(a);
+        try appendNameRr(&cname_sections, a, "www.internal.test", 5, 300, "cdn.other.test");
+        var cname_srv: StaticUdpServer = .{
+            .flags_hi = 0x84,
+            .flags_lo = 0,
+            .ancount = 1,
+            .sections = cname_sections.items,
+        };
+        try cname_srv.start();
+        defer cname_srv.stopAndClose();
+        const root = try a.print("127.0.0.1:{d}", .{cname_srv.port});
+        defer a.free(root);
+
+        var stdout: std.Io.Writer.Allocating = .init(a);
+        defer stdout.deinit();
+        var stderr: std.Io.Writer.Allocating = .init(a);
+        defer stderr.deinit();
+        const code = try qiz.app.run(io, a, &.{
+            "trace", "www.internal.test", "A", "--root", root, "--retries=0", "--timeout=1000", "--json",
+        }, &stdout.writer, &stderr.writer);
+        try std.testing.expectEqual(@as(u8, 0), code);
+
+        const parsed = try std.json.parseFromSlice(std.json.Value, a, stdout.written(), .{});
+        defer parsed.deinit();
+        const obj = parsed.value.object;
+        try std.testing.expectEqual(true, obj.get("complete").?.bool);
+        try std.testing.expectEqualStrings("authoritative_answer", obj.get("outcome").?.string);
+        try std.testing.expect(obj.get("reason").? == .null);
+        const hop0 = obj.get("hops").?.array.items[0].object;
+        try std.testing.expectEqual(@as(i64, 1), hop0.get("response").?.object.get("answer_count").?.integer);
+        try std.testing.expectEqualStrings("authoritative_answer", hop0.get("result").?.object.get("kind").?.string);
+        try std.testing.expectEqualStrings("cdn.other.test", hop0.get("result").?.object.get("cname_not_followed").?.string);
+    }
+
+    // 3. Authoritative NXDOMAIN with SOA authority.
+    {
+        var nx_sections: std.ArrayList(u8) = .empty;
+        defer nx_sections.deinit(a);
+        try appendSoaRr(&nx_sections, a, "internal.test", 3600, "ns1.internal.test", "hostmaster.internal.test");
+        var nx_srv: StaticUdpServer = .{
+            .flags_hi = 0x84,
+            .flags_lo = 3,
+            .nscount = 1,
+            .sections = nx_sections.items,
+        };
+        try nx_srv.start();
+        defer nx_srv.stopAndClose();
+        const root = try a.print("127.0.0.1:{d}", .{nx_srv.port});
+        defer a.free(root);
+
+        var stdout: std.Io.Writer.Allocating = .init(a);
+        defer stdout.deinit();
+        var stderr: std.Io.Writer.Allocating = .init(a);
+        defer stderr.deinit();
+        const code = try qiz.app.run(io, a, &.{
+            "trace", "missing.internal.test", "A", "--root", root, "--retries=0", "--timeout=1000", "--json",
+        }, &stdout.writer, &stderr.writer);
+        try std.testing.expectEqual(@as(u8, 0), code);
+
+        const parsed = try std.json.parseFromSlice(std.json.Value, a, stdout.written(), .{});
+        defer parsed.deinit();
+        const obj = parsed.value.object;
+        try std.testing.expectEqual(true, obj.get("complete").?.bool);
+        try std.testing.expectEqualStrings("authoritative_nxdomain", obj.get("outcome").?.string);
+        const hop0 = obj.get("hops").?.array.items[0].object;
+        try std.testing.expectEqualStrings("NXDOMAIN", hop0.get("response").?.object.get("rcode").?.string);
+        try std.testing.expectEqual(@as(usize, 1), hop0.get("response").?.object.get("sections").?.object.get("authority").?.array.items.len);
+    }
+
+    // 4. Timeout before any hop succeeds produces valid JSON with error object and empty hops.
+    {
+        var silent_srv: StaticUdpServer = .{ .drop_first_n = 10 };
+        try silent_srv.start();
+        defer silent_srv.stopAndClose();
+        const root = try a.print("127.0.0.1:{d}", .{silent_srv.port});
+        defer a.free(root);
+
+        var stdout: std.Io.Writer.Allocating = .init(a);
+        defer stdout.deinit();
+        var stderr: std.Io.Writer.Allocating = .init(a);
+        defer stderr.deinit();
+        const code = try qiz.app.run(io, a, &.{
+            "trace", "app.internal.test", "A", "--root", root, "--retries=0", "--timeout=100", "--json",
+        }, &stdout.writer, &stderr.writer);
+        try std.testing.expectEqual(@as(u8, 1), code);
+
+        const parsed = try std.json.parseFromSlice(std.json.Value, a, stdout.written(), .{});
+        defer parsed.deinit();
+        const obj = parsed.value.object;
+        try std.testing.expectEqual(false, obj.get("complete").?.bool);
+        try std.testing.expectEqualStrings("timeout", obj.get("outcome").?.string);
+        try std.testing.expectEqualStrings("timeout", obj.get("reason").?.string);
+        try std.testing.expectEqualStrings("Timeout", obj.get("error").?.object.get("code").?.string);
+        try std.testing.expectEqual(@as(usize, 0), obj.get("hops").?.array.items.len);
+    }
+
+    // 5. Non-authoritative CNAME referral and SERVFAIL error_rcode.
+    {
+        var cname_ref: std.ArrayList(u8) = .empty;
+        defer cname_ref.deinit(a);
+        try appendNameRr(&cname_ref, a, "alias.internal.test", 5, 300, "target.other.test");
+        try appendNameRr(&cname_ref, a, "other.test", 2, 300, "ns1.other.test");
+        var srv: StaticUdpServer = .{
+            .flags_hi = 0x80,
+            .flags_lo = 0x00,
+            .ancount = 1,
+            .nscount = 1,
+            .sections = cname_ref.items,
+        };
+        try srv.start();
+        defer srv.stopAndClose();
+        const root = try a.print("127.0.0.1:{d}", .{srv.port});
+        defer a.free(root);
+
+        var stdout: std.Io.Writer.Allocating = .init(a);
+        defer stdout.deinit();
+        var stderr: std.Io.Writer.Allocating = .init(a);
+        defer stderr.deinit();
+        const code = try qiz.app.run(io, a, &.{
+            "trace", "alias.internal.test", "A", "--root", root, "--retries=0", "--timeout=1000", "--json",
+        }, &stdout.writer, &stderr.writer);
+        try std.testing.expectEqual(@as(u8, 1), code);
+
+        const parsed = try std.json.parseFromSlice(std.json.Value, a, stdout.written(), .{});
+        defer parsed.deinit();
+        const obj = parsed.value.object;
+        try std.testing.expectEqual(false, obj.get("complete").?.bool);
+        try std.testing.expectEqualStrings("non_authoritative_cname_referral", obj.get("outcome").?.string);
+        const hop0 = obj.get("hops").?.array.items[0].object;
+        try std.testing.expectEqualStrings("target.other.test", hop0.get("result").?.object.get("cname_not_followed").?.string);
+        try std.testing.expectEqualStrings("other.test.", hop0.get("delegation").?.object.get("zone").?.string);
+        try std.testing.expect(hop0.get("delegation").?.object.get("next").? == .null);
+    }
+
+    // 6. --cd/--ad and --proxy are reflected in JSON output.
+    {
+        var stdout: std.Io.Writer.Allocating = .init(a);
+        defer stdout.deinit();
+        var stderr: std.Io.Writer.Allocating = .init(a);
+        defer stderr.deinit();
+        const code = try qiz.app.run(io, a, &.{
+            "trace", "app.internal.test", "A", "--root", "127.0.0.1:1", "--cd", "--ad", "--proxy", "socks5://127.0.0.1:1", "--retries=0", "--timeout=100", "--json",
+        }, &stdout.writer, &stderr.writer);
+        try std.testing.expectEqual(@as(u8, 1), code);
+
+        const parsed = try std.json.parseFromSlice(std.json.Value, a, stdout.written(), .{});
+        defer parsed.deinit();
+        const obj = parsed.value.object;
+        const qflags = obj.get("query").?.object.get("flags").?.object;
+        try std.testing.expectEqual(false, qflags.get("rd").?.bool);
+        try std.testing.expectEqual(true, qflags.get("cd").?.bool);
+        try std.testing.expectEqual(true, qflags.get("ad").?.bool);
+        const proxy = obj.get("proxy").?.object;
+        try std.testing.expectEqualStrings("socks5", proxy.get("scheme").?.string);
+        try std.testing.expectEqualStrings("127.0.0.1", proxy.get("address").?.string);
+        try std.testing.expectEqual(@as(i64, 1), proxy.get("port").?.integer);
+        try std.testing.expectEqual(false, proxy.get("auth").?.bool);
+    }
+}

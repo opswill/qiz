@@ -101,13 +101,7 @@ test "rdap json output formats original body" {
     const text = try out.toOwnedSlice();
     defer std.testing.allocator.free(text);
 
-    try std.testing.expectEqualStrings(
-        \\{
-        \\  "objectClassName": "autnum",
-        \\  "handle": "AS15169"
-        \\}
-        \\
-    , text);
+    try std.testing.expectEqualStrings("{\"objectClassName\":\"autnum\",\"handle\":\"AS15169\"}\n", text);
 }
 
 test "rdap json output rejects a non json success body" {
@@ -152,6 +146,22 @@ test "rdap failure output explains 404, HTTP status, timeout, and verbose naviga
     try qiz.rdap_output.printFailure(&timeout_err.writer, &opts, error.Timeout, .domain, 0, attempts.items);
     try std.testing.expect(std.mem.find(u8, timeout_err.written(), "timed out after 3000 ms") != null);
     try std.testing.expect(std.mem.find(u8, timeout_err.written(), "--timeout") != null);
+
+    var json_err: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer json_err.deinit();
+    opts.output = .json;
+    opts.verbose = true;
+    try qiz.rdap_output.printJsonFailure(&json_err.writer, &opts, error.RdapNotFound, .domain, 404, attempts.items);
+    try std.testing.expect(std.mem.endsWith(u8, json_err.written(), "\n"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, json_err.written(), "\n"));
+    const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, json_err.written(), .{});
+    defer parsed.deinit();
+    const obj = parsed.value.object;
+    try std.testing.expectEqualStrings("example.invalid", obj.get("target").?.object.get("value").?.string);
+    try std.testing.expectEqualStrings("domain", obj.get("target").?.object.get("kind").?.string);
+    try std.testing.expectEqual(@as(i64, 404), obj.get("status").?.integer);
+    try std.testing.expectEqualStrings("RdapNotFound", obj.get("error").?.object.get("code").?.string);
+    try std.testing.expectEqual(@as(usize, 1), obj.get("attempts").?.array.items.len);
 }
 
 fn makeResult(raw_target: []const u8, service: []const u8, final_url: []const u8, body: []const u8, elapsed_ms: u64) !qiz.rdap.Result {

@@ -35,6 +35,7 @@ test "trace help is scoped to iterative queries" {
     try std.testing.expect(std.mem.find(u8, text, "--root <server>                       Custom root (<ip|host>[:port]); repeatable") != null);
     try std.testing.expect(std.mem.find(u8, text, "--edns-option <code[:hex]>            Raw EDNS option; +ednsopt=CODE[:HEX]; repeatable") != null);
     try std.testing.expect(std.mem.find(u8, text, "may be repeated") == null);
+    try std.testing.expect(std.mem.find(u8, text, "--json                                Structured delegation chain in JSON") != null);
     try std.testing.expect(std.mem.find(u8, text, "--trace-max-queries") != null);
     try std.testing.expect(std.mem.find(u8, text, "-P, --protocol <udp|tcp>") != null);
     try std.testing.expect(std.mem.find(u8, text, "--rd/--no-rd/+rd/+nord") != null);

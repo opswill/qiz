@@ -517,7 +517,16 @@ test "trace command parses and enforces its option contract" {
 
     var json_trace = try qiz.cli.parse(std.testing.allocator, &.{ "trace", "example.com", "--json" });
     defer json_trace.deinit(std.testing.allocator);
-    try std.testing.expectError(error.OutputConflict, qiz.validate.options(&json_trace));
+    try std.testing.expectEqual(qiz.options.OutputMode.json, json_trace.output);
+    try qiz.validate.options(&json_trace);
+
+    var short_trace = try qiz.cli.parse(std.testing.allocator, &.{ "trace", "example.com", "--short" });
+    defer short_trace.deinit(std.testing.allocator);
+    try std.testing.expectError(error.OutputConflict, qiz.validate.options(&short_trace));
+
+    var both_trace = try qiz.cli.parse(std.testing.allocator, &.{ "trace", "example.com", "--json", "--short" });
+    defer both_trace.deinit(std.testing.allocator);
+    try std.testing.expectError(error.OutputConflict, qiz.validate.options(&both_trace));
 
     var doh_trace = try qiz.cli.parse(std.testing.allocator, &.{ "trace", "example.com", "--doh" });
     defer doh_trace.deinit(std.testing.allocator);

@@ -219,7 +219,7 @@ test "verify human, verbose, and JSON Schema v1 output formats match specificati
         const parsed = try std.json.parseFromSlice(std.json.Value, a, out.written(), .{});
         defer parsed.deinit();
         const obj = parsed.value.object;
-        try std.testing.expectEqual(@as(i64, 1), obj.get("schema_version").?.integer);
+        try std.testing.expect(obj.get("schema_version") == null);
         try std.testing.expectEqualStrings("SECURE", obj.get("status").?.string);
         try std.testing.expectEqualStrings("example.com.", obj.get("query").?.object.get("name").?.string);
         try std.testing.expectEqualStrings("NOERROR", obj.get("response").?.object.get("rcode").?.string);

@@ -47,6 +47,7 @@ pub fn printErrorValue(
     server_index: ?usize,
     err: anyerror,
     elapsed_ms: u64,
+    retries: u16,
 ) !void {
     var qtype_buf: [16]u8 = undefined;
     var qclass_buf: [16]u8 = undefined;
@@ -64,7 +65,13 @@ pub fn printErrorValue(
         const server = opts.servers.items[idx];
         try w.writeAll(",\"server\":{\"address\":");
         try dns_text.writeJsonString(w, server.host);
-        try w.print(",\"port\":{d},\"protocol\":\"{s}\"}}", .{ server.port, @tagName(opts.protocol) });
+        try w.print(",\"port\":{d},\"protocol\":\"{s}\"", .{ server.port, @tagName(opts.protocol) });
+        if (opts.proxy) |proxy| {
+            try w.writeAll(",\"proxy\":{\"scheme\":\"socks5\",\"address\":");
+            try dns_text.writeJsonString(w, proxy.host);
+            try w.print(",\"port\":{d},\"auth\":{}}}", .{ proxy.port, proxy.username != null });
+        }
+        try w.writeByte('}');
     }
     const err_code = @errorName(err);
     const err_msg = dns_text.errorDescription(err);
@@ -72,7 +79,7 @@ pub fn printErrorValue(
     try dns_text.writeJsonString(w, err_code);
     try w.writeAll(",\"message\":");
     try dns_text.writeJsonString(w, err_msg);
-    try w.print("}},\"timing\":{{\"query_ms\":{d},\"retries\":{d}}}}}", .{ elapsed_ms, opts.retries });
+    try w.print("}},\"timing\":{{\"query_ms\":{d},\"retries\":{d}}}}}", .{ elapsed_ms, retries });
 }
 
 fn printFields(
@@ -154,7 +161,7 @@ fn printFields(
     if (response_edns) |edns| try printEdns(w, &edns);
 }
 
-fn printSections(w: *std.Io.Writer, allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, header: dns.Header) !void {
+pub fn printSections(w: *std.Io.Writer, allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, header: dns.Header) !void {
     var pos: usize = 12;
     try dns.skipQuestions(packet, &pos, header.qdcount);
 
@@ -228,7 +235,7 @@ fn printStructuredRdata(w: *std.Io.Writer, allocator: std.mem.Allocator, opts: *
     }
 }
 
-fn printEdns(w: *std.Io.Writer, edns: *const dns.edns.EdnsOpt) !void {
+pub fn printEdns(w: *std.Io.Writer, edns: *const dns.edns.EdnsOpt) !void {
     try w.print(",\"edns\":{{\"version\":{d},\"bufsize\":{d},\"do\":{},\"option_count\":{d},\"options\":[", .{
         edns.version,
         edns.udp_size,

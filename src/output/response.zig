@@ -220,8 +220,9 @@ pub fn printJsonErrorValue(
     server_index: ?usize,
     err: anyerror,
     elapsed_ms: u64,
+    retries: u16,
 ) !void {
-    try json_output.printErrorValue(w, opts, server_index, err, elapsed_ms);
+    try json_output.printErrorValue(w, opts, server_index, err, elapsed_ms, retries);
 }
 
 fn parseAllSections(allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, header: dns.Header) !ParsedSections {

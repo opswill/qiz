@@ -49,11 +49,78 @@ pub fn printFailure(
     }
 }
 
+pub fn printJsonFailure(
+    w: *std.Io.Writer,
+    opts: *const Options,
+    err: anyerror,
+    target_kind: rdap_types.Kind,
+    last_status: u16,
+    attempts: []const rdap_types.Attempt,
+) !void {
+    const target = opts.name orelse "";
+    try w.writeAll("{\"target\":{\"value\":");
+    try dns_text.writeJsonString(w, target);
+    try w.print(",\"kind\":\"{s}\"}},\"status\":", .{target_kind.text()});
+    if (last_status != 0) {
+        try w.print("{d}", .{last_status});
+    } else {
+        try w.writeAll("null");
+    }
+    try w.writeAll(",\"error\":{\"code\":");
+    try dns_text.writeJsonString(w, @errorName(err));
+    try w.writeAll(",\"message\":");
+    try dns_text.writeJsonString(w, rdapErrorMessage(opts, err, target_kind));
+    try w.writeByte('}');
+    if (opts.verbose and attempts.len != 0) {
+        try w.writeAll(",\"attempts\":[");
+        for (attempts, 0..) |attempt, i| {
+            if (i != 0) try w.writeByte(',');
+            try w.writeAll("{\"service\":");
+            try dns_text.writeJsonString(w, attempt.service);
+            try w.writeAll(",\"url\":");
+            try dns_text.writeJsonString(w, attempt.url);
+            try w.writeAll(",\"status\":");
+            if (attempt.status != 0) {
+                try w.print("{d}", .{attempt.status});
+            } else {
+                try w.writeAll("null");
+            }
+            if (attempt.location) |loc| {
+                try w.writeAll(",\"location\":");
+                try dns_text.writeJsonString(w, loc);
+            }
+            if (attempt.error_name) |err_name| {
+                try w.writeAll(",\"error\":");
+                try dns_text.writeJsonString(w, err_name);
+            }
+            try w.writeByte('}');
+        }
+        try w.writeByte(']');
+    }
+    try w.writeAll("}\n");
+}
+
+fn rdapErrorMessage(opts: *const Options, err: anyerror, target_kind: rdap_types.Kind) []const u8 {
+    return switch (err) {
+        error.RdapNotFound => if (opts.rdap_base != null)
+            "RDAP server returned HTTP 404"
+        else if (target_kind == .domain)
+            "no RDAP record found via ARIN Bootstrap, RDAP.org, RDAP.net (TLD may not publish RDAP; try --rdap-base <https-url>)"
+        else
+            "no RDAP record found via ARIN Bootstrap, RDAP.org, RDAP.net",
+        error.RdapHttpStatus => "RDAP server returned a non-2xx HTTP status",
+        error.InvalidRdapJson => "RDAP server returned invalid JSON",
+        error.Timeout => "RDAP lookup timed out",
+        error.TooManyRedirects => "RDAP lookup exceeded redirect limit",
+        else => dns_text.errorDescription(err),
+    };
+}
+
 fn printJson(w: *std.Io.Writer, allocator: std.mem.Allocator, body: []const u8) !void {
     const parsed = std.json.parseFromSlice(std.json.Value, allocator, body, .{}) catch return error.InvalidRdapJson;
     defer parsed.deinit();
 
-    var out: std.json.Stringify = .{ .writer = w, .options = .{ .whitespace = .indent_2 } };
+    var out: std.json.Stringify = .{ .writer = w, .options = .{ .whitespace = .minified } };
     try out.write(parsed.value);
     try w.writeByte('\n');
 }
