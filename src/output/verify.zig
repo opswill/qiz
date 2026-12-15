@@ -258,6 +258,7 @@ fn printVerboseDetails(w: *std.Io.Writer, opts: *const Options, s: Style, result
 
     if (result.queries.items.len != 0) {
         try s.sectionHeading(w, "Queries", result.queries.items.len);
+        var stage_w: usize = "STAGE".len;
         var name_w: usize = "NAME".len;
         var type_w: usize = "TYPE".len;
         var srv_w: usize = "SERVER".len;
@@ -267,6 +268,7 @@ fn printVerboseDetails(w: *std.Io.Writer, opts: *const Options, s: Style, result
         var rb: [16]u8 = undefined;
 
         for (result.queries.items) |q| {
+            stage_w = @max(stage_w, q.stage.label().len);
             name_w = @max(name_w, q.qname.len);
             type_w = @max(type_w, dns_text.typeName(q.qtype, &tb).len);
             srv_w = @max(srv_w, q.server.len);
@@ -277,6 +279,8 @@ fn printVerboseDetails(w: *std.Io.Writer, opts: *const Options, s: Style, result
 
         try s.begin(w, .table_header);
         try w.writeAll("#   ");
+        try dns_text.printPadded(w, "STAGE", stage_w);
+        try w.writeAll("  ");
         try dns_text.printPadded(w, "NAME", name_w);
         try w.writeAll("  ");
         try dns_text.printPadded(w, "TYPE", type_w);
@@ -295,6 +299,8 @@ fn printVerboseDetails(w: *std.Io.Writer, opts: *const Options, s: Style, result
             const num_str = std.fmt.bufPrint(&num_buf, "{d}", .{idx + 1}) catch "0";
             try s.printPadded(w, .muted, num_str, 3);
             try w.writeByte(' ');
+            try s.printPadded(w, .muted, q.stage.label(), stage_w);
+            try w.writeAll("  ");
             try dns_text.printPadded(w, q.qname, name_w);
             try w.writeAll("  ");
             try s.printPadded(w, .rr_type, dns_text.typeName(q.qtype, &tb), type_w);
@@ -307,6 +313,10 @@ fn printVerboseDetails(w: *std.Io.Writer, opts: *const Options, s: Style, result
             const rc_role = if (q.rcode) |rc| style_mod.rcodeRole(rc) else .err;
             try s.printPadded(w, rc_role, rc_str, rcode_w);
             try s.print(w, .muted, "  {d} ms", .{q.elapsed_ms});
+            if (q.referral_zone) |ref_zone| {
+                try w.writeByte(' ');
+                try s.print(w, .info, "[referral -> {s}]", .{ref_zone});
+            }
             if (q.tcp_fallback) {
                 try w.writeByte(' ');
                 try s.write(w, .warn, "[TCP fallback]");
@@ -507,7 +517,9 @@ fn printJson(
             if (i != 0) try w.writeByte(',');
             var tb: [16]u8 = undefined;
             var rb: [16]u8 = undefined;
-            try w.writeAll("{\"name\":");
+            try w.writeAll("{\"stage\":");
+            try dns_text.writeJsonString(w, q.stage.label());
+            try w.writeAll(",\"name\":");
             try dns_text.writeJsonString(w, q.qname);
             try w.print(",\"type\":\"{s}\",\"server\":", .{dns_text.typeName(q.qtype, &tb)});
             try dns_text.writeJsonString(w, q.server);
@@ -518,6 +530,10 @@ fn printJson(
                 try w.writeAll("null");
             }
             try w.print(",\"elapsed_ms\":{d},\"retries\":{d},\"tcp_fallback\":{}", .{ q.elapsed_ms, q.retries, q.tcp_fallback });
+            if (q.referral_zone) |ref_zone| {
+                try w.writeAll(",\"referral_zone\":");
+                try dns_text.writeJsonString(w, ref_zone);
+            }
             if (q.error_name) |en| {
                 try w.writeAll(",\"error\":");
                 try dns_text.writeJsonString(w, en);

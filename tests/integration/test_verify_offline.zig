@@ -890,7 +890,14 @@ test "qiz verify end-to-end offline suite covers SECURE, NXDOMAIN, INSECURE, BOG
             const obj = parsed.value.object;
             try std.testing.expectEqualStrings("SECURE", obj.get("status").?.string);
             try std.testing.expectEqualStrings("iterative", obj.get("validation").?.object.get("mode").?.string);
-            try std.testing.expect(obj.get("queries").?.array.items.len >= 4);
+            const queries = obj.get("queries").?.array.items;
+            try std.testing.expect(queries.len >= 4);
+            try std.testing.expectEqualStrings("target", queries[0].object.get("stage").?.string);
+            var saw_chain = false;
+            for (queries) |q_val| {
+                if (std.mem.eql(u8, q_val.object.get("stage").?.string, "chain")) saw_chain = true;
+            }
+            try std.testing.expect(saw_chain);
             try std.testing.expect(state.rd0_queries.load(.monotonic) >= 4);
             try std.testing.expectEqual(@as(u32, 0), state.rd0_cd_nonzero.load(.monotonic));
         }

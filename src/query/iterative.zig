@@ -256,6 +256,7 @@ pub const QueryEvent = struct {
     elapsed_ms: u64,
     retries: u16,
     tcp_fallback: bool,
+    referral_zone: ?[]const u8 = null,
     error_name: ?[]const u8,
     response: ?[]const u8,
 };
@@ -350,25 +351,42 @@ pub const IterativeResolver = struct {
             var hop_res = try self.queryAuthoritativeSet(io, opts, budget, session_cookie, qname_fqdn, qtype, send_ecs, servers.items, cb_ctx, cb);
             errdefer hop_res.deinit(self.allocator);
 
-            const hdr = try dns.parseHeader(hop_res.response);
-            const full_rcode = try dns_text.responseRcode(hop_res.response, hdr.rcode);
+            const hdr = dns.parseHeader(hop_res.output.response) catch |err| {
+                try emitHopEvent(cb_ctx, cb, qname_fqdn, qtype, &hop_res, null);
+                return err;
+            };
+            const full_rcode = dns_text.responseRcode(hop_res.output.response, hdr.rcode) catch |err| {
+                try emitHopEvent(cb_ctx, cb, qname_fqdn, qtype, &hop_res, null);
+                return err;
+            };
             // Authoritative answer, non-NOERROR terminal response, or answer records present -> done.
             if (full_rcode != 0 or hdr.aa == 1 or hdr.ancount != 0) {
-                return hop_res;
+                try emitHopEvent(cb_ctx, cb, qname_fqdn, qtype, &hop_res, null);
+                return hop_res.output;
             }
 
-            var referral = try parseReferral(self.allocator, hop_res.response, opts.address_family, current_zone);
+            var referral = parseReferral(self.allocator, hop_res.output.response, opts.address_family, current_zone) catch |err| {
+                try emitHopEvent(cb_ctx, cb, qname_fqdn, qtype, &hop_res, null);
+                return err;
+            };
             defer referral.deinit(self.allocator);
 
-            const ref_owner = referral.owner orelse return hop_res;
+            const ref_owner = referral.owner orelse {
+                try emitHopEvent(cb_ctx, cb, qname_fqdn, qtype, &hop_res, null);
+                return hop_res.output;
+            };
 
             // DS records belong to the parent zone; never follow a referral to qname itself for qtype == DS.
             if (qtype == 43 and std.ascii.eqlIgnoreCase(trimDot(ref_owner), trimDot(qname_fqdn))) {
-                return hop_res;
+                try emitHopEvent(cb_ctx, cb, qname_fqdn, qtype, &hop_res, null);
+                return hop_res.output;
             }
             if (!isSubdomainOf(qname_fqdn, ref_owner) or !isStrictDescendant(ref_owner, current_zone)) {
-                return hop_res;
+                try emitHopEvent(cb_ctx, cb, qname_fqdn, qtype, &hop_res, null);
+                return hop_res.output;
             }
+
+            try emitHopEvent(cb_ctx, cb, qname_fqdn, qtype, &hop_res, ref_owner);
 
             var next_servers = referral.servers;
             referral.servers = .empty;
@@ -397,6 +415,43 @@ pub const IterativeResolver = struct {
         return error.NetworkFailed;
     }
 
+    const HopResult = struct {
+        output: ResolveOutput,
+        rcode: u16,
+        elapsed_ms: u64,
+        retries: u16,
+        tcp_fallback: bool,
+
+        fn deinit(self: *HopResult, allocator: std.mem.Allocator) void {
+            self.output.deinit(allocator);
+        }
+    };
+
+    fn emitHopEvent(
+        cb_ctx: ?*anyopaque,
+        cb: ?QueryCallback,
+        qname_fqdn: []const u8,
+        qtype: u16,
+        hop_res: *const HopResult,
+        referral_zone: ?[]const u8,
+    ) std.mem.Allocator.Error!void {
+        const f = cb orelse return;
+        try f(cb_ctx.?, .{
+            .qname = qname_fqdn,
+            .qtype = qtype,
+            .server_host = hop_res.output.server_host,
+            .server_port = hop_res.output.server_port,
+            .protocol = hop_res.output.protocol,
+            .rcode = hop_res.rcode,
+            .elapsed_ms = hop_res.elapsed_ms,
+            .retries = hop_res.retries,
+            .tcp_fallback = hop_res.tcp_fallback,
+            .referral_zone = referral_zone,
+            .error_name = null,
+            .response = hop_res.output.response,
+        });
+    }
+
     fn queryAuthoritativeSet(
         self: *IterativeResolver,
         io: std.Io,
@@ -409,7 +464,7 @@ pub const IterativeResolver = struct {
         servers: []const Server,
         cb_ctx: ?*anyopaque,
         cb: ?QueryCallback,
-    ) !ResolveOutput {
+    ) !HopResult {
         var last_err: anyerror = error.NetworkFailed;
         for (servers, 0..) |server, idx| {
             var local = try singleServerOptions(self.allocator, opts, server);
@@ -443,6 +498,7 @@ pub const IterativeResolver = struct {
                         .elapsed_ms = elapsed,
                         .retries = 0,
                         .tcp_fallback = false,
+                        .referral_zone = null,
                         .error_name = @errorName(err),
                         .response = null,
                     });
@@ -458,23 +514,25 @@ pub const IterativeResolver = struct {
             const elapsed: u64 = @intCast(@max(0, q_started.durationTo(std.Io.Clock.Timestamp.now(io, .awake)).raw.toMilliseconds()));
             const hdr = try dns.parseHeader(res.response);
             const full_rcode = try dns_text.responseRcode(res.response, hdr.rcode);
-            if (cb) |f| {
-                try f(cb_ctx.?, .{
-                    .qname = qname_fqdn,
-                    .qtype = qtype,
-                    .server_host = server.host,
-                    .server_port = server.port,
-                    .protocol = res.protocol,
-                    .rcode = full_rcode,
-                    .elapsed_ms = elapsed,
-                    .retries = res.retries,
-                    .tcp_fallback = (opts.protocol == .udp and res.protocol == .tcp),
-                    .error_name = null,
-                    .response = res.response,
-                });
-            }
+            const tcp_fallback = (opts.protocol == .udp and res.protocol == .tcp);
 
             if (shouldFailoverRcode(full_rcode) and idx + 1 < servers.len) {
+                if (cb) |f| {
+                    try f(cb_ctx.?, .{
+                        .qname = qname_fqdn,
+                        .qtype = qtype,
+                        .server_host = server.host,
+                        .server_port = server.port,
+                        .protocol = res.protocol,
+                        .rcode = full_rcode,
+                        .elapsed_ms = elapsed,
+                        .retries = res.retries,
+                        .tcp_fallback = tcp_fallback,
+                        .referral_zone = null,
+                        .error_name = null,
+                        .response = res.response,
+                    });
+                }
                 res.deinit(self.allocator);
                 continue;
             }
@@ -485,12 +543,18 @@ pub const IterativeResolver = struct {
             const resolved_ip = res.resolved_ip;
             const diagnostics = res.diagnostics;
             return .{
-                .response = resp_bytes,
-                .server_host = host_copy,
-                .server_port = server.port,
-                .protocol = res.protocol,
-                .resolved_ip = resolved_ip,
-                .diagnostics = diagnostics,
+                .output = .{
+                    .response = resp_bytes,
+                    .server_host = host_copy,
+                    .server_port = server.port,
+                    .protocol = res.protocol,
+                    .resolved_ip = resolved_ip,
+                    .diagnostics = diagnostics,
+                },
+                .rcode = full_rcode,
+                .elapsed_ms = elapsed,
+                .retries = res.retries,
+                .tcp_fallback = tcp_fallback,
             };
         }
         return last_err;
