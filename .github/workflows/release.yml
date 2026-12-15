@@ -51,6 +51,15 @@ jobs:
         run: |
           zig_version=$(sed -n 's/^[[:space:]]*\.minimum_zig_version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon)
           [[ "$zig_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Invalid minimum_zig_version in build.zig.zon' >&2; exit 1; }
+          manifest_version=$(sed -n 's/^[[:space:]]*\.version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon)
+          semver_pattern='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+          [[ "$manifest_version" =~ $semver_pattern ]] || { echo "Invalid .version in build.zig.zon: $manifest_version" >&2; exit 1; }
+          if [[ "$manifest_version" == *-* ]]; then
+            IFS=. read -ra identifiers <<< "${manifest_version#*-}"
+            for part in "${identifiers[@]}"; do
+              [[ ! "$part" =~ ^0[0-9]+$ ]] || { echo "Invalid prerelease identifier in build.zig.zon: $manifest_version" >&2; exit 1; }
+            done
+          fi
           jq -e '
             def token: type == "string" and test("^[A-Za-z0-9][A-Za-z0-9_.-]*$");
             (type == "array" and length > 0) and
@@ -59,21 +68,15 @@ jobs:
             ((map(.triple) | unique | length) == length)
           ' <<< "$RELEASE_TARGETS" >/dev/null || { echo 'Invalid or duplicate release target' >&2; exit 1; }
           matrix=$(jq -c '{include: map(.runner //= "ubuntu-latest")}' <<< "$RELEASE_TARGETS")
-          version=''
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             tag=${GITHUB_REF#refs/tags/}
-            pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
-            [[ "$tag" =~ $pattern ]] || { echo 'Invalid release tag' >&2; exit 1; }
-            if [[ "$tag" == *-* ]]; then
-              IFS=. read -ra identifiers <<< "${tag#*-}"
-              for part in "${identifiers[@]}"; do
-                [[ ! "$part" =~ ^0[0-9]+$ ]] || { echo 'Invalid prerelease identifier' >&2; exit 1; }
-              done
-            fi
-            version=${tag#v}
+            [[ "$tag" == "v$manifest_version" ]] || {
+              echo "Release tag '$tag' does not match build.zig.zon .version '$manifest_version' (expected 'v$manifest_version')" >&2
+              exit 1
+            }
           fi
           printf 'zig_version=%s\n' "$zig_version" >> "$GITHUB_OUTPUT"
-          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          printf 'version=%s\n' "$manifest_version" >> "$GITHUB_OUTPUT"
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
           printf 'targets=%s\n' "$(jq -c 'map(.target)' <<< "$RELEASE_TARGETS")" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/prepare-dep-sources
@@ -118,9 +121,7 @@ jobs:
           zig build deps-verify "-Dtarget=$BUILD_TRIPLE"
       - name: Package release
         run: |
-          args=("-Dtarget=$BUILD_TRIPLE" -Dcpu=baseline --summary all)
-          if [[ -n "$RELEASE_VERSION" ]]; then args+=("-Dversion=$RELEASE_VERSION"); fi
-          zig build package -Doptimize=fast "${args[@]}"
+          zig build package -Doptimize=fast "-Dtarget=$BUILD_TRIPLE" -Dcpu=baseline --summary all
       - name: Smoke-test packaged binary on compatible runner
         run: |
           case "$BUILD_TRIPLE" in
@@ -135,11 +136,10 @@ jobs:
           tar -xzf "releases/qiz-$BUILD_TARGET.tar.gz" -C release-smoke "$entry"
           version=$("./release-smoke/$entry" --version)
           version=${version%$'\r'}
-          if [[ -n "$RELEASE_VERSION" ]]; then
-            [[ "$version" == "qiz $RELEASE_VERSION" ]]
-          else
-            [[ "$version" == 'qiz '?* ]]
-          fi
+          [[ "$version" == "qiz $RELEASE_VERSION" ]] || {
+            echo "Expected 'qiz $RELEASE_VERSION', got '$version'" >&2
+            exit 1
+          }
           "./release-smoke/$entry" --help >/dev/null
       - uses: actions/upload-artifact@v7
         with:
