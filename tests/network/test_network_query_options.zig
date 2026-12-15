@@ -99,9 +99,9 @@ test "network query: resolves MX, CAA, HTTPS, DNSKEY, and generic TYPE65/CLASS1 
     }, canary.expectDnsJson);
 
     const dnskey_candidates = [_]Candidate{
-        .{ .label = "dnskey-google-doh2", .args = &.{ "@8.8.8.8", "example.com", "-t", "DNSKEY", "-c", "IN", "--doh", "--http2", "--tls-server-name", "dns.google", "--json" } },
-        .{ .label = "dnskey-cloudflare-doh2", .args = &.{ "@1.1.1.1", "example.com", "-t", "DNSKEY", "-c", "IN", "--doh", "--http2", "--tls-server-name", "cloudflare-dns.com", "--json" } },
-        .{ .label = "dnskey-alidns-udp", .args = &.{ "@223.5.5.5", "example.com", "-t", "DNSKEY", "-c", "IN", "--json" } },
+        .{ .label = "dnskey-google-doh2", .args = &.{ "@8.8.8.8", "example.com", "-t", "DNSKEY", "--class", "IN", "--doh", "--http2", "--tls-server-name", "dns.google", "--json" } },
+        .{ .label = "dnskey-cloudflare-doh2", .args = &.{ "@1.1.1.1", "example.com", "-t", "DNSKEY", "--class", "IN", "--doh", "--http2", "--tls-server-name", "cloudflare-dns.com", "--json" } },
+        .{ .label = "dnskey-alidns-udp", .args = &.{ "@223.5.5.5", "example.com", "-t", "DNSKEY", "--class", "IN", "--json" } },
     };
     try canary.runCandidates("rr-dnskey", &dnskey_candidates, DnsJsonExpect{
         .query_type = "DNSKEY",
@@ -112,9 +112,9 @@ test "network query: resolves MX, CAA, HTTPS, DNSKEY, and generic TYPE65/CLASS1 
 
 test "network query: reverse PTR (-x) resolves IPv4 and IPv6 addresses" {
     const v4_candidates = [_]Candidate{
-        .{ .label = "ptr-v4-google-doh2", .args = &.{ "@8.8.8.8", "-x", "8.8.8.8", "--doh", "--http2", "--tls-server-name", "dns.google", "--json" } },
-        .{ .label = "ptr-v4-cloudflare-doh2", .args = &.{ "@1.1.1.1", "-x", "8.8.8.8", "--doh", "--http2", "--tls-server-name", "cloudflare-dns.com", "--json" } },
-        .{ .label = "ptr-v4-alidns-udp", .args = &.{ "@223.5.5.5", "-x", "8.8.8.8", "--json" } },
+        .{ .label = "ptr-v4-google-doh2", .args = &.{ "@8.8.8.8", "-r", "8.8.8.8", "--doh", "--http2", "--tls-server-name", "dns.google", "--json" } },
+        .{ .label = "ptr-v4-cloudflare-doh2", .args = &.{ "@1.1.1.1", "-r", "8.8.8.8", "--doh", "--http2", "--tls-server-name", "cloudflare-dns.com", "--json" } },
+        .{ .label = "ptr-v4-alidns-udp", .args = &.{ "@223.5.5.5", "-r", "8.8.8.8", "--json" } },
     };
     try canary.runCandidates("ptr-v4", &v4_candidates, DnsJsonExpect{
         .query_type = "PTR",
@@ -123,9 +123,9 @@ test "network query: reverse PTR (-x) resolves IPv4 and IPv6 addresses" {
     }, canary.expectDnsJson);
 
     const v6_candidates = [_]Candidate{
-        .{ .label = "ptr-v6-google-doh2", .args = &.{ "@8.8.8.8", "-x", "2001:4860:4860::8888", "--doh", "--http2", "--tls-server-name", "dns.google", "--json" } },
-        .{ .label = "ptr-v6-cloudflare-doh2", .args = &.{ "@1.1.1.1", "-x", "2001:4860:4860::8888", "--doh", "--http2", "--tls-server-name", "cloudflare-dns.com", "--json" } },
-        .{ .label = "ptr-v6-alidns-udp", .args = &.{ "@223.5.5.5", "-x", "2001:4860:4860::8888", "--json" } },
+        .{ .label = "ptr-v6-google-doh2", .args = &.{ "@8.8.8.8", "-r", "2001:4860:4860::8888", "--doh", "--http2", "--tls-server-name", "dns.google", "--json" } },
+        .{ .label = "ptr-v6-cloudflare-doh2", .args = &.{ "@1.1.1.1", "-r", "2001:4860:4860::8888", "--doh", "--http2", "--tls-server-name", "cloudflare-dns.com", "--json" } },
+        .{ .label = "ptr-v6-alidns-udp", .args = &.{ "@223.5.5.5", "-r", "2001:4860:4860::8888", "--json" } },
     };
     try canary.runCandidates("ptr-v6", &v6_candidates, DnsJsonExpect{
         .query_type = "PTR",

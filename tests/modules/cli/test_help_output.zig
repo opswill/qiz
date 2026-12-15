@@ -19,15 +19,17 @@ test "default help describes query and navigates to commands" {
     try std.testing.expect(std.mem.find(u8, text, "--count, --duration, --concurrency") != null);
     try std.testing.expect(std.mem.find(u8, text, "--tls-server-name") != null);
     try std.testing.expect(std.mem.find(u8, text, "@server, --server <server>            DNS server; repeatable") != null);
-    try std.testing.expect(std.mem.find(u8, text, "--doh-header <name:value>             Custom HTTP header; repeatable (implies --doh)") != null);
+    try std.testing.expect(std.mem.find(u8, text, "DoH only (implies --doh):") != null);
+    try std.testing.expect(std.mem.find(u8, text, "--doh-header <name:value>             Custom HTTP header; repeatable") != null);
+    try std.testing.expect(std.mem.find(u8, text, "-s, --short, --no-short") != null);
+    try std.testing.expect(std.mem.find(u8, text, "-j, --json") != null);
     try std.testing.expect(std.mem.find(u8, text, "--edns-option <code[:hex]>            Raw EDNS option; repeatable") != null);
     try std.testing.expect(std.mem.find(u8, text, "may be repeated") == null);
     try std.testing.expect(std.mem.find(u8, text, "--http-version <1.1|2|3>") != null);
-    try std.testing.expect(std.mem.find(u8, text, "-x, --reverse <ip>") != null);
+    try std.testing.expect(std.mem.find(u8, text, "-r, --reverse <ip>") != null);
     try std.testing.expect(std.mem.find(u8, text, "-4, --ipv4") != null);
     try std.testing.expect(std.mem.find(u8, text, "-6, --ipv6") != null);
     try std.testing.expect(std.mem.find(u8, text, "--dnssec, --no-dnssec") != null);
-    try std.testing.expect(std.mem.find(u8, text, "--short, --no-short") != null);
     try std.testing.expect(std.mem.find(u8, text, "--concurrency <n>") == null);
     try std.testing.expect(std.mem.find(u8, text, "+short") == null);
     try std.testing.expect(std.mem.find(u8, text, "+trace") == null);
@@ -38,10 +40,10 @@ test "trace help is scoped to iterative queries" {
     defer std.testing.allocator.free(text);
 
     try std.testing.expect(std.mem.find(u8, text, "qiz trace <name>") != null);
-    try std.testing.expect(std.mem.find(u8, text, "--root <server>                       Custom root (<ip|host>[:port]); repeatable") != null);
+    try std.testing.expect(std.mem.find(u8, text, "-R, --root <server>                   Custom root (<ip|host>[:port]); repeatable") != null);
     try std.testing.expect(std.mem.find(u8, text, "--edns-option") != null);
     try std.testing.expect(std.mem.find(u8, text, "may be repeated") == null);
-    try std.testing.expect(std.mem.find(u8, text, "--json                                Structured delegation chain in JSON") != null);
+    try std.testing.expect(std.mem.find(u8, text, "-j, --json                            Structured delegation chain in JSON") != null);
     try std.testing.expect(std.mem.find(u8, text, "--max-queries") != null);
     try std.testing.expect(std.mem.find(u8, text, "-P, --protocol <udp|tcp>") != null);
     try std.testing.expect(std.mem.find(u8, text, "--rd/--no-rd, --dnssec/--no-dnssec") != null);
@@ -71,9 +73,10 @@ test "bench help lists workload and shared option groups" {
     try std.testing.expect(std.mem.find(u8, text, "@server, --server <server>, -p/--port <n>") != null);
     try std.testing.expect(std.mem.find(u8, text, "-t, --type <type>                     Query type, default A; repeatable") != null);
     try std.testing.expect(std.mem.find(u8, text, "may be repeated") == null);
-    try std.testing.expect(std.mem.find(u8, text, "--concurrency <n>") != null);
+    try std.testing.expect(std.mem.find(u8, text, "-C, --concurrency <n>") != null);
     try std.testing.expect(std.mem.find(u8, text, "--fail <condition>") != null);
-    try std.testing.expect(std.mem.find(u8, text, "--duration <n>[ms|s|m|h]") != null);
+    try std.testing.expect(std.mem.find(u8, text, "-c, --count <n>") != null);
+    try std.testing.expect(std.mem.find(u8, text, "-d, --duration <n>[ms|s|m|h]") != null);
     try std.testing.expect(std.mem.find(u8, text, "-P, --protocol <udp|tcp|dot|doh|doq>") != null);
     try std.testing.expect(std.mem.find(u8, text, "Typed file lines conflict with --type") != null);
     try std.testing.expect(std.mem.find(u8, text, "DoH defaults to HTTP/1.1") != null);

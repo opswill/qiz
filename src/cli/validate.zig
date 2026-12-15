@@ -246,7 +246,7 @@ fn validateRdap(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.servers.items.len != 0 or opts.protocol_set or opts.server_strategy_set) {
         return fail(diag, error.UnsupportedFeature, "whois does not support DNS @server, protocol, or --server-strategy options", .{});
     }
-    if (opts.dns_target_options_set) return fail(diag, error.UnsupportedFeature, "whois does not support DNS target options (-x/--reverse, --type, --class, --port, --file)", .{});
+    if (opts.dns_target_options_set) return fail(diag, error.UnsupportedFeature, "whois does not support DNS target options (-r/--reverse, --type, --class, --port, --file)", .{});
     if (opts.dns_flags_set or opts.edns_options_set or opts.tcp_fallback_set) {
         return fail(diag, error.UnsupportedFeature, "whois does not support DNS flags, EDNS, or --tcp-fallback options", .{});
     }
