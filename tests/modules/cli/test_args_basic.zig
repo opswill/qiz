@@ -76,7 +76,7 @@ test "whois command parses target and rejects dns routing options" {
     defer protocol.deinit(std.testing.allocator);
     try std.testing.expectError(error.UnsupportedFeature, qiz.validate.options(&protocol));
 
-    var reverse = try qiz.cli.parse(std.testing.allocator, &.{ "whois", "-x", "8.8.8.8" });
+    var reverse = try qiz.cli.parse(std.testing.allocator, &.{ "whois", "-r", "8.8.8.8" });
     defer reverse.deinit(std.testing.allocator);
     try std.testing.expectError(error.UnsupportedFeature, qiz.validate.options(&reverse));
 
@@ -92,7 +92,7 @@ test "whois command parses target and rejects dns routing options" {
 }
 
 test "reverse IPv4 becomes PTR query name" {
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "-x", "1.2.3.4" });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "-r", "1.2.3.4" });
     defer opts.deinit(std.testing.allocator);
 
     try std.testing.expectEqual(@as(u16, 12), opts.qtype);
@@ -105,7 +105,7 @@ test "reverse IPv4 becomes PTR query name" {
 }
 
 test "reverse IPv6 becomes PTR query name" {
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "-x", "2001:db8::1" });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "-r", "2001:db8::1" });
     defer opts.deinit(std.testing.allocator);
 
     try std.testing.expectEqual(@as(u16, 12), opts.qtype);
@@ -113,8 +113,8 @@ test "reverse IPv6 becomes PTR query name" {
 }
 
 test "reverse query rejects non PTR type" {
-    try std.testing.expectError(error.ReverseTypeConflict, qiz.cli.parse(std.testing.allocator, &.{ "-x", "1.2.3.4", "-t", "A" }));
-    try std.testing.expectError(error.ReverseTypeConflict, qiz.cli.parse(std.testing.allocator, &.{ "-t", "A", "-x", "1.2.3.4" }));
+    try std.testing.expectError(error.ReverseTypeConflict, qiz.cli.parse(std.testing.allocator, &.{ "-r", "1.2.3.4", "-t", "A" }));
+    try std.testing.expectError(error.ReverseTypeConflict, qiz.cli.parse(std.testing.allocator, &.{ "-t", "A", "-r", "1.2.3.4" }));
 }
 
 test "server uri sets protocol and path" {
@@ -950,7 +950,7 @@ test "udp query receives response larger than default stack buffer" {
 
 test "bind source accepts hash, ipv4 colon, and bracketed ipv6 colon syntax" {
     {
-        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "-b", "127.0.0.1#0", "example.com" });
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "--bind", "127.0.0.1#0", "example.com" });
         defer opts.deinit(std.testing.allocator);
         try std.testing.expectEqualStrings("127.0.0.1", opts.bind_addr.?);
         try std.testing.expectEqual(@as(u16, 0), opts.bind_port);
@@ -1010,6 +1010,78 @@ test "bufsize must be positive" {
     defer opts.deinit(std.testing.allocator);
 
     try std.testing.expectError(error.InvalidBufsize, qiz.validate.options(&opts));
+}
+
+test "short options support POSIX clustering, attached values, and redesigned aliases" {
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "@tls://1.1.1.1", "-4vj", "-tAAAA", "-p=8530", "-T3s", "example.com" });
+        defer opts.deinit(std.testing.allocator);
+        try std.testing.expectEqual(qiz.options.AddressFamily.ipv4, opts.address_family);
+        try std.testing.expect(opts.verbose);
+        try std.testing.expectEqual(qiz.options.OutputMode.json, opts.output);
+        try std.testing.expectEqual(@as(u16, 28), opts.qtype);
+        try std.testing.expectEqual(@as(u16, 8530), opts.servers.items[0].port);
+        try std.testing.expectEqual(@as(u32, 3000), opts.timeout_ms);
+        try qiz.validate.options(&opts);
+    }
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "-6st", "TXT", "example.com" });
+        defer opts.deinit(std.testing.allocator);
+        try std.testing.expectEqual(qiz.options.AddressFamily.ipv6, opts.address_family);
+        try std.testing.expectEqual(qiz.options.OutputMode.short, opts.output);
+        try std.testing.expectEqual(@as(u16, 16), opts.qtype);
+        try qiz.validate.options(&opts);
+    }
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{"-r1.1.1.1"});
+        defer opts.deinit(std.testing.allocator);
+        try std.testing.expectEqualStrings("1.1.1.1.in-addr.arpa.", opts.name.?);
+        try std.testing.expectEqual(@as(u16, 12), opts.qtype);
+    }
+    {
+        var verify_it = try qiz.cli.parse(std.testing.allocator, &.{ "verify", "-iv", "-R10.0.0.53:5353", "example.com" });
+        defer verify_it.deinit(std.testing.allocator);
+        try std.testing.expect(verify_it.verify_iterative);
+        try std.testing.expect(verify_it.verbose);
+        try std.testing.expectEqual(@as(usize, 1), verify_it.trace_roots.items.len);
+        try std.testing.expectEqualStrings("10.0.0.53", verify_it.trace_roots.items[0].host);
+        try std.testing.expectEqual(@as(u16, 5353), verify_it.trace_roots.items[0].port);
+        try qiz.validate.options(&verify_it);
+    }
+    {
+        var trace_r = try qiz.cli.parse(std.testing.allocator, &.{ "trace", "-R", "10.0.0.53", "example.com" });
+        defer trace_r.deinit(std.testing.allocator);
+        try std.testing.expectEqual(@as(usize, 1), trace_r.trace_roots.items.len);
+        try std.testing.expectEqualStrings("10.0.0.53", trace_r.trace_roots.items[0].host);
+        try qiz.validate.options(&trace_r);
+    }
+    {
+        var bench_c = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "@1.1.1.1", "example.com", "-c250", "-C16", "-j" });
+        defer bench_c.deinit(std.testing.allocator);
+        try std.testing.expectEqual(@as(u32, 250), bench_c.bench_count);
+        try std.testing.expect(bench_c.bench_count_set);
+        try std.testing.expectEqual(@as(u32, 16), bench_c.bench_concurrency);
+        try std.testing.expectEqual(qiz.options.OutputMode.json, bench_c.output);
+        try qiz.validate.options(&bench_c);
+
+        var bench_d = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "@1.1.1.1", "example.com", "-d=5s", "-C=8" });
+        defer bench_d.deinit(std.testing.allocator);
+        try std.testing.expectEqual(@as(u64, 5000), bench_d.bench_duration_ms.?);
+        try std.testing.expectEqual(@as(u32, 8), bench_d.bench_concurrency);
+        try qiz.validate.options(&bench_d);
+
+        var conflict = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "@1.1.1.1", "example.com", "-c", "10", "-d", "5s" });
+        defer conflict.deinit(std.testing.allocator);
+        try std.testing.expectError(error.BenchCountDurationConflict, qiz.validate.options(&conflict));
+    }
+    // Removed legacy short options are rejected.
+    try std.testing.expectError(error.UnknownOption, qiz.cli.parse(std.testing.allocator, &.{ "-x", "1.1.1.1" }));
+    try std.testing.expectError(error.UnknownOption, qiz.cli.parse(std.testing.allocator, &.{ "-b", "127.0.0.1", "example.com" }));
+    try std.testing.expectError(error.UnknownOption, qiz.cli.parse(std.testing.allocator, &.{ "@tls://1.1.1.1", "-k", "example.com" }));
+    try std.testing.expectError(error.UnknownOption, qiz.cli.parse(std.testing.allocator, &.{ "bench", "@1.1.1.1", "example.com", "-n", "10" }));
+    try std.testing.expectError(error.UnknownOption, qiz.cli.parse(std.testing.allocator, &.{ "-4z", "example.com" }));
+    try std.testing.expectError(error.MissingOptionValue, qiz.cli.parse(std.testing.allocator, &.{ "example.com", "-4t" }));
+    try std.testing.expectError(error.UnknownType, qiz.cli.parse(std.testing.allocator, &.{ "example.com", "-t=" }));
 }
 
 fn appendAnswer(packet: *std.ArrayList(u8), rtype: u16, rdata: []const u8) !void {

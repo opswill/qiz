@@ -2,15 +2,15 @@
 const std = @import("std");
 const qiz = @import("qiz");
 
-test "whois with -x and positional cleans up owned name without invalid free" {
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "whois", "-x", "1.1.1.1", "example.com" });
+test "whois with -r and positional cleans up owned name without invalid free" {
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "whois", "-r", "1.1.1.1", "example.com" });
     defer opts.deinit(std.testing.allocator);
     try std.testing.expectEqualStrings("example.com", opts.name.?);
     try std.testing.expectError(error.UnsupportedFeature, qiz.validate.options(&opts));
 }
 
-test "repeated -x replaces previous reverse name without leaking" {
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "-x", "1.1.1.1", "-x", "8.8.8.8" });
+test "repeated -r replaces previous reverse name without leaking" {
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "-r", "1.1.1.1", "-r", "8.8.8.8" });
     defer opts.deinit(std.testing.allocator);
     try std.testing.expectEqualStrings("8.8.8.8.in-addr.arpa.", opts.name.?);
 }
@@ -56,7 +56,7 @@ test "validation rejects empty TLS SNI, port zero proxy/rdap, bench -x type conf
         defer opts.deinit(std.testing.allocator);
         try std.testing.expectError(error.InvalidRdapBase, qiz.validate.options(&opts));
     }
-    try std.testing.expectError(error.ReverseTypeConflict, qiz.cli.parse(std.testing.allocator, &.{ "bench", "@1.1.1.1", "-x", "1.1.1.1", "-t", "A" }));
+    try std.testing.expectError(error.ReverseTypeConflict, qiz.cli.parse(std.testing.allocator, &.{ "bench", "@1.1.1.1", "-r", "1.1.1.1", "-t", "A" }));
     {
         var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "@1.1.1.1", "example.com", "--file-mode=cycle" });
         defer opts.deinit(std.testing.allocator);

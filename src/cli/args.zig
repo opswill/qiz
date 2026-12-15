@@ -70,23 +70,27 @@ fn parseInner(
             end_of_options = true;
             continue;
         }
-        if (std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "--help")) {
+        if (arg.len >= 2 and arg[0] == '-' and arg[1] != '-') {
+            try parseShortCluster(allocator, args, &i, &opts, failing_value);
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--help")) {
             opts.help = true;
             continue;
         }
-        if (std.mem.eql(u8, arg, "-V") or std.mem.eql(u8, arg, "--version")) {
+        if (std.mem.eql(u8, arg, "--version")) {
             opts.version = true;
             continue;
         }
-        if (std.mem.eql(u8, arg, "-v") or std.mem.eql(u8, arg, "--verbose")) {
+        if (std.mem.eql(u8, arg, "--verbose")) {
             opts.verbose = true;
             continue;
         }
-        if (std.mem.eql(u8, arg, "-4") or std.mem.eql(u8, arg, "--ipv4")) {
+        if (std.mem.eql(u8, arg, "--ipv4")) {
             opts.address_family = .ipv4;
             continue;
         }
-        if (std.mem.eql(u8, arg, "-6") or std.mem.eql(u8, arg, "--ipv6")) {
+        if (std.mem.eql(u8, arg, "--ipv6")) {
             opts.address_family = .ipv6;
             continue;
         }
@@ -114,42 +118,31 @@ fn parseInner(
             continue;
         }
 
-        if (try optionValue(args, &i, "--reverse", "-x", failing_value)) |val| {
-            if (opts.qtype_explicit and opts.qtype != 12) return error.ReverseTypeConflict;
-            const rev = try parse_values.reverseName(allocator, val);
-            opts.setOwnedName(allocator, rev);
-            opts.reverse = true;
-            opts.qtype = 12;
-            opts.dns_target_options_set = true;
+        if (try optionValue(args, &i, "--reverse", null, failing_value)) |val| {
+            try applyReverse(allocator, &opts, val);
             continue;
         }
-        if (try optionValue(args, &i, "--type", "-t", failing_value)) |val| {
+        if (try optionValue(args, &i, "--type", null, failing_value)) |val| {
             try parse_values.setQueryType(allocator, &opts, val);
             opts.dns_target_options_set = true;
             continue;
         }
-        if (try optionValue(args, &i, "--file", "-f", failing_value)) |val| {
+        if (try optionValue(args, &i, "--file", null, failing_value)) |val| {
             opts.query_file = val;
             opts.dns_target_options_set = true;
             continue;
         }
-        if (try optionValue(args, &i, "--class", "-c", failing_value)) |val| {
+        if (try optionValue(args, &i, "--class", null, failing_value)) |val| {
             opts.qclass = try parse_values.parseClass(val);
             opts.qclass_explicit = true;
             opts.dns_target_options_set = true;
             continue;
         }
-        if (try optionValue(args, &i, "--port", "-p", failing_value)) |val| {
-            const port = try std.fmt.parseInt(u16, val, 10);
-            opts.port_override = port;
-            opts.dns_target_options_set = true;
-            for (opts.servers.items) |*server| {
-                server.port = port;
-                server.port_explicit = true;
-            }
+        if (try optionValue(args, &i, "--port", null, failing_value)) |val| {
+            try applyPort(&opts, val);
             continue;
         }
-        if (try optionValue(args, &i, "--protocol", "-P", failing_value)) |val| {
+        if (try optionValue(args, &i, "--protocol", null, failing_value)) |val| {
             try parse_values.setProtocol(&opts, try parse_values.parseProtocol(val));
             continue;
         }
@@ -177,7 +170,7 @@ fn parseInner(
             try parse_values.appendServer(allocator, &opts, val, opts.port_override);
             continue;
         }
-        if (try optionValue(args, &i, "--bind", "-b", failing_value)) |val| {
+        if (try optionValue(args, &i, "--bind", null, failing_value)) |val| {
             try parse_values.parseBind(&opts, val);
             continue;
         }
@@ -426,10 +419,8 @@ fn parseInner(
             opts.color = try parse_values.parseColorMode(val);
             continue;
         }
-        if (try optionValue(args, &i, "--timeout", "-T", failing_value)) |val| {
-            const ms = try parse_values.parseDurationMs(val);
-            opts.timeout_ms = std.math.cast(u32, ms) orelse return error.Overflow;
-            opts.timeout_set = true;
+        if (try optionValue(args, &i, "--timeout", null, failing_value)) |val| {
+            try applyTimeout(&opts, val);
             continue;
         }
         if (try optionValue(args, &i, "--rdap-base", null, failing_value)) |val| {
@@ -442,14 +433,11 @@ fn parseInner(
             continue;
         }
         if (try optionValue(args, &i, "--count", null, failing_value)) |val| {
-            opts.bench_count = try std.fmt.parseInt(u32, val, 10);
-            opts.bench_count_set = true;
-            opts.bench_options_set = true;
+            try applyCount(&opts, val);
             continue;
         }
         if (try optionValue(args, &i, "--duration", null, failing_value)) |val| {
-            opts.bench_duration_ms = try parse_values.parseDurationMs(val);
-            opts.bench_options_set = true;
+            try applyDuration(&opts, val);
             continue;
         }
         if (try optionValue(args, &i, "--file-mode", null, failing_value)) |val| {
@@ -489,8 +477,7 @@ fn parseInner(
             continue;
         }
         if (try optionValue(args, &i, "--concurrency", null, failing_value)) |val| {
-            opts.bench_concurrency = try std.fmt.parseInt(u32, val, 10);
-            opts.bench_options_set = true;
+            try applyConcurrency(&opts, val);
             continue;
         }
         if (try optionValue(args, &i, "--jsonl", null, failing_value)) |val| {
@@ -558,12 +545,12 @@ fn formatParseDiagnostic(diag: *Diagnostic, err: anyerror, token: []const u8, va
         error.UnknownFailCondition => diag.set("unknown fail condition '{s}' (expected timeout, network, rcode, negative, idmismatch, or validation)", .{subject}),
         error.UnknownType => diag.set("unknown DNS query type '{s}'", .{subject}),
         error.UnknownClass => diag.set("unknown DNS query class '{s}'", .{subject}),
-        error.InvalidAddress => diag.set("invalid IP address '{s}' for -x/--reverse", .{subject}),
+        error.InvalidAddress => diag.set("invalid IP address '{s}' for -r/--reverse", .{subject}),
         error.InvalidBindAddress => diag.set("invalid bind address '{s}' (expected addr[#port], ipv4:port, or [ipv6]:port)", .{subject}),
         error.InvalidEdnsOption => diag.set("invalid EDNS option '{s}' (expected code[:hex])", .{subject}),
         error.InvalidPadding => diag.set("invalid EDNS padding '{s}'", .{subject}),
         error.InvalidDuration => diag.set("invalid duration '{s}' (expected <n>[ms|s|m|h])", .{subject}),
-        error.ReverseTypeConflict => diag.set("-x/--reverse lookup requires PTR type", .{}),
+        error.ReverseTypeConflict => diag.set("-r/--reverse lookup requires PTR type", .{}),
         error.TooManyPositionals => diag.set("unexpected extra positional argument '{s}'", .{token}),
         error.InvalidCharacter, error.Overflow => if (value) |v|
             diag.set("invalid numeric value '{s}' for '{s}'", .{ v, token })
@@ -573,6 +560,117 @@ fn formatParseDiagnostic(diag: *Diagnostic, err: anyerror, token: []const u8, va
     }
 }
 
+fn parseShortCluster(
+    allocator: std.mem.Allocator,
+    args: []const []const u8,
+    i: *usize,
+    opts: *Options,
+    out_value: *?[]const u8,
+) !void {
+    const arg = args[i.*];
+    var pos: usize = 1;
+    while (pos < arg.len) : (pos += 1) {
+        switch (arg[pos]) {
+            'h' => opts.help = true,
+            'V' => opts.version = true,
+            'v' => opts.verbose = true,
+            '4' => opts.address_family = .ipv4,
+            '6' => opts.address_family = .ipv6,
+            's' => {
+                opts.short_requested = true;
+                opts.short_option_set = true;
+                opts.output = .short;
+            },
+            'j' => {
+                opts.json_requested = true;
+                opts.output = .json;
+            },
+            'i' => {
+                opts.verify_iterative = true;
+                opts.verify_options_set = true;
+            },
+            'r', 'R', 't', 'T', 'p', 'P', 'f', 'c', 'C', 'd' => |ch| {
+                const val = try shortOptionValue(args, i, pos, out_value);
+                switch (ch) {
+                    'r' => try applyReverse(allocator, opts, val),
+                    'R' => try parse_values.appendTraceRoot(allocator, opts, val),
+                    't' => {
+                        try parse_values.setQueryType(allocator, opts, val);
+                        opts.dns_target_options_set = true;
+                    },
+                    'T' => try applyTimeout(opts, val),
+                    'p' => try applyPort(opts, val),
+                    'P' => try parse_values.setProtocol(opts, try parse_values.parseProtocol(val)),
+                    'f' => {
+                        opts.query_file = val;
+                        opts.dns_target_options_set = true;
+                    },
+                    'c' => try applyCount(opts, val),
+                    'C' => try applyConcurrency(opts, val),
+                    'd' => try applyDuration(opts, val),
+                    else => unreachable,
+                }
+                return;
+            },
+            else => return error.UnknownOption,
+        }
+    }
+}
+
+fn shortOptionValue(args: []const []const u8, i: *usize, pos: usize, out_value: *?[]const u8) ![]const u8 {
+    const arg = args[i.*];
+    if (pos + 1 < arg.len) {
+        const val = if (arg[pos + 1] == '=') arg[pos + 2 ..] else arg[pos + 1 ..];
+        out_value.* = val;
+        return val;
+    }
+    i.* += 1;
+    if (i.* >= args.len) return error.MissingOptionValue;
+    out_value.* = args[i.*];
+    return args[i.*];
+}
+
+fn applyReverse(allocator: std.mem.Allocator, opts: *Options, val: []const u8) !void {
+    if (opts.qtype_explicit and opts.qtype != 12) return error.ReverseTypeConflict;
+    const rev = try parse_values.reverseName(allocator, val);
+    opts.setOwnedName(allocator, rev);
+    opts.reverse = true;
+    opts.qtype = 12;
+    opts.dns_target_options_set = true;
+}
+
+fn applyPort(opts: *Options, val: []const u8) !void {
+    const port = try std.fmt.parseInt(u16, val, 10);
+    opts.port_override = port;
+    opts.dns_target_options_set = true;
+    for (opts.servers.items) |*server| {
+        server.port = port;
+        server.port_explicit = true;
+    }
+}
+
+fn applyTimeout(opts: *Options, val: []const u8) !void {
+    const ms = try parse_values.parseDurationMs(val);
+    opts.timeout_ms = std.math.cast(u32, ms) orelse return error.Overflow;
+    opts.timeout_set = true;
+}
+
+fn applyCount(opts: *Options, val: []const u8) !void {
+    opts.bench_count = try std.fmt.parseInt(u32, val, 10);
+    opts.bench_count_set = true;
+    opts.bench_options_set = true;
+}
+
+fn applyConcurrency(opts: *Options, val: []const u8) !void {
+    opts.bench_concurrency = try std.fmt.parseInt(u32, val, 10);
+    opts.bench_options_set = true;
+}
+
+fn applyDuration(opts: *Options, val: []const u8) !void {
+    opts.bench_duration_ms = try parse_values.parseDurationMs(val);
+    opts.bench_options_set = true;
+}
+
 fn pushPositional(positionals: *[3][]const u8, pos_len: *usize, arg: []const u8) !void {
     if (pos_len.* >= positionals.len) return error.TooManyPositionals;
     positionals[pos_len.*] = arg;
@@ -580,8 +678,9 @@ fn pushPositional(positionals: *[3][]const u8, pos_len: *usize, arg: []const u8)
 }
 
 fn optionValue(args: []const []const u8, i: *usize, long: []const u8, short: ?[]const u8, out_value: *?[]const u8) !?[]const u8 {
+    _ = short;
     const arg = args[i.*];
-    if (std.mem.eql(u8, arg, long) or (short != null and std.mem.eql(u8, arg, short.?))) {
+    if (std.mem.eql(u8, arg, long)) {
         i.* += 1;
         if (i.* >= args.len) return error.MissingOptionValue;
         out_value.* = args[i.*];

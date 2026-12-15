@@ -41,7 +41,7 @@ A fast, cross-platform, multi-protocol DNS toolkit with local DNSSEC validation,
 
 ```sh
 qiz [@server] <name> [type] [class] [options]        # Default DNS query
-qiz [@server] -x <ip> [options]                      # Reverse PTR lookup
+qiz [@server] -r <ip> [options]                      # Reverse PTR lookup
 qiz [@server] --file <path> [options]                # Batch query from file
 qiz verify [@server] <name> [type] [class] [options] # Local DNSSEC validation
 qiz trace <name> [type] [class] [options]            # Iterative DNS trace
@@ -56,7 +56,7 @@ qiz bench [@server] <name> [type] [class] [options]  # DNS benchmark
 qiz example.com
 qiz @1.1.1.1 example.com A
 qiz @8.8.8.8 example.com AAAA --short
-qiz -x 1.1.1.1 @8.8.8.8
+qiz -r 1.1.1.1 @8.8.8.8
 qiz @https://dns.google/dns-query example.com A --http2
 qiz @https://dns.adguard-dns.com/dns-query example.com A --http3
 qiz @quic://dns.adguard-dns.com example.com A --tls-server-name dns.adguard-dns.com
@@ -80,7 +80,7 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 
 ### Query Targets
 
-`type` defaults to `A (1)` and `class` defaults to `IN (1)`. Names are case-insensitive; types accept `TYPE<n>` or decimal numbers, and classes accept `CLASS<n>` or decimal numbers, with `n` in `0–65535`. For example, `-t HTTPS`, `-t TYPE65`, and `-t 65` are equivalent, as are `-c IN`, `-c CLASS1`, and `-c 1`.
+`type` defaults to `A (1)` and `class` defaults to `IN (1)`. Names are case-insensitive; types accept `TYPE<n>` or decimal numbers, and classes accept `CLASS<n>` or decimal numbers, with `n` in `0–65535`. For example, `-t HTTPS`, `-t TYPE65`, and `-t 65` are equivalent, as are `--class IN`, `--class CLASS1`, and `--class 1`.
 
 <details>
 <summary>Show all 34 built-in type names and numeric codes</summary>
@@ -139,7 +139,7 @@ Sorted by TYPE code. This table lists every type name qiz parses directly, not e
 | `HS` | 4 | Hesiod |
 | `ANY` | 255 | Any class (query metaclass) |
 
-Class names that are not built in require `CLASS<n>` or a number. For example, specify `NONE (254)` as `-c CLASS254` or `-c 254`, not `-c NONE`.
+Class names that are not built in require `CLASS<n>` or a number. For example, specify `NONE (254)` as `--class CLASS254` or `--class 254`, not `--class NONE`.
 
 </details>
 
@@ -148,8 +148,8 @@ Class names that are not built in require `CLASS<n>` or a number. For example, s
 | `@server`, `--server <server>` | DNS server (`@host`, `@host:port`, `@[::1]:53`, or URI); repeatable |
 | `-p, --port <port>` | Override server port |
 | `-t, --type <type>` | Query type, default `A` (repeatable in `bench`) |
-| `-c, --class <class>` | Query class, default `IN` |
-| `-x, --reverse <ip>` | Reverse PTR lookup (IPv4 or IPv6) |
+| `--class <class>` | Query class, default `IN` |
+| `-r, --reverse <ip>` | Reverse PTR lookup (IPv4 or IPv6) |
 | `-f, --file <path>` | Batch query file with `name [type] [class]` per line (`#` comments supported; 1 MiB limit) |
 | `--idn`, `--no-idn` | Toggle Punycode conversion for Unicode labels (enabled by default; does not run full IDNA2008 validation) |
 | `-h, --help` | Show help |
@@ -167,7 +167,7 @@ Class names that are not built in require `CLASS<n>` or a number. For example, s
 | `--udp`, `--tcp`, `--dot`, `--doh`, `--doq` | Transport shortcuts |
 | `--server-strategy <first\|all\|race>` | Multi-server strategy (normal query only), default `first` |
 | `-4, --ipv4`, `-6, --ipv6` | Force IPv4 or IPv6 |
-| `-b, --bind <addr>` | Bind local source address and optional port (`addr[#port]`, `ipv4:port`, or `[ipv6]:port`) |
+| `--bind <addr>` | Bind local source address and optional port (`addr[#port]`, `ipv4:port`, or `[ipv6]:port`) |
 | `--proxy <socks5://[user:pass@]host:port>` | SOCKS5 proxy (port required; UDP/DoH3/DoQ require UDP ASSOCIATE support) |
 | `--no-proxy` | Disable proxy |
 
@@ -201,14 +201,16 @@ qiz @1.1.1.1 @8.8.8.8 example.com A --server-strategy race
 
 | Option | Description |
 |---|---|
-| `--doh-path <path>` | DoH endpoint path (must start with `/`), default `/dns-query` (implies `--doh`) |
-| `--doh-method <post\|get>` | DoH HTTP method, default `post` (implies `--doh`) |
-| `--doh-header <name:value>` | Custom DoH HTTP header (repeatable; supported by DoH1/DoH2/DoH3 and `bench`; implies `--doh`); rejects `Host`, `Content-Length`, `Content-Type`, `Accept`, and hop-by-hop headers |
-| `--http-version <1.1\|2\|3>` | Explicitly select DoH HTTP version (`1` is accepted for `1.1`; implies `--doh`) |
-| `--http1`, `--http2`, `--http3` | DoH HTTP/1.1, HTTP/2, and HTTP/3 shortcuts (implies `--doh`) |
+| `--doh-path <path>` | DoH endpoint path (must start with `/`), default `/dns-query` |
+| `--doh-method <post\|get>` | DoH HTTP method, default `post` |
+| `--doh-header <name:value>` | Custom DoH HTTP header (repeatable; supported by DoH1/DoH2/DoH3 and `bench`); rejects `Host`, `Content-Length`, `Content-Type`, `Accept`, and hop-by-hop headers |
+| `--http-version <1.1\|2\|3>` | Explicitly select DoH HTTP version (`1` is accepted for `1.1`) |
+| `--http1`, `--http2`, `--http3` | DoH HTTP/1.1, HTTP/2, and HTTP/3 shortcuts |
 | `--tls-server-name <name>` | Override TLS SNI and certificate verification name |
 | `--tls-ca-file <path>` | Custom CA certificate bundle |
 | `--insecure` | Skip TLS certificate verification (debugging only) |
+
+- **Implicit DoH**: When no protocol is specified explicitly, any `--doh-*` or `--http*` option implies `--doh`.
 
 - **DoH version negotiation**: When no HTTP version is specified in normal query mode, a single TLS handshake offers `h2,http/1.1` via ALPN and runs DoH2 or DoH1 according to the server's choice. HTTP/3 is never probed automatically; `--http3` must be specified explicitly and does not fall back to HTTP/2 on QUIC failure.
 - **TLS identity verification**: TLS options apply only to DoT, DoH, and DoQ (using them with UDP/TCP fails with a protocol conflict). Without `--tls-server-name`, IP targets verify certificate IP SANs without sending SNI, and hostname targets verify DNS SANs with SNI; TCP TLS and QUIC behave identically.
@@ -238,8 +240,8 @@ EDNS is enabled by default with a `1232`-byte UDP payload size. `BADVERS`/`FORME
 
 | Option | Description |
 |---|---|
-| `--short`, `--no-short` | Print answer RDATA only (mutually exclusive with `--json`; never colorized) |
-| `--json` | Emit a JSON document (with `--server-strategy all` or `--file`, failed entries include an `error` field and the command exits non-zero; never colorized) |
+| `-s, --short`, `--no-short` | Print answer RDATA only (mutually exclusive with `--json`; never colorized) |
+| `-j, --json` | Emit a JSON document (with `--server-strategy all` or `--file`, failed entries include an `error` field and the command exits non-zero; never colorized) |
 | `--color <auto\|always\|never>` | Control ANSI terminal color across all commands (default `auto`: checks TTY independently per stream, respects non-empty `NO_COLOR` and `TERM=dumb`) |
 | `-v, --verbose` | Append header, full sections, EDNS, TLS/DoH diagnostics, and wire hex to human output |
 | `-T, --timeout <ms\|duration>` | Per-query network timeout in ms or `<n>[ms\|s\|m\|h]`, default `5000ms` (excludes system hostname lookup) |
@@ -265,8 +267,8 @@ qiz verify @1.1.1.1 example.com A --verify-time 2026-12-09T00:00:00Z --max-queri
 
 | Option | Description |
 |---|---|
-| `--iterative` | Resolve and validate iteratively from root servers (UDP/TCP only; mutually exclusive with `@server`/`--server`, `--port`, TLS, and DoH options) |
-| `--root <server>` | Custom starting root server (`<ip\|host>[:port]` or `[ipv6]:port`) with `--iterative`; repeatable |
+| `-i, --iterative` | Resolve and validate iteratively from root servers (UDP/TCP only; mutually exclusive with `@server`/`--server`, `--port`, TLS, and DoH options) |
+| `-R, --root <server>` | Custom starting root server (`<ip\|host>[:port]` or `[ipv6]:port`) with `--iterative`; repeatable |
 | `--trust-anchor <record>` | Inline `DS` or `DNSKEY` trust anchor; repeatable |
 | `--trust-anchor-file <path>` | Load trust anchors from plain `DS`/`DNSKEY` text, BIND 9 `trust-anchors`, or IANA `root-anchors.xml` (1 MiB limit); repeatable |
 | `--no-default-anchors` | Disable built-in IANA root trust anchors (requires at least one custom anchor) |
@@ -293,7 +295,7 @@ qiz trace example.com A
 qiz trace example.com A --json
 qiz trace example.com AAAA --tcp --max-queries 32
 qiz trace internal.example A --root 10.0.0.53 --root 10.0.0.54:5353
-qiz trace -x 1.1.1.1 --verbose
+qiz trace -r 1.1.1.1 --verbose
 ```
 
 - `--max-queries <n>` defaults to `64`; supports `--json` (structured per-hop delegation chain), CD/AD, EDNS, `-4/-6`, `--bind`, `--proxy`, `--timeout`, `--retries`, and `-v`.
@@ -330,9 +332,9 @@ qiz bench @quic://dns.adguard-dns.com example.com A --connections 4 --concurrenc
 
 | Option | Description |
 |---|---|
-| `--count <n>` | Target query count per server, default `1000` (mutually exclusive with `--duration`) |
-| `--duration <n>[ms\|s\|m\|h]` | Time-limited run (e.g., `30s`, `5m`) |
-| `--concurrency <n>` | Maximum in-flight queries, default `1` |
+| `-c, --count <n>` | Target query count per server, default `1000` (mutually exclusive with `--duration`) |
+| `-d, --duration <n>[ms\|s\|m\|h]` | Time-limited run (e.g., `30s`, `5m`) |
+| `-C, --concurrency <n>` | Maximum in-flight queries, default `1` |
 | `--rate <qps>` | Global dispatch rate limit |
 | `--connections <n>` | Connection/session pool size per server/protocol (not supported with UDP + `--proxy`) |
 | `--warmup <n\|duration>` | Warmup count or duration excluded from statistics |
@@ -342,7 +344,7 @@ qiz bench @quic://dns.adguard-dns.com example.com A --connections 4 --concurrenc
 | `--random-label <len>` | Prepend a random leftmost label per query (max 63) |
 | `--progress` | Print live progress, window QPS, and failure count to stderr every 500 ms |
 | `--fail <condition>` | Failure criteria (repeatable): `timeout`, `network`, `rcode`, `negative`, `idmismatch`, `validation` |
-| `--json` / `--jsonl <path>` | Summary JSON / per-query JSON Lines output |
+| `-j, --json` / `--jsonl <path>` | Summary JSON / per-query JSON Lines output |
 
 **Key behavior:**
 

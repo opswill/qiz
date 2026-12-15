@@ -96,7 +96,7 @@ fn writeStyledHelpLine(w: *std.Io.Writer, s: Style, line: []const u8, in_not_sup
 const query_help =
     \\Usage:
     \\  qiz [@server] <name> [type] [class] [options]
-    \\  qiz [@server] -x <ip> [options]
+    \\  qiz [@server] -r <ip> [options]
     \\  qiz [@server] --file <path> [options]
     \\
     \\Query DNS using the system resolver unless a server is supplied.
@@ -112,8 +112,8 @@ const query_help =
     \\  @server, --server <server>            DNS server; repeatable
     \\  -p, --port <n>                        Override server port
     \\  -t, --type <type>                     Query type, default A
-    \\  -c, --class <class>                   Query class, default IN
-    \\  -x, --reverse <ip>                    Reverse PTR lookup
+    \\  --class <class>                       Query class, default IN
+    \\  -r, --reverse <ip>                    Reverse PTR lookup
     \\  -f, --file <path>                     Query file; excludes name/type/class
     \\  --idn, --no-idn                       Toggle Punycode conversion, default on
     \\  --server-strategy <first|all|race>    Multi-server behavior, default first
@@ -126,7 +126,7 @@ const query_help =
     \\Network:
     \\  -4, --ipv4                            Force IPv4
     \\  -6, --ipv6                            Force IPv6
-    \\  -b, --bind <addr>                     Bind source address (addr[#port], ipv4:port, or [ipv6]:port)
+    \\  --bind <addr>                         Bind source address (addr[#port], ipv4:port, or [ipv6]:port)
     \\  --proxy <socks5://host:port>          SOCKS5 proxy
     \\  --no-proxy                            Disable proxy for this command
     \\
@@ -135,12 +135,12 @@ const query_help =
     \\  --tls-ca-file <path>                  Custom CA bundle
     \\  --insecure                            Disable certificate verification
     \\
-    \\DoH only:
-    \\  --doh-path <path>                     Endpoint path, default /dns-query (implies --doh)
-    \\  --doh-method <post|get>               HTTP method, default post (implies --doh)
-    \\  --doh-header <name:value>             Custom HTTP header; repeatable (implies --doh)
-    \\  --http-version <1.1|2|3>              Select HTTP version (implies --doh)
-    \\  --http1, --http2, --http3             HTTP/1.1, HTTP/2, HTTP/3 shortcuts (implies --doh)
+    \\DoH only (implies --doh):
+    \\  --doh-path <path>                     Endpoint path, default /dns-query
+    \\  --doh-method <post|get>               HTTP method, default post
+    \\  --doh-header <name:value>             Custom HTTP header; repeatable
+    \\  --http-version <1.1|2|3>              Select HTTP version
+    \\  --http1, --http2, --http3             HTTP/1.1, HTTP/2, HTTP/3 shortcuts
     \\
     \\DNS flags:
     \\  --rd, --no-rd                         Set or clear RD, default on
@@ -158,8 +158,8 @@ const query_help =
     \\  --padding <n>, --no-padding           Padding
     \\
     \\Output:
-    \\  --short, --no-short                   Answer RDATA only
-    \\  --json                                JSON document
+    \\  -s, --short, --no-short               Answer RDATA only
+    \\  -j, --json                            JSON document
     \\  --color <auto|always|never>           Terminal color, default auto (respects NO_COLOR)
     \\  -v, --verbose                         Detailed human diagnostics
     \\
@@ -179,15 +179,15 @@ const query_help =
 const verify_help =
     \\Usage:
     \\  qiz verify [@server] <name> [type] [class] [options]
-    \\  qiz verify [@server] -x <ip> [options]
-    \\  qiz verify --iterative [--root <server>] <name> [type] [options]
+    \\  qiz verify [@server] -r <ip> [options]
+    \\  qiz verify -i [-R <server>] <name> [type] [options]
     \\
     \\Validate DNS responses locally using DNSSEC trust chains.
     \\EDNS and DO=1 are enabled automatically (recursive: RD=1, CD=1; iterative: RD=0).
     \\
     \\Validation:
-    \\  --iterative                           Resolve iteratively from root authoritative servers
-    \\  --root <server>                       Custom root (<ip|host>[:port]) with --iterative; repeatable
+    \\  -i, --iterative                       Resolve iteratively from root authoritative servers
+    \\  -R, --root <server>                   Custom root (<ip|host>[:port]) with --iterative; repeatable
     \\  --trust-anchor <record>               Inline DS or DNSKEY trust anchor; repeatable
     \\  --trust-anchor-file <path>            Load DS/DNSKEY, BIND trust-anchors, or IANA XML; repeatable
     \\  --no-default-anchors                  Disable built-in IANA root trust anchors
@@ -196,16 +196,16 @@ const verify_help =
     \\  --max-queries <n>                     Maximum DNS requests, including retries, default 64
     \\
     \\Target, transport, and runtime:
-    \\  @server, --server, -p/--port, -t/--type, -c/--class (IN only), -x/--reverse, --idn/--no-idn
+    \\  @server, --server, -p/--port, -t/--type, --class (IN only), -r/--reverse, --idn/--no-idn
     \\  -P/--protocol <udp|tcp|dot|doh|doq>, --udp/--tcp/--dot/--doh/--doq, --tcp-fallback
-    \\  -4/--ipv4, -6/--ipv6, -b/--bind, --proxy/--no-proxy, -T/--timeout <ms|duration>, --retries
+    \\  -4/--ipv4, -6/--ipv6, --bind, --proxy/--no-proxy, -T/--timeout <ms|duration>, --retries
     \\  --tls-server-name, --tls-ca-file, --insecure, --doh-*, --http*
     \\  --bufsize, --ecs, --cookie, --nsid, --padding, --edns-option
     \\  Note: --iterative supports UDP/TCP only and excludes @server/--server, --port, TLS, and DoH.
     \\  Run qiz -h for transport, TLS, DoH, and EDNS argument details.
     \\
     \\Output:
-    \\  --json                                Structured validation report in JSON
+    \\  -j, --json                            Structured validation report in JSON
     \\  --color <auto|always|never>           Terminal color, default auto (respects NO_COLOR)
     \\  -v, --verbose                         Detailed validation steps, sub-queries, and EDE
     \\  -h, --help                            Show verify help
@@ -223,22 +223,22 @@ const verify_help =
 const trace_help =
     \\Usage:
     \\  qiz trace <name> [type] [class] [options]
-    \\  qiz trace -x <ip> [options]
+    \\  qiz trace -r <ip> [options]
     \\
     \\Iteratively query built-in root hints or custom --root servers.
     \\RD=0 and, when EDNS is enabled, DO=1.
     \\This reports DNSSEC records but does not validate a DNSSEC chain.
     \\
     \\Trace:
-    \\  --root <server>                       Custom root (<ip|host>[:port]); repeatable
+    \\  -R, --root <server>                   Custom root (<ip|host>[:port]); repeatable
     \\  --max-queries <n>                     Query limit, default 64
     \\  -P, --protocol <udp|tcp>              Select transport (UDP or TCP only)
     \\  --udp                                 UDP, default
     \\  --tcp                                 TCP
     \\
     \\Target, network, DNS, and EDNS:
-    \\  -t/--type <type>, -c/--class <class>, -x/--reverse <ip>, --idn/--no-idn
-    \\  --tcp-fallback/--no-tcp-fallback, -4/--ipv4, -6/--ipv6, -b/--bind, --proxy/--no-proxy
+    \\  -t/--type <type>, --class <class>, -r/--reverse <ip>, --idn/--no-idn
+    \\  --tcp-fallback/--no-tcp-fallback, -4/--ipv4, -6/--ipv6, --bind, --proxy/--no-proxy
     \\  -T/--timeout <ms|duration>, --retries <n>
     \\  --cd/--no-cd, --ad/--no-ad, --edns/--no-edns, --bufsize <n>, --edns-option
     \\  --ecs, --cookie, --nsid, --padding
@@ -246,7 +246,7 @@ const trace_help =
     \\  Run qiz -h for target, network, DNS, and EDNS argument details.
     \\
     \\Output:
-    \\  --json                                Structured delegation chain in JSON
+    \\  -j, --json                            Structured delegation chain in JSON
     \\  --color <auto|always|never>           Terminal color, default auto (respects NO_COLOR)
     \\  -v, --verbose                         Detailed human diagnostics
     \\  -h, --help                            Show trace help
@@ -268,17 +268,17 @@ const whois_help =
     \\  -T, --timeout <ms|duration>           Network timeout, default 3000ms; excludes host lookup
     \\
     \\Network, TLS, and IDN:
-    \\  -4/--ipv4, -6/--ipv6, -b/--bind, --proxy/--no-proxy
+    \\  -4/--ipv4, -6/--ipv6, --bind, --proxy/--no-proxy
     \\  --tls-ca-file <path>, --insecure, --idn/--no-idn
     \\  Run qiz -h for network, TLS, and IDN argument details.
     \\
     \\Output:
-    \\  --json                                Compact RDAP JSON document
+    \\  -j, --json                            Compact RDAP JSON document
     \\  --color <auto|always|never>           Terminal color, default auto (respects NO_COLOR)
     \\  -v, --verbose                         Human details, notices, and links
     \\  -h, --help                            Show whois help
     \\
-    \\Not supported: @server/--server, --port, --server-strategy, -x/--reverse, --type, --class, --file,
+    \\Not supported: @server/--server, --port, --server-strategy, -r/--reverse, --type, --class, --file,
     \\  --short/--no-short, -V/--version, DNS transports, DNS flags/EDNS, retries, TCP fallback,
     \\  TLS server name, DoH, verify, trace, and bench options.
     \\
@@ -287,7 +287,7 @@ const whois_help =
 const bench_help =
     \\Usage:
     \\  qiz bench [@server] <name> [type] [class] [options]
-    \\  qiz bench [@server] -x <ip> [options]
+    \\  qiz bench [@server] -r <ip> [options]
     \\  qiz bench [@server] --file <path> [options]
     \\
     \\Benchmark DNS queries; retries default to 0.
@@ -296,25 +296,25 @@ const bench_help =
     \\  -t, --type <type>                     Query type, default A; repeatable
     \\                                        With --file, supplies types for untyped lines
     \\                                        Typed file lines conflict with --type
-    \\  -c, --class <class>                   Query class, default IN; not with --file
+    \\  --class <class>                       Query class, default IN; not with --file
     \\  -f, --file <path>                     Query file; excludes name/class
     \\  --file-mode <cycle|random>            File selection, default cycle
     \\  --shuffle                             Shuffle file once
     \\  --seed <n>                            Reproducible random seed
     \\  --random-label <len>                  Add a random left label
-    \\  --count <n>                           Query count, default 1000
-    \\  --duration <n>[ms|s|m|h]              Time-limited run, e.g. 30s
+    \\  -c, --count <n>                       Query count, default 1000
+    \\  -d, --duration <n>[ms|s|m|h]          Time-limited run, e.g. 30s
     \\                                        Excludes --count
-    \\  --concurrency <n>                     Maximum in-flight queries, default 1
+    \\  -C, --concurrency <n>                 Maximum in-flight queries, default 1
     \\  --rate <qps>                          Start-rate limit
     \\  --connections <n>                     Protocol connection/session pool size
     \\  --warmup <n|duration>                 Warmup excluded from statistics
     \\  --retries <n>                         Retry count, default 0
     \\
     \\Target, transport, DNS, and EDNS:
-    \\  @server, --server <server>, -p/--port <n>, -x/--reverse <ip>, --idn/--no-idn
+    \\  @server, --server <server>, -p/--port <n>, -r/--reverse <ip>, --idn/--no-idn
     \\  -P, --protocol <udp|tcp|dot|doh|doq>, --udp/--tcp/--dot/--doh/--doq, --tcp-fallback
-    \\  -4/--ipv4, -6/--ipv6, -b/--bind, --proxy/--no-proxy, -T/--timeout <ms|duration>
+    \\  -4/--ipv4, -6/--ipv6, --bind, --proxy/--no-proxy, -T/--timeout <ms|duration>
     \\  --tls-server-name, --tls-ca-file, --insecure
     \\  --doh-path, --doh-method, --doh-header, --http-version, --http1/--http2/--http3
     \\  --rd/--cd/--ad, --dnssec/--no-dnssec, --edns, --bufsize, --edns-option
@@ -324,7 +324,7 @@ const bench_help =
     \\
     \\Output and failure policy:
     \\  --progress                            Periodic progress on stderr
-    \\  --json                                Summary JSON
+    \\  -j, --json                            Summary JSON
     \\  --jsonl <path>                        Per-query JSON Lines
     \\  --color <auto|always|never>           Terminal color, default auto (respects NO_COLOR)
     \\  --fail <condition>                    timeout, network, rcode, negative,

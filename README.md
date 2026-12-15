@@ -41,7 +41,7 @@
 
 ```sh
 qiz [@server] <name> [type] [class] [options]        # 默认 DNS 查询
-qiz [@server] -x <ip> [options]                      # PTR 反向查询
+qiz [@server] -r <ip> [options]                      # PTR 反向查询
 qiz [@server] --file <path> [options]                # 批量查询
 qiz verify [@server] <name> [type] [class] [options] # 本地 DNSSEC 验证
 qiz trace <name> [type] [class] [options]            # 迭代追踪
@@ -56,7 +56,7 @@ qiz bench [@server] <name> [type] [class] [options]  # DNS 压测
 qiz example.com
 qiz @1.1.1.1 example.com A
 qiz @8.8.8.8 example.com AAAA --short
-qiz -x 1.1.1.1 @8.8.8.8
+qiz -r 1.1.1.1 @8.8.8.8
 qiz @https://dns.google/dns-query example.com A --http2
 qiz @https://dns.adguard-dns.com/dns-query example.com A --http3
 qiz @quic://dns.adguard-dns.com example.com A --tls-server-name dns.adguard-dns.com
@@ -80,7 +80,7 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 
 ### 查询目标
 
-`type` 默认 `A (1)`，`class` 默认 `IN (1)`。名称不区分大小写；类型可用 `TYPE<n>` 或十进制数字指定，类别可用 `CLASS<n>` 或十进制数字指定，`n` 的范围均为 `0–65535`。例如，`-t HTTPS`、`-t TYPE65` 与 `-t 65` 等价，`-c IN`、`-c CLASS1` 与 `-c 1` 等价。
+`type` 默认 `A (1)`，`class` 默认 `IN (1)`。名称不区分大小写；类型可用 `TYPE<n>` 或十进制数字指定，类别可用 `CLASS<n>` 或十进制数字指定，`n` 的范围均为 `0–65535`。例如，`-t HTTPS`、`-t TYPE65` 与 `-t 65` 等价，`--class IN`、`--class CLASS1` 与 `--class 1` 等价。
 
 <details>
 <summary>查看全部内置类型名称及编号（34 种）</summary>
@@ -139,7 +139,7 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 | `HS` | 4 | Hesiod |
 | `ANY` | 255 | 任意类别（查询元类别） |
 
-未内置的类别名称需使用 `CLASS<n>` 或数字，例如 `NONE (254)` 应写为 `-c CLASS254` 或 `-c 254`，不能直接写 `-c NONE`。
+未内置的类别名称需使用 `CLASS<n>` 或数字，例如 `NONE (254)` 应写为 `--class CLASS254` 或 `--class 254`，不能直接写 `--class NONE`。
 
 </details>
 
@@ -148,8 +148,8 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 | `@server`, `--server <server>` | 指定 DNS server（`@host`、`@host:port`、`@[::1]:53` 或 URI），可重复 |
 | `-p, --port <port>` | 覆盖 server 端口 |
 | `-t, --type <type>` | 查询类型，默认 `A`（`bench` 下可重复） |
-| `-c, --class <class>` | 查询 class，默认 `IN` |
-| `-x, --reverse <ip>` | IPv4 / IPv6 PTR 反向查询 |
+| `--class <class>` | 查询 class，默认 `IN` |
+| `-r, --reverse <ip>` | IPv4 / IPv6 PTR 反向查询 |
 | `-f, --file <path>` | 批量查询文件，每行 `name [type] [class]`（支持 `#` 注释，文件上限 1 MiB） |
 | `--idn`, `--no-idn` | 开关 Unicode label 的 Punycode 转换（默认开启，不执行完整 IDNA2008 校验） |
 | `-h, --help` | 显示帮助 |
@@ -167,7 +167,7 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 | `--udp`, `--tcp`, `--dot`, `--doh`, `--doq` | 协议快捷参数 |
 | `--server-strategy <first\|all\|race>` | 多 server 策略（仅普通 query），默认 `first` |
 | `-4, --ipv4`, `-6, --ipv6` | 强制 IPv4 或 IPv6 |
-| `-b, --bind <addr>` | 绑定本地源地址和可选端口（支持 `addr[#port]`、`ipv4:port`、`[ipv6]:port`） |
+| `--bind <addr>` | 绑定本地源地址和可选端口（支持 `addr[#port]`、`ipv4:port`、`[ipv6]:port`） |
 | `--proxy <socks5://[user:pass@]host:port>` | 使用 SOCKS5 代理（端口必填；UDP/DoH3/DoQ 需代理支持 UDP ASSOCIATE） |
 | `--no-proxy` | 禁用代理 |
 
@@ -201,14 +201,16 @@ qiz @1.1.1.1 @8.8.8.8 example.com A --server-strategy race
 
 | 参数 | 说明 |
 |---|---|
-| `--doh-path <path>` | DoH 路径，必须以 `/` 开头，默认 `/dns-query`（未指定协议时隐式启用 `--doh`） |
-| `--doh-method <post\|get>` | DoH 请求方法，默认 `post`（未指定协议时隐式启用 `--doh`） |
-| `--doh-header <name:value>` | 自定义 DoH HTTP 请求头（可重复，支持 DoH1/DoH2/DoH3 及 `bench`，未指定协议时隐式启用 `--doh`）；拒绝 `Host`、`Content-Length`、`Content-Type`、`Accept` 及 hop-by-hop 保留头 |
-| `--http-version <1.1\|2\|3>` | 显式指定 DoH HTTP 版本（`1` 等价于 `1.1`；未指定协议时隐式启用 `--doh`） |
-| `--http1`, `--http2`, `--http3` | DoH HTTP/1.1、HTTP/2、HTTP/3 快捷参数（未指定协议时隐式启用 `--doh`） |
+| `--doh-path <path>` | DoH 路径，必须以 `/` 开头，默认 `/dns-query` |
+| `--doh-method <post\|get>` | DoH 请求方法，默认 `post` |
+| `--doh-header <name:value>` | 自定义 DoH HTTP 请求头（可重复，支持 DoH1/DoH2/DoH3 及 `bench`）；拒绝 `Host`、`Content-Length`、`Content-Type`、`Accept` 及 hop-by-hop 保留头 |
+| `--http-version <1.1\|2\|3>` | 显式指定 DoH HTTP 版本（`1` 等价于 `1.1`） |
+| `--http1`, `--http2`, `--http3` | DoH HTTP/1.1、HTTP/2、HTTP/3 快捷参数 |
 | `--tls-server-name <name>` | 指定 TLS SNI 与证书校验名 |
 | `--tls-ca-file <path>` | 指定自定义 CA 证书文件 |
 | `--insecure` | 跳过 TLS 证书校验（仅用于调试） |
+
+- **DoH 隐式协议**：未显式指定协议时，使用任意 `--doh-*` 或 `--http*` 参数均会自动启用 `--doh`。
 
 - **DoH 版本协商**：普通 query 未指定 HTTP 版本时，单次 TLS 握手通过 ALPN 提供 `h2,http/1.1`，按服务端选择自动执行 DoH2 或 DoH1；HTTP/3 不会自动探测，必须显式指定 `--http3`，QUIC 失败不回退 HTTP/2。
 - **TLS 身份校验**：TLS 参数仅限 DoT/DoH/DoQ（UDP/TCP 使用报协议冲突）。未指定 `--tls-server-name` 时，IP 目标按证书 IP SAN 校验且不发 SNI，域名目标按 DNS SAN 校验并发送 SNI；TCP TLS 与 QUIC 行为一致。
@@ -238,8 +240,8 @@ EDNS 默认开启，默认 UDP payload size 为 `1232`；遇 `BADVERS`/`FORMERR`
 
 | 参数 | 说明 |
 |---|---|
-| `--short`, `--no-short` | 仅输出 answer RDATA（与 `--json` 互斥；永不着色） |
-| `--json` | 输出 JSON 文档（`--server-strategy all` 或 `--file` 下单条失败写入 `error` 字段并最终返回非零；永不着色） |
+| `-s, --short`, `--no-short` | 仅输出 answer RDATA（与 `--json` 互斥；永不着色） |
+| `-j, --json` | 输出 JSON 文档（`--server-strategy all` 或 `--file` 下单条失败写入 `error` 字段并最终返回非零；永不着色） |
 | `--color <auto\|always\|never>` | 控制所有子命令的终端着色（默认 `auto`：`stdout`/`stderr` 独立检测 TTY，遵循非空 `NO_COLOR` 与 `TERM=dumb`） |
 | `-v, --verbose` | 在 human 输出后追加 header、完整 section、EDNS、TLS/DoH 诊断与 wire hex |
 | `-T, --timeout <ms\|duration>` | 单次网络超时，支持纯毫秒或 `<n>[ms\|s\|m\|h]`，默认 `5000ms`（不含系统 hostname lookup） |
@@ -265,8 +267,8 @@ qiz verify @1.1.1.1 example.com A --verify-time 2026-12-09T00:00:00Z --max-queri
 
 | 参数 | 说明 |
 |---|---|
-| `--iterative` | 从根权威服务器直接迭代解析并验证（仅 UDP/TCP，与 `@server`/`--server`、`--port`、TLS/DoH 互斥） |
-| `--root <server>` | 配合 `--iterative` 指定自定义起始根服务器（`<ip\|host>[:port]` 或 `[ipv6]:port`），可重复 |
+| `-i, --iterative` | 从根权威服务器直接迭代解析并验证（仅 UDP/TCP，与 `@server`/`--server`、`--port`、TLS/DoH 互斥） |
+| `-R, --root <server>` | 配合 `--iterative` 指定自定义起始根服务器（`<ip\|host>[:port]` 或 `[ipv6]:port`），可重复 |
 | `--trust-anchor <record>` | 内联自定义 `DS` 或 `DNSKEY` 信任锚，可重复 |
 | `--trust-anchor-file <path>` | 从标准文本 `DS`/`DNSKEY`、BIND 9 `trust-anchors` 或 IANA `root-anchors.xml` 加载信任锚（上限 1 MiB），可重复 |
 | `--no-default-anchors` | 禁用内置 IANA 根信任锚（须至少提供一个自定义锚） |
@@ -293,7 +295,7 @@ qiz trace example.com A
 qiz trace example.com A --json
 qiz trace example.com AAAA --tcp --max-queries 32
 qiz trace internal.example A --root 10.0.0.53 --root 10.0.0.54:5353
-qiz trace -x 1.1.1.1 --verbose
+qiz trace -r 1.1.1.1 --verbose
 ```
 
 - `--max-queries <n>` 默认 `64`；支持 `--json`（输出每一跳的结构化委派链）、CD/AD、EDNS、`-4/-6`、`--bind`、`--proxy`、`--timeout`、`--retries`、`-v`。
@@ -330,9 +332,9 @@ qiz bench @quic://dns.adguard-dns.com example.com A --connections 4 --concurrenc
 
 | 参数 | 说明 |
 |---|---|
-| `--count <n>` | 每个 server 的目标查询数，默认 `1000`（与 `--duration` 互斥） |
-| `--duration <n>[ms\|s\|m\|h]` | 按时长压测（如 `30s`、`5m`） |
-| `--concurrency <n>` | 最大在飞查询数，默认 `1` |
+| `-c, --count <n>` | 每个 server 的目标查询数，默认 `1000`（与 `--duration` 互斥） |
+| `-d, --duration <n>[ms\|s\|m\|h]` | 按时长压测（如 `30s`、`5m`） |
+| `-C, --concurrency <n>` | 最大在飞查询数，默认 `1` |
 | `--rate <qps>` | 全局启动限速 |
 | `--connections <n>` | 每个 server/protocol 的连接或会话池大小（UDP + `--proxy` 下不支持） |
 | `--warmup <n\|duration>` | 预热查询数或时长，不计入统计 |
@@ -342,7 +344,7 @@ qiz bench @quic://dns.adguard-dns.com example.com A --connections 4 --concurrenc
 | `--random-label <len>` | 每次查询追加随机最左 label（最长 63） |
 | `--progress` | 每 500 ms 向 stderr 输出实时进度、窗口 QPS 与失败数 |
 | `--fail <condition>` | 失败判定条件（可重复）：`timeout`、`network`、`rcode`、`negative`、`idmismatch`、`validation` |
-| `--json` / `--jsonl <path>` | 输出汇总 JSON / 逐查询 JSON Lines |
+| `-j, --json` / `--jsonl <path>` | 输出汇总 JSON / 逐查询 JSON Lines |
 
 **关键行为：**
 
