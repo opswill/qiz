@@ -237,6 +237,45 @@ EDNS is enabled by default with a `1232`-byte UDP payload size. `BADVERS`/`FORME
 
 ## Subcommands
 
+### `qiz diff` — Multi-Server Response Diff
+
+Queries two or more DNS servers concurrently and compares their responses. By default it compares RCODE and normalized, sorted Answer RRsets (ignoring dynamic TTL and record order). Servers may mix protocols via URI schemes (e.g. comparing a local UDP resolver against public DoH).
+
+```sh
+qiz diff @1.1.1.1 @8.8.8.8 example.com A
+qiz diff @192.168.1.1 @https://dns.google/dns-query example.com A --http2
+qiz diff @1.1.1.1 @8.8.8.8 example.com A --compare answer,flags --ttl-tolerance 10 --json
+```
+
+| Option | Description |
+|---|---|
+| `@server`, `--server <server>` | DNS servers to compare (at least 2 required; supports `udp://`, `tcp://`, `tls://`, `https://`, `quic://`) |
+| `--compare <section>` | Comparison scope: `answer`, `authority`, `additional`, `flags`, `ttl`, or `all` (repeatable or comma-separated; default `answer`) |
+| `--ttl-tolerance <seconds>` | Maximum allowed TTL spread in seconds (implies `ttl` comparison) |
+
+- Exit codes: `0` = all servers responded and matched; `1` = responses differed or any server failed; `2` = invalid arguments.
+
+### `qiz check` — Delegation & Authoritative NS Health Check
+
+Discovers parent delegation (NS + glue) from root hints (or `--parent`) and probes every IP (IPv4/IPv6) of every delegated authoritative NS for reachability, `AA=1` authority, Parent vs Child NS match, in-bailiwick glue consistency, SOA serial agreement, TCP connectivity, and EDNS0 support.
+
+```sh
+qiz check example.com
+qiz check example.com --json
+qiz check example.com --parent 192.5.6.30 --no-tcp-check -v
+qiz check internal.example --root 10.0.0.53:5353
+```
+
+| Option | Description |
+|---|---|
+| `-R, --root <server>` | Custom starting root server (`<ip\|host>[:port]`); repeatable |
+| `--parent <server>` | Direct parent authoritative server (`<ip\|host>[:port]`); repeatable |
+| `--max-queries <n>` | Maximum DNS requests (including retries), default `128` |
+| `--no-tcp-check` | Skip TCP SOA connectivity check |
+| `--no-edns-check` | Skip EDNS0 compatibility check |
+
+- Exit codes: `0` = `PASS` or `WARN` (no `FAIL` checks); `1` = one or more `FAIL` checks or runtime error; `2` = invalid arguments.
+
 ### `qiz verify` — Local DNSSEC Chain Validation
 
 Performs full local DNSSEC trust-chain and cryptographic signature validation (`IN` class only, with built-in IANA root trust anchors). By default it uses recursive-assisted mode across all five DNS transports and SOCKS5 (`EDNS=on, DO=1, RD=1, CD=1`). With `--iterative`, it resolves and validates directly from authoritative root servers over UDP/TCP (`RD=0`). `--ecs` is attached only to target and CNAME/DNAME queries, never to `DS`/`DNSKEY` trust-chain queries.

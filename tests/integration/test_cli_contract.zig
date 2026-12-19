@@ -255,7 +255,7 @@ test "qiz --color controls ANSI output for help, query, short, json, and errors"
     defer freeResult(help_always);
     try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, help_always.term);
     try std.testing.expect(std.mem.find(u8, help_always.stdout, "\x1b[1;36mUsage:\x1b[0m") != null);
-    try std.testing.expect(std.mem.find(u8, help_always.stdout, "\x1b[2m  --verify-time") != null);
+    try std.testing.expect(std.mem.find(u8, help_always.stdout, "\x1b[2m  --trust-anchor") != null);
 
     const help_json_always = try runQiz(&.{ "--json", "--color=always", "--help" });
     defer freeResult(help_json_always);
@@ -377,6 +377,32 @@ test "cli contract: query, verify, and bench reject multiple servers and removed
         .{ .args = &.{ "bench", "@192.0.2.1", "example.com", "--server-strategy=first" }, .needle = "UnknownOption" },
     };
     for (cases) |tc| {
+        const res = try runQiz(tc.args);
+        defer freeResult(res);
+        try std.testing.expectEqual(std.process.Child.Term{ .exited = 2 }, res.term);
+        try std.testing.expect(std.mem.find(u8, res.stderr, tc.needle) != null);
+    }
+}
+
+test "cli contract: qiz diff and qiz check help and argument validation" {
+    const help_cases = [_]struct { args: []const []const u8, needle: []const u8 }{
+        .{ .args = &.{ "diff", "-h" }, .needle = "qiz diff @server1 @server2" },
+        .{ .args = &.{ "check", "-h" }, .needle = "qiz check <zone>" },
+    };
+    for (help_cases) |tc| {
+        const res = try runQiz(tc.args);
+        defer freeResult(res);
+        try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, res.term);
+        try std.testing.expect(std.mem.find(u8, res.stdout, tc.needle) != null);
+    }
+
+    const err_cases = [_]struct { args: []const []const u8, needle: []const u8 }{
+        .{ .args = &.{ "diff", "@192.0.2.1", "example.com" }, .needle = "MissingServer" },
+        .{ .args = &.{ "diff", "@192.0.2.1", "@https://192.0.2.2/dns-query", "--tcp", "example.com" }, .needle = "ProtocolConflict" },
+        .{ .args = &.{ "check", "@192.0.2.1", "example.com" }, .needle = "UnsupportedFeature" },
+        .{ .args = &.{ "check", "example.com", "--tcp" }, .needle = "ProtocolConflict" },
+    };
+    for (err_cases) |tc| {
         const res = try runQiz(tc.args);
         defer freeResult(res);
         try std.testing.expectEqual(std.process.Child.Term{ .exited = 2 }, res.term);

@@ -237,6 +237,45 @@ EDNS 默认开启，默认 UDP payload size 为 `1232`；遇 `BADVERS`/`FORMERR`
 
 ## 子命令
 
+### `qiz diff` — 多 Server 响应差异对比
+
+并发向 2 台及以上 DNS 服务器发起查询并比对响应结果，默认比对 RCODE 与规范化排序后的 Answer RRset（自动忽略动态 TTL 与记录顺序）。支持按各 server 的 URI scheme 混用不同协议（例如对比本地 UDP 递归与公共 DoH）。
+
+```sh
+qiz diff @1.1.1.1 @8.8.8.8 example.com A
+qiz diff @192.168.1.1 @https://dns.google/dns-query example.com A --http2
+qiz diff @1.1.1.1 @8.8.8.8 example.com A --compare answer,flags --ttl-tolerance 10 --json
+```
+
+| 参数 | 说明 |
+|---|---|
+| `@server`, `--server <server>` | 待对比的 DNS server（至少 2 个，支持 `udp://`/`tcp://`/`tls://`/`https://`/`quic://`） |
+| `--compare <section>` | 比对维度：`answer`、`authority`、`additional`、`flags`、`ttl`、`all`（可重复或逗号分隔，默认 `answer`） |
+| `--ttl-tolerance <seconds>` | 允许的 TTL 最大偏差秒数（隐式开启 `ttl` 比对） |
+
+- 退出码：`0` = 所有 server 均响应且在选定维度下完全一致；`1` = 存在差异或任一 server 查询失败；`2` = 参数错误。
+
+### `qiz check` — 域委派与权威 NS 健康检查
+
+从根服务器（或 `--parent`）定位目标域的父区委派（NS + Glue），并对全部权威 NS 的每个 IP（IPv4/IPv6）执行连通性、权威性（`AA=1`）、Parent/Child NS 一致性、in-bailiwick Glue 一致性、SOA Serial 一致性、TCP 与 EDNS0 探测。
+
+```sh
+qiz check example.com
+qiz check example.com --json
+qiz check example.com --parent 192.5.6.30 --no-tcp-check -v
+qiz check internal.example --root 10.0.0.53:5353
+```
+
+| 参数 | 说明 |
+|---|---|
+| `-R, --root <server>` | 自定义起始根服务器（`<ip\|host>[:port]`），可重复 |
+| `--parent <server>` | 直接指定父区权威服务器（`<ip\|host>[:port]`），可重复 |
+| `--max-queries <n>` | 最大 DNS 请求数（含重试），默认 `128` |
+| `--no-tcp-check` | 跳过对各权威 NS 的 TCP SOA 探测 |
+| `--no-edns-check` | 跳过 EDNS0 兼容性探测 |
+
+- 退出码：`0` = `PASS` 或仅含 `WARN`（无 `FAIL`）；`1` = 存在至少一项 `FAIL` 或运行时错误；`2` = 参数错误。
+
 ### `qiz verify` — 本地 DNSSEC 链验证
 
 在本地执行完整 DNSSEC 信任链与密码学验签（内置 IANA 根信任锚，仅支持 `IN` class）。默认使用递归辅助模式（复用全部 5 种传输与 SOCKS5，自动固定 `EDNS=on, DO=1, RD=1, CD=1`）；指定 `--iterative` 时跳过递归器从根权威服务器逐级迭代验证（仅 UDP/TCP，固定 `RD=0`）。`--ecs` 仅携带在目标及 CNAME/DNAME 业务查询上，不携带在 `DS`/`DNSKEY` 信任链查询上。

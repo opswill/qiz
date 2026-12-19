@@ -8,10 +8,14 @@ const execute = @import("query/execute.zig");
 const help = @import("output/help.zig");
 const response_output = @import("output/response.zig");
 const rdap_output = @import("output/rdap.zig");
+const diff_output = @import("output/diff.zig");
+const check_output = @import("output/check.zig");
 const verify_output = @import("output/verify.zig");
 const style_mod = @import("output/style.zig");
 const compat_terminal = @import("platform/compat/terminal.zig");
 const resolver = @import("query/resolver_config.zig");
+const diff_query = @import("query/diff.zig");
+const check_query = @import("query/check.zig");
 const trace = @import("query/trace.zig");
 const verify_query = @import("query/verify.zig");
 const rdap = @import("query/rdap.zig");
@@ -68,6 +72,8 @@ pub fn runWithEnv(
     validate.optionsWithDiagnostic(&opts, &diag) catch |err| {
         const help_command = switch (opts.command) {
             .query => "qiz -h",
+            .diff => "qiz diff -h",
+            .check => "qiz check -h",
             .verify => "qiz verify -h",
             .trace => "qiz trace -h",
             .bench => "qiz bench -h",
@@ -111,6 +117,18 @@ pub fn runWithEnv(
                 return err;
             };
             return 0;
+        },
+        .diff => {
+            var result = try diff_query.run(io, allocator, &opts);
+            defer result.deinit(allocator);
+            try diff_output.print(stdout, allocator, &opts, &result);
+            return result.exitCode();
+        },
+        .check => {
+            var result = try check_query.run(io, allocator, &opts);
+            defer result.deinit(allocator);
+            try check_output.print(stdout, &opts, &result);
+            return result.exitCode();
         },
         .trace => {
             return if (try trace.run(io, allocator, &opts, stdout)) 0 else 1;
@@ -210,6 +228,8 @@ fn parseColorHint(text: []const u8) ?ColorMode {
 
 fn inferHelpCommand(args: []const []const u8) []const u8 {
     if (args.len == 0) return "qiz -h";
+    if (std.mem.eql(u8, args[0], "diff")) return "qiz diff -h";
+    if (std.mem.eql(u8, args[0], "check")) return "qiz check -h";
     if (std.mem.eql(u8, args[0], "verify")) return "qiz verify -h";
     if (std.mem.eql(u8, args[0], "trace")) return "qiz trace -h";
     if (std.mem.eql(u8, args[0], "whois")) return "qiz whois -h";

@@ -10,7 +10,9 @@ pub fn appendServer(allocator: std.mem.Allocator, opts: *Options, raw: []const u
     const server = try parseServer(raw, port_override);
     var fixed = server;
     if (opts.doh_path_set) fixed.doh_path = opts.doh_path;
-    if (server.protocol_hint) |hint| try setProtocol(opts, hint);
+    if (opts.command != .diff) {
+        if (server.protocol_hint) |hint| try setProtocol(opts, hint);
+    }
     if (!fixed.port_explicit and fixed.protocol_hint == null and opts.protocol_set) fixed.port = defaultPort(opts.protocol);
     try opts.servers.append(allocator, fixed);
 }
@@ -18,6 +20,12 @@ pub fn appendServer(allocator: std.mem.Allocator, opts: *Options, raw: []const u
 pub fn appendTraceRoot(allocator: std.mem.Allocator, opts: *Options, raw: []const u8) !void {
     const root = try parseTraceRoot(raw);
     try opts.trace_roots.append(allocator, root);
+}
+
+pub fn appendCheckParent(allocator: std.mem.Allocator, opts: *Options, raw: []const u8) !void {
+    const parent = try parseTraceRoot(raw);
+    try opts.check_parents.append(allocator, parent);
+    opts.check_options_set = true;
 }
 
 pub fn appendDohHeader(allocator: std.mem.Allocator, opts: *Options, raw: []const u8) !void {
@@ -181,7 +189,45 @@ pub fn setProtocol(opts: *Options, protocol: Protocol) !void {
 }
 
 pub fn implyDoh(opts: *Options) !void {
+    if (opts.command == .diff) return;
     if (!opts.protocol_set) try setProtocol(opts, .doh);
+}
+
+pub fn addDiffCompare(opts: *Options, text: []const u8) !void {
+    if (text.len == 0) return error.UnknownDiffCompare;
+    if (!opts.diff_compare_set) {
+        opts.diff_compare = .{
+            .answer = false,
+            .authority = false,
+            .additional = false,
+            .flags = false,
+            .ttl = opts.diff_ttl_tolerance != null,
+        };
+        opts.diff_compare_set = true;
+    }
+    var it = std.mem.splitScalar(u8, text, ',');
+    while (it.next()) |part| {
+        if (part.len == 0) return error.UnknownDiffCompare;
+        if (std.ascii.eqlIgnoreCase(part, "answer")) {
+            opts.diff_compare.answer = true;
+        } else if (std.ascii.eqlIgnoreCase(part, "authority")) {
+            opts.diff_compare.authority = true;
+        } else if (std.ascii.eqlIgnoreCase(part, "additional")) {
+            opts.diff_compare.additional = true;
+        } else if (std.ascii.eqlIgnoreCase(part, "flags")) {
+            opts.diff_compare.flags = true;
+        } else if (std.ascii.eqlIgnoreCase(part, "ttl")) {
+            opts.diff_compare.ttl = true;
+        } else if (std.ascii.eqlIgnoreCase(part, "all")) {
+            opts.diff_compare.answer = true;
+            opts.diff_compare.authority = true;
+            opts.diff_compare.additional = true;
+            opts.diff_compare.flags = true;
+        } else {
+            return error.UnknownDiffCompare;
+        }
+    }
+    opts.diff_options_set = true;
 }
 
 pub fn parseProtocol(text: []const u8) !Protocol {
