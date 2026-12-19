@@ -36,7 +36,6 @@ test "TCP mux initialization releases partially initialized connections" {
         .duration_ms = null,
         .server_count = 1,
         .stats = null,
-        .server_stats = &.{},
         .jsonl = null,
     };
     try std.testing.checkAllAllocationFailures(std.testing.allocator, initWithAllocator, .{config});

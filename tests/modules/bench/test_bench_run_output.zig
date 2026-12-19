@@ -24,13 +24,11 @@ test "bench worker records invalid responses instead of aborting" {
     try std.testing.expect(std.mem.find(u8, out.written(), "validation    4") != null);
 }
 
-test "bench json summary includes per server stats" {
+test "bench json summary includes server metadata and stats" {
     const port1 = try fake_dns.closedTcpPort();
-    const port2 = try fake_dns.closedTcpPort();
-    var opts: qiz.options.Options = .{ .command = .bench, .name = "example.com", .protocol = .dot, .output = .json, .json_requested = true, .bench_count = 1, .timeout_ms = 200, .server_strategy = .all };
+    var opts: qiz.options.Options = .{ .command = .bench, .name = "example.com", .protocol = .dot, .output = .json, .json_requested = true, .bench_count = 1, .timeout_ms = 200 };
     defer opts.deinit(std.testing.allocator);
     try opts.servers.append(std.testing.allocator, .{ .original = "127.0.0.1", .host = "127.0.0.1", .port = port1 });
-    try opts.servers.append(std.testing.allocator, .{ .original = "127.0.0.1", .host = "127.0.0.1", .port = port2 });
 
     var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer out.deinit();
@@ -38,9 +36,8 @@ test "bench json summary includes per server stats" {
     const text = try out.toOwnedSlice();
     defer std.testing.allocator.free(text);
 
-    try std.testing.expect(std.mem.find(u8, text, "\"servers\"") != null);
-    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, text, "\"address\":\"127.0.0.1\""));
-    try std.testing.expect(std.mem.find(u8, text, "\"total\":2") != null);
+    try std.testing.expect(std.mem.find(u8, text, "\"server\":{\"address\":\"127.0.0.1\"") != null);
+    try std.testing.expect(std.mem.find(u8, text, "\"total\":1") != null);
     try std.testing.expect(std.mem.find(u8, text, "\"percentiles_approximate\":true") != null);
 }
 
@@ -124,7 +121,7 @@ test "bench human output includes non-default run configuration" {
 }
 
 test "bench json escapes server names" {
-    var opts: qiz.options.Options = .{ .command = .bench, .name = "example.com", .protocol = .dot, .output = .json, .json_requested = true, .bench_count = 1, .server_strategy = .all };
+    var opts: qiz.options.Options = .{ .command = .bench, .name = "example.com", .protocol = .dot, .output = .json, .json_requested = true, .bench_count = 1 };
     defer opts.deinit(std.testing.allocator);
     try opts.servers.append(std.testing.allocator, .{ .original = "bad", .host = "bad\"\\server\x01", .port = 853 });
 

@@ -95,6 +95,7 @@ pub fn optionsWithDiagnostic(opts: *const Options, diag: ?*Diagnostic) !void {
 }
 
 fn validateQuery(opts: *const Options, diag: ?*Diagnostic) !void {
+    if (opts.servers.items.len > 1) return fail(diag, error.MultipleServersUnsupported, "only one @server/--server is supported", .{});
     if (opts.rdap_base != null) return fail(diag, error.UnsupportedFeature, "--rdap-base is only supported by 'qiz whois'", .{});
     if (opts.trace_roots.items.len != 0) return fail(diag, error.UnsupportedFeature, "--root is only supported by 'qiz trace' and 'qiz verify --iterative'", .{});
     if (opts.trace_follow_cname) return fail(diag, error.UnsupportedFeature, "--follow-cname is only supported by 'qiz trace'", .{});
@@ -119,9 +120,6 @@ fn validateVerify(opts: *const Options, diag: ?*Diagnostic) !void {
         if (opts.port_override != null) {
             return fail(diag, error.UnsupportedFeature, "verify --iterative does not support --port", .{});
         }
-        if (opts.server_strategy_set) {
-            return fail(diag, error.UnsupportedFeature, "verify --iterative does not support --server-strategy", .{});
-        }
         if (opts.protocol != .udp and opts.protocol != .tcp) {
             return fail(diag, error.ProtocolConflict, "verify --iterative only supports UDP or TCP (not '{s}')", .{@tagName(opts.protocol)});
         }
@@ -130,11 +128,11 @@ fn validateVerify(opts: *const Options, diag: ?*Diagnostic) !void {
         }
         try validateRoots(opts, diag);
     } else {
+        if (opts.servers.items.len > 1) {
+            return fail(diag, error.MultipleServersUnsupported, "verify only supports a single @server/--server", .{});
+        }
         if (opts.trace_roots.items.len != 0) {
             return fail(diag, error.UnsupportedFeature, "--root requires --iterative in 'qiz verify'", .{});
-        }
-        if (opts.server_strategy != .first) {
-            return fail(diag, error.UnsupportedFeature, "verify only supports --server-strategy first (not '{s}')", .{@tagName(opts.server_strategy)});
         }
     }
     if (opts.qclass != 1) {
@@ -172,7 +170,6 @@ fn validateVerify(opts: *const Options, diag: ?*Diagnostic) !void {
 fn validateTrace(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.servers.items.len != 0) return fail(diag, error.UnsupportedFeature, "trace does not accept @server/--server; use --root <server> instead", .{});
     if (opts.port_override != null) return fail(diag, error.UnsupportedFeature, "trace does not support --port", .{});
-    if (opts.server_strategy_set) return fail(diag, error.UnsupportedFeature, "trace does not support --server-strategy", .{});
     if (opts.query_file != null) return fail(diag, error.UnsupportedFeature, "trace does not support --file", .{});
     if (opts.rdap_base != null) return fail(diag, error.UnsupportedFeature, "trace does not support --rdap-base", .{});
     if (opts.verify_options_set) return fail(diag, error.UnsupportedFeature, "trace does not support verify options", .{});
@@ -231,7 +228,7 @@ fn validateBench(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.trace_follow_cname) return fail(diag, error.UnsupportedFeature, "bench does not support '--follow-cname'", .{});
     if (opts.max_queries_set) return fail(diag, error.UnsupportedFeature, "bench does not support '--max-queries'", .{});
     if (opts.verify_options_set) return fail(diag, error.UnsupportedFeature, "bench does not support verify options", .{});
-    if (opts.server_strategy_set) return fail(diag, error.UnsupportedFeature, "bench runs every server and does not support '--server-strategy'", .{});
+    if (opts.servers.items.len > 1) return fail(diag, error.MultipleServersUnsupported, "bench only supports a single @server/--server", .{});
     if (opts.bench_count == 0) return fail(diag, error.InvalidCount, "--count must be greater than 0", .{});
     if (opts.bench_duration_ms == 0) return fail(diag, error.InvalidDuration, "--duration must be greater than 0", .{});
     if (opts.bench_count_set and opts.bench_duration_ms != null) {
@@ -259,8 +256,8 @@ fn validateRdap(opts: *const Options, diag: ?*Diagnostic) !void {
     }
     if (opts.short_option_set) return fail(diag, error.UnsupportedFeature, "whois does not support '--short' or '--no-short'", .{});
     if (opts.retries_set) return fail(diag, error.UnsupportedFeature, "whois does not support '--retries'", .{});
-    if (opts.servers.items.len != 0 or opts.protocol_set or opts.server_strategy_set) {
-        return fail(diag, error.UnsupportedFeature, "whois does not support DNS @server, protocol, or --server-strategy options", .{});
+    if (opts.servers.items.len != 0 or opts.protocol_set) {
+        return fail(diag, error.UnsupportedFeature, "whois does not support DNS @server or protocol options", .{});
     }
     if (opts.dns_target_options_set) return fail(diag, error.UnsupportedFeature, "whois does not support DNS target options (-r/--reverse, --type, --class, --port, --file)", .{});
     if (opts.dns_flags_set or opts.edns_options_set or opts.tcp_fallback_set) {

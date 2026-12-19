@@ -7,13 +7,6 @@ const socks5 = @import("socks5.zig");
 
 const AddressFamily = options.AddressFamily;
 const Proxy = options.Proxy;
-const Server = options.Server;
-
-pub const RaceResult = struct {
-    response: []u8,
-    server_index: usize,
-    peer_ip: ?[]u8 = null,
-};
 
 pub const Connection = struct {
     fd: net.Socket,
@@ -133,80 +126,6 @@ fn queryViaSocks5(
     }
 }
 
-pub fn queryRace(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    servers: []const Server,
-    packet: []const u8,
-    timeout_ms: u32,
-    address_family: AddressFamily,
-    bind_host: ?[]const u8,
-    bind_port: u16,
-    max_response_len: usize,
-    validate_response: *const fn (std.mem.Allocator, []const u8, []const u8) anyerror!void,
-) !RaceResult {
-    _ = io;
-    if (servers.len == 0) return error.MissingServer;
-
-    const deadline = net.Deadline.init(timeout_ms);
-    const sockets = try allocator.alloc(net.Socket, servers.len);
-    defer allocator.free(sockets);
-    const server_indexes = try allocator.alloc(usize, servers.len);
-    defer allocator.free(server_indexes);
-    var active: usize = 0;
-    defer {
-        for (sockets[0..active]) |fd| net.close(fd);
-    }
-
-    var last_err: anyerror = error.NetworkFailed;
-    for (servers, 0..) |server, server_index| {
-        const fd = net.openDatagramConnected(server.host, server.port, tcp.netFamily(address_family), bind_host, bind_port) catch |err| {
-            last_err = err;
-            continue;
-        };
-        net.setNonblocking(fd) catch |err| {
-            net.close(fd);
-            last_err = err;
-            continue;
-        };
-        net.sendDatagramDeadline(fd, packet, deadline) catch |err| {
-            net.close(fd);
-            last_err = err;
-            continue;
-        };
-        sockets[active] = fd;
-        server_indexes[active] = server_index;
-        active += 1;
-    }
-    if (active == 0) return last_err;
-
-    while (active != 0) {
-        const remaining_ms = try deadline.remainingMs();
-        const i = try net.pollReadableIndex(allocator, sockets[0..active], remaining_ms);
-        const maybe_response = recvOwnedNonblocking(allocator, sockets[i], max_response_len) catch |err| {
-            net.close(sockets[i]);
-            last_err = err;
-            active -= 1;
-            sockets[i] = sockets[active];
-            server_indexes[i] = server_indexes[active];
-            continue;
-        };
-        const response = maybe_response orelse continue;
-        validate_response(allocator, packet, response) catch |err| {
-            allocator.free(response);
-            net.close(sockets[i]);
-            last_err = err;
-            active -= 1;
-            sockets[i] = sockets[active];
-            server_indexes[i] = server_indexes[active];
-            continue;
-        };
-        const peer_ip = net.peerAddr(allocator, sockets[i]) catch null;
-        return .{ .response = response, .server_index = server_indexes[i], .peer_ip = peer_ip };
-    }
-    return last_err;
-}
-
 const stack_recv_limit: usize = 4096;
 
 fn recvOwnedDeadline(allocator: std.mem.Allocator, fd: net.Socket, max_response_len: usize, deadline: net.Deadline) ![]u8 {
@@ -229,21 +148,4 @@ fn recvOwnedDeadline(allocator: std.mem.Allocator, fd: net.Socket, max_response_
         }
         try net.waitReadableDeadline(fd, deadline);
     }
-}
-
-fn recvOwnedNonblocking(allocator: std.mem.Allocator, fd: net.Socket, max_response_len: usize) !?[]u8 {
-    if (max_response_len == 0 or max_response_len > std.math.maxInt(u16)) return error.InvalidBufsize;
-    if (max_response_len <= stack_recv_limit) {
-        var stack_buf: [stack_recv_limit]u8 = undefined;
-        const slice = stack_buf[0..max_response_len];
-        const got = (try net.recvDatagramNonblocking(fd, slice)) orelse return null;
-        return try allocator.dupe(u8, slice[0..got]);
-    }
-    const buf = try allocator.alloc(u8, max_response_len);
-    errdefer allocator.free(buf);
-    const got = (try net.recvDatagramNonblocking(fd, buf)) orelse {
-        allocator.free(buf);
-        return null;
-    };
-    return try allocator.realloc(buf, got);
 }

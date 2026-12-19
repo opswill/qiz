@@ -100,9 +100,6 @@ pub fn runWithProgress(io: std.Io, allocator: std.mem.Allocator, opts: *const Op
     }
 
     var stats: BenchStats = .{};
-    const server_stats = try allocator.alloc(BenchStats, if (server_count > 1) server_count else 0);
-    defer allocator.free(server_stats);
-    for (server_stats) |*server_stat| server_stat.* = .{};
     if (opts.bench_progress and stderr != null) compat_terminal.enableStderrAnsi(io);
     var progress: ?bench_progress.Progress = if (opts.bench_progress and stderr != null) bench_progress.Progress.initStyled(io, stderr.?, progressTotal(opts), bench_schedule.durationMs(opts, false), compat_terminal.stderrWidth(io), opts.stderr_color_enabled) else null;
     var progress_thread: ?std.Thread = if (progress) |*p| try std.Thread.spawn(.{}, bench_progress.Progress.monitor, .{p}) else null;
@@ -113,9 +110,9 @@ pub fn runWithProgress(io: std.Io, allocator: std.mem.Allocator, opts: *const Op
     const progress_ptr: ?*bench_progress.Progress = if (progress) |*p| p else null;
 
     const started = if (opts.bench_concurrency == 1)
-        try worker_pool.runSerial(io, allocator, &transport, opts, queries.items, &rng, &stats, server_stats, if (jsonl_file_writer) |*w| &w.interface else null, progress_ptr)
+        try worker_pool.runSerial(io, allocator, &transport, opts, queries.items, &rng, &stats, if (jsonl_file_writer) |*w| &w.interface else null, progress_ptr)
     else
-        try runBenchLoopParallel(io, allocator, &transport, opts, queries.items, &rng, &stats, server_stats, if (jsonl_file_writer) |*w| &w.interface else null, progress_ptr);
+        try runBenchLoopParallel(io, allocator, &transport, opts, queries.items, &rng, &stats, if (jsonl_file_writer) |*w| &w.interface else null, progress_ptr);
     const finished = std.Io.Clock.Timestamp.now(io, .awake);
 
     const interrupted = compat_signal.isInterrupted();
@@ -141,32 +138,21 @@ pub fn runWithProgress(io: std.Io, allocator: std.mem.Allocator, opts: *const Op
     if (opts.output == .json) {
         try stdout.writeAll("{\"bench\":{");
         if (interrupted) try stdout.writeAll("\"interrupted\":true,");
-        try bench_stats.writeJson(stdout, &stats, elapsed_ns);
-        try stdout.writeAll(",\"servers\":[");
-        for (0..server_count) |server_index| {
-            const server_stat = if (server_count == 1) &stats else &server_stats[server_index];
-            if (server_index != 0) try stdout.writeByte(',');
-            const server = opts.servers.items[server_index];
-            try stdout.writeAll("{\"server\":{\"address\":");
+        if (server_count != 0) {
+            const server = opts.servers.items[0];
+            try stdout.writeAll("\"server\":{\"address\":");
             try bench_stats.writeJsonString(stdout, server.host);
             try stdout.print(",\"port\":{d},\"protocol\":\"{s}\"}},", .{ server.port, @tagName(opts.protocol) });
-            try bench_stats.writeJson(stdout, server_stat, elapsed_ns);
-            try stdout.writeByte('}');
         }
-        try stdout.writeAll("]}}\n");
+        try bench_stats.writeJson(stdout, &stats, elapsed_ns);
+        try stdout.writeAll("}}\n");
         if (fail_condition) return error.BenchFailCondition;
         if (interrupted) return error.BenchInterrupted;
         if (stats.success == 0) return error.BenchNoSuccessfulQueries;
         return;
     }
 
-    try bench_stats.writeHumanWithStatus(stdout, opts, null, &stats, elapsed_ns, interrupted);
-    if (server_count > 1) {
-        for (server_stats, 0..) |*server_stat, server_index| {
-            try stdout.writeByte('\n');
-            try bench_stats.writeHumanWithStatus(stdout, opts, server_index, server_stat, elapsed_ns, interrupted);
-        }
-    }
+    try bench_stats.writeHumanWithStatus(stdout, opts, &stats, elapsed_ns, interrupted);
 
     if (fail_condition) return error.BenchFailCondition;
     if (interrupted) return error.BenchInterrupted;
@@ -175,10 +161,10 @@ pub fn runWithProgress(io: std.Io, allocator: std.mem.Allocator, opts: *const Op
 
 fn runWarmup(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, queries: []const QueryLine, rng: *std.Random, transport: *BenchTransport) !void {
     if (opts.bench_concurrency != 1) {
-        _ = try runBenchLoopParallel(io, allocator, transport, opts, queries, rng, null, &.{}, null, null);
+        _ = try runBenchLoopParallel(io, allocator, transport, opts, queries, rng, null, null, null);
         return;
     }
-    _ = try worker_pool.runSerial(io, allocator, transport, opts, queries, rng, null, &.{}, null, null);
+    _ = try worker_pool.runSerial(io, allocator, transport, opts, queries, rng, null, null, null);
 }
 
 fn runBenchLoopParallel(
@@ -189,26 +175,25 @@ fn runBenchLoopParallel(
     queries: []const QueryLine,
     rng: *std.Random,
     stats: ?*BenchStats,
-    server_stats: []BenchStats,
     jsonl: ?*std.Io.Writer,
     progress: ?*bench_progress.Progress,
 ) !std.Io.Clock.Timestamp {
     if (quic_mux.eligible(opts, transport)) {
-        return quic_mux.run(io, allocator, transport, opts, queries, stats, server_stats, jsonl, progress);
+        return quic_mux.run(io, allocator, transport, opts, queries, stats, jsonl, progress);
     }
     if (canUseProtocolMultiplex(opts, transport)) {
-        return worker_pool.runProtocolMultiplex(io, allocator, transport, opts, queries, rng, stats, server_stats, jsonl, progress);
+        return worker_pool.runProtocolMultiplex(io, allocator, transport, opts, queries, rng, stats, jsonl, progress);
     }
     if (opts.protocol == .udp and pool_policy.udpReadinessMultiplexingEligible(opts)) {
-        return runBenchLoopUdpMultiplexedWith(io, allocator, transport, opts, queries, stats, server_stats, jsonl, progress, false);
+        return runBenchLoopUdpMultiplexedWith(io, allocator, transport, opts, queries, stats, jsonl, progress, false);
     }
     if (opts.protocol == .udp and pool_policy.udpIocpMultiplexingEligible(opts)) {
-        return runBenchLoopUdpMultiplexedWith(io, allocator, transport, opts, queries, stats, server_stats, jsonl, progress, true);
+        return runBenchLoopUdpMultiplexedWith(io, allocator, transport, opts, queries, stats, jsonl, progress, true);
     }
     if (tcp_mux.eligible(opts)) {
-        return runBenchLoopTcpMultiplexed(io, allocator, transport, opts, queries, stats, server_stats, jsonl, progress);
+        return runBenchLoopTcpMultiplexed(io, allocator, transport, opts, queries, stats, jsonl, progress);
     }
-    return worker_pool.runParallelWorkers(io, allocator, transport, opts, queries, stats, server_stats, jsonl, progress);
+    return worker_pool.runParallelWorkers(io, allocator, transport, opts, queries, stats, jsonl, progress);
 }
 
 fn runBenchLoopTcpMultiplexed(
@@ -218,7 +203,6 @@ fn runBenchLoopTcpMultiplexed(
     opts: *const Options,
     queries: []const QueryLine,
     stats: ?*BenchStats,
-    server_stats: []BenchStats,
     jsonl: ?*std.Io.Writer,
     progress: ?*bench_progress.Progress,
 ) !std.Io.Clock.Timestamp {
@@ -230,7 +214,7 @@ fn runBenchLoopTcpMultiplexed(
     const refs = try transport.tcpSocketRefs(allocator);
     defer allocator.free(refs);
     if (refs.len != server_count * transport.connection_count) {
-        return worker_pool.runParallelWorkers(io, allocator, transport, opts, queries, stats, server_stats, jsonl, progress);
+        return worker_pool.runParallelWorkers(io, allocator, transport, opts, queries, stats, jsonl, progress);
     }
 
     var tmp_prng = std.Random.DefaultPrng.init(0);
@@ -248,7 +232,6 @@ fn runBenchLoopTcpMultiplexed(
         .duration_ms = duration_ms,
         .server_count = server_count,
         .stats = stats,
-        .server_stats = server_stats,
         .jsonl = jsonl,
         .progress = progress,
         .jsonl_token_start = 0,
@@ -262,7 +245,6 @@ fn runBenchLoopUdpMultiplexedWith(
     opts: *const Options,
     queries: []const QueryLine,
     stats: ?*BenchStats,
-    server_stats: []BenchStats,
     jsonl: ?*std.Io.Writer,
     progress: ?*bench_progress.Progress,
     comptime use_iocp: bool,
@@ -283,7 +265,7 @@ fn runBenchLoopUdpMultiplexedWith(
     defer allocator.free(refs);
 
     if (refs.len != server_count * transport.connection_count) {
-        return worker_pool.runParallelWorkers(io, allocator, transport, opts, queries, stats, server_stats, jsonl, progress);
+        return worker_pool.runParallelWorkers(io, allocator, transport, opts, queries, stats, jsonl, progress);
     }
 
     const config: udp_mux.Config = .{
@@ -295,7 +277,6 @@ fn runBenchLoopUdpMultiplexedWith(
         .duration_ms = duration_ms,
         .server_count = server_count,
         .stats = stats,
-        .server_stats = server_stats,
         .jsonl = jsonl,
         .progress = progress,
         .jsonl_token_start = 0,

@@ -18,7 +18,7 @@ test "default help describes query and navigates to commands" {
     try std.testing.expect(std.mem.find(u8, text, "name that matches a command") != null);
     try std.testing.expect(std.mem.find(u8, text, "--count, --duration, --concurrency") != null);
     try std.testing.expect(std.mem.find(u8, text, "--tls-server-name") != null);
-    try std.testing.expect(std.mem.find(u8, text, "@server, --server <server>            DNS server; repeatable") != null);
+    try std.testing.expect(std.mem.find(u8, text, "@server, --server <server>            DNS server (single server; defaults to system resolver)") != null);
     try std.testing.expect(std.mem.find(u8, text, "DoH only (implies --doh):") != null);
     try std.testing.expect(std.mem.find(u8, text, "--doh-header <name:value>             Custom HTTP header; repeatable") != null);
     try std.testing.expect(std.mem.find(u8, text, "-s, --short, --no-short") != null);

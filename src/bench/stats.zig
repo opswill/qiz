@@ -210,18 +210,18 @@ pub fn writeJson(w: *std.Io.Writer, stats: *const Stats, elapsed_ns: u128) !void
     );
 }
 
-pub fn writeHuman(w: *std.Io.Writer, opts: *const Options, server_index: ?usize, stats: *const Stats, elapsed_ns: u128) !void {
-    return writeHumanWithStatus(w, opts, server_index, stats, elapsed_ns, false);
+pub fn writeHuman(w: *std.Io.Writer, opts: *const Options, stats: *const Stats, elapsed_ns: u128) !void {
+    return writeHumanWithStatus(w, opts, stats, elapsed_ns, false);
 }
 
-pub fn writeHumanWithStatus(w: *std.Io.Writer, opts: *const Options, server_index: ?usize, stats: *const Stats, elapsed_ns: u128, interrupted: bool) !void {
+pub fn writeHumanWithStatus(w: *std.Io.Writer, opts: *const Options, stats: *const Stats, elapsed_ns: u128, interrupted: bool) !void {
     const s = Style.init(opts.color_enabled);
     var type_buf: [16]u8 = undefined;
     const total = stats.success + stats.failed;
-    const server = if (opts.servers.items.len == 0) null else if (server_index) |i| opts.servers.items[i] else opts.servers.items[0];
+    const server = if (opts.servers.items.len == 0) null else opts.servers.items[0];
     try s.write(w, .heading, "DNS Benchmark");
     try w.writeByte('\n');
-    if (interrupted and server_index == null) {
+    if (interrupted) {
         try s.write(w, .label, "Status:      ");
         try s.write(w, .warn, "interrupted (partial results)");
         try w.writeByte('\n');
@@ -237,10 +237,6 @@ pub fn writeHumanWithStatus(w: *std.Io.Writer, opts: *const Options, server_inde
         try w.writeAll("system resolver ");
         try s.write(w, .info, protocolName(opts.protocol));
         try w.writeByte('\n');
-    }
-    if (server_index == null and opts.servers.items.len > 1) {
-        try s.write(w, .label, "Servers:     ");
-        try w.print("{d}\n", .{opts.servers.items.len});
     }
     try s.write(w, .label, "Query:       ");
     try s.write(w, .primary, opts.name orelse "(file)");
@@ -258,7 +254,7 @@ pub fn writeHumanWithStatus(w: *std.Io.Writer, opts: *const Options, server_inde
     }
     try s.write(w, .label, "Concurrency: ");
     try w.print("{d}\n", .{opts.bench_concurrency});
-    if (server_index == null) try writeBenchConfig(w, s, opts);
+    try writeBenchConfig(w, s, opts);
     if (opts.bench_warmup_count != 0) {
         try s.write(w, .label, "Warmup:      ");
         try w.print("{d} requests\n", .{opts.bench_warmup_count});

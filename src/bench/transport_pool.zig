@@ -571,7 +571,7 @@ fn nextTxid(counter: *u16) u16 {
 }
 
 fn serverCount(opts: *const Options) usize {
-    return opts.servers.items.len;
+    return if (opts.servers.items.len == 0) 0 else 1;
 }
 
 fn clonePacket(allocator: std.mem.Allocator, template: []const u8, protocol: Protocol, txid_counter: *u16) ![]u8 {

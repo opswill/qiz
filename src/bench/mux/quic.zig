@@ -33,7 +33,6 @@ const WorkerContext = struct {
     window_size: ?usize,
     worker_index: usize,
     stats: ?*BenchStats,
-    server_stats: []BenchStats,
     jsonl: ?*std.Io.Writer,
     jsonl_mutex: ?*std.Io.Mutex,
     progress: ?*bench_progress.Progress,
@@ -55,7 +54,6 @@ pub fn run(
     opts: *const Options,
     queries: []const QueryLine,
     stats: ?*BenchStats,
-    server_stats: []BenchStats,
     jsonl: ?*std.Io.Writer,
     progress: ?*bench_progress.Progress,
 ) !std.Io.Clock.Timestamp {
@@ -77,10 +75,6 @@ pub fn run(
     defer allocator.free(worker_stats);
     for (worker_stats) |*s| s.* = .{};
 
-    const worker_server_stats = try allocator.alloc(BenchStats, if (server_stats.len != 0) worker_count else 0);
-    defer allocator.free(worker_server_stats);
-    for (worker_server_stats) |*s| s.* = .{};
-
     var next_token = compat_atomic.U64.init(0);
     var gate: start_gate.StartGate = .{};
     const contexts = try allocator.alloc(WorkerContext, worker_count);
@@ -89,7 +83,6 @@ pub fn run(
     defer allocator.free(threads);
 
     var spawned: usize = 0;
-    var empty_server_stats: [0]BenchStats = .{};
     var jsonl_mutex: std.Io.Mutex = .init;
     errdefer for (threads[0..spawned]) |thread| thread.join();
     errdefer gate.abort(io);
@@ -108,7 +101,6 @@ pub fn run(
             .window_size = window_size,
             .worker_index = worker_index,
             .stats = if (stats != null) &worker_stats[worker_index] else null,
-            .server_stats = if (server_stats.len == 0) empty_server_stats[0..] else worker_server_stats[worker_index .. worker_index + 1],
             .jsonl = jsonl,
             .jsonl_mutex = if (jsonl == null) null else &jsonl_mutex,
             .progress = progress,
@@ -128,7 +120,6 @@ pub fn run(
 
     if (stats) |s| {
         for (worker_stats) |*worker_stat| bench_stats.merge(s, worker_stat);
-        for (worker_server_stats) |*worker_server_stat| bench_stats.merge(&server_stats[0], worker_server_stat);
     }
     return started;
 }
@@ -180,7 +171,6 @@ fn queryBatch(
     var stream_ns: ?[]u64 = null;
     defer if (stream_ns) |ns| allocator.free(ns);
 
-    const server_stat: ?*BenchStats = if (ctx.server_stats.len == 0) null else &ctx.server_stats[0];
     var job: BenchJob = .{
         .local = ctx.template_opts,
         .packet = @constCast(ctx.template_packet),
@@ -196,7 +186,7 @@ fn queryBatch(
         for (0..packets.len) |offset| {
             job.token = start_token + offset;
             const result: BenchResult = .{ .err = err, .ns = ns };
-            _ = try bench_result_recorder.recordQueryResult(ctx.io, &job, &result, ctx.stats, server_stat, ctx.jsonl, ctx.jsonl_mutex, ctx.progress);
+            _ = try bench_result_recorder.recordQueryResult(ctx.io, &job, &result, ctx.stats, ctx.jsonl, ctx.jsonl_mutex, ctx.progress);
         }
         return;
     };
@@ -211,7 +201,7 @@ fn queryBatch(
         for (0..packets.len) |offset| {
             job.token = start_token + offset;
             const result: BenchResult = .{ .err = mismatch_err, .ns = fallback_ns };
-            _ = try bench_result_recorder.recordQueryResult(ctx.io, &job, &result, ctx.stats, server_stat, ctx.jsonl, ctx.jsonl_mutex, ctx.progress);
+            _ = try bench_result_recorder.recordQueryResult(ctx.io, &job, &result, ctx.stats, ctx.jsonl, ctx.jsonl_mutex, ctx.progress);
         }
         return;
     }
@@ -225,6 +215,6 @@ fn queryBatch(
             .server_index = 0,
             .ns = ns,
         };
-        _ = try bench_result_recorder.recordQueryResult(ctx.io, &job, &result, ctx.stats, server_stat, ctx.jsonl, ctx.jsonl_mutex, ctx.progress);
+        _ = try bench_result_recorder.recordQueryResult(ctx.io, &job, &result, ctx.stats, ctx.jsonl, ctx.jsonl_mutex, ctx.progress);
     }
 }

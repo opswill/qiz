@@ -167,29 +167,22 @@ test "bench tcp mux records a closed connection without aborting" {
     try std.testing.expect(std.mem.find(u8, out.written(), "network       1") != null);
 }
 
-test "bench tcp mux records preconnect failures per server" {
-    var server: FakeTcpDns = .{ .expected_queries = 2 };
-    try server.init();
-    defer server.deinit();
-
+test "bench tcp mux records preconnect failures" {
     const closed_port = try closedTcpPort();
-    const good_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
-    defer std.testing.allocator.free(good_arg);
     const closed_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{closed_port});
     defer std.testing.allocator.free(closed_arg);
 
     // Windows TCP retries SYN after loopback RST for ~2s before reporting WSAECONNREFUSED.
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", good_arg, closed_arg, "example.com", "--tcp", "--count", "2", "--concurrency", "2", "--timeout", "5000" });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", closed_arg, "example.com", "--tcp", "--count", "2", "--concurrency", "2", "--timeout", "5000" });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
 
     var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer out.deinit();
-    try qiz.bench.run(std.testing.io, std.testing.allocator, &opts, &out.writer);
+    try std.testing.expectError(error.BenchNoSuccessfulQueries, qiz.bench.run(std.testing.io, std.testing.allocator, &opts, &out.writer));
     const text = try out.toOwnedSlice();
     defer std.testing.allocator.free(text);
-    try std.testing.expect(std.mem.find(u8, text, "Requests:    4") != null);
-    try std.testing.expect(std.mem.find(u8, text, "success       2") != null);
+    try std.testing.expect(std.mem.find(u8, text, "Requests:    2") != null);
     try std.testing.expect(std.mem.find(u8, text, "network       2") != null);
 }
 

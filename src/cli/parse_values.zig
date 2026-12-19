@@ -208,13 +208,6 @@ pub fn parseColorMode(text: []const u8) !options_mod.ColorMode {
     return error.InvalidColor;
 }
 
-pub fn parseServerStrategy(text: []const u8) !options_mod.ServerStrategy {
-    if (std.ascii.eqlIgnoreCase(text, "first")) return .first;
-    if (std.ascii.eqlIgnoreCase(text, "all")) return .all;
-    if (std.ascii.eqlIgnoreCase(text, "race")) return .race;
-    return error.UnknownServerStrategy;
-}
-
 pub fn parseBenchFileMode(text: []const u8) !options_mod.BenchFileMode {
     if (std.ascii.eqlIgnoreCase(text, "cycle")) return .cycle;
     if (std.ascii.eqlIgnoreCase(text, "random")) return .random;

@@ -28,7 +28,6 @@ pub fn runSerial(
     queries: []const QueryLine,
     rng: *std.Random,
     stats: ?*BenchStats,
-    server_stats: []BenchStats,
     jsonl: ?*std.Io.Writer,
     progress: ?*bench_progress.Progress,
 ) !std.Io.Clock.Timestamp {
@@ -61,9 +60,9 @@ pub fn runSerial(
                 var owned_first = job.*;
                 first_job = null;
                 defer owned_first.deinit(allocator);
-                try runPreparedBenchQuery(io, allocator, transport, &owned_first, stats, if (server_stats.len == 0) null else &server_stats[server_index], jsonl, progress);
+                try runPreparedBenchQuery(io, allocator, transport, &owned_first, stats, jsonl, progress);
             } else {
-                try runBenchQuery(io, allocator, transport, opts, queries, rng, &txid_counter, i, token, server_index, stats, if (server_stats.len == 0) null else &server_stats[server_index], jsonl, progress, packet_scratch_opt);
+                try runBenchQuery(io, allocator, transport, opts, queries, rng, &txid_counter, i, token, server_index, stats, jsonl, progress, packet_scratch_opt);
             }
             token += 1;
         }
@@ -85,7 +84,6 @@ const BenchWorkerContext = struct {
     use_atomic_token: bool,
     worker_index: usize,
     stats: ?*BenchStats,
-    server_stats: []BenchStats,
     jsonl: ?*std.Io.Writer,
     jsonl_mutex: ?*std.Io.Mutex,
     progress: ?*bench_progress.Progress,
@@ -99,12 +97,10 @@ pub fn runParallelWorkers(
     opts: *const Options,
     queries: []const QueryLine,
     stats: ?*BenchStats,
-    server_stats: []BenchStats,
     jsonl: ?*std.Io.Writer,
     progress: ?*bench_progress.Progress,
 ) !std.Io.Clock.Timestamp {
     const concurrency: usize = @intCast(opts.bench_concurrency);
-    const server_count = bench_schedule.activeServerCount(opts);
     const total_tokens: ?u64 = if (try bench_schedule.totalCount(opts, stats == null)) |t| t else null;
     var next_token = compat_atomic.U64.init(0);
     const use_atomic_token = opts.bench_rate != null or total_tokens == null;
@@ -113,10 +109,6 @@ pub fn runParallelWorkers(
     defer allocator.free(worker_stats);
     for (worker_stats) |*s| s.* = .{};
 
-    const worker_server_stats = try allocator.alloc(BenchStats, if (server_stats.len != 0) concurrency * server_count else 0);
-    defer allocator.free(worker_server_stats);
-    for (worker_server_stats) |*s| s.* = .{};
-
     const contexts = try allocator.alloc(BenchWorkerContext, concurrency);
     defer allocator.free(contexts);
     const threads = try allocator.alloc(std.Thread, concurrency);
@@ -124,12 +116,10 @@ pub fn runParallelWorkers(
 
     var gate: start_gate.StartGate = .{};
     var spawned: usize = 0;
-    var empty_server_stats: [0]BenchStats = .{};
     var jsonl_mutex: std.Io.Mutex = .init;
     errdefer for (threads[0..spawned]) |thread| thread.join();
     errdefer gate.abort(io);
     for (0..concurrency) |worker_index| {
-        const worker_servers = if (server_stats.len == 0) empty_server_stats[0..] else worker_server_stats[worker_index * server_count ..][0..server_count];
         const token_start: u64 = if (use_atomic_token) 0 else (total_tokens.? * worker_index) / concurrency;
         const token_end: u64 = if (use_atomic_token) 0 else (total_tokens.? * (worker_index + 1)) / concurrency;
         contexts[worker_index] = .{
@@ -145,7 +135,6 @@ pub fn runParallelWorkers(
             .use_atomic_token = use_atomic_token,
             .worker_index = worker_index,
             .stats = if (stats != null) &worker_stats[worker_index] else null,
-            .server_stats = worker_servers,
             .jsonl = jsonl,
             .jsonl_mutex = if (jsonl == null) null else &jsonl_mutex,
             .progress = progress,
@@ -165,13 +154,6 @@ pub fn runParallelWorkers(
 
     if (stats) |s| {
         for (worker_stats) |*worker_stat| bench_stats.merge(s, worker_stat);
-        if (server_stats.len != 0) {
-            for (0..concurrency) |worker_index| {
-                for (0..server_count) |server_index| {
-                    bench_stats.merge(&server_stats[server_index], &worker_server_stats[worker_index * server_count + server_index]);
-                }
-            }
-        }
     }
     return started;
 }
@@ -184,7 +166,6 @@ pub fn runProtocolMultiplex(
     queries: []const QueryLine,
     rng: *std.Random,
     stats: ?*BenchStats,
-    server_stats: []BenchStats,
     jsonl: ?*std.Io.Writer,
     progress: ?*bench_progress.Progress,
 ) !std.Io.Clock.Timestamp {
@@ -303,7 +284,6 @@ pub fn runProtocolMultiplex(
                 job,
                 result,
                 stats,
-                if (server_stats.len == 0) null else &server_stats[job.server_index],
                 jsonl,
                 null,
                 progress,
@@ -415,7 +395,6 @@ fn runPreparedBenchJob(ctx: *BenchWorkerContext, allocator: std.mem.Allocator, j
         job,
         &result,
         ctx.stats,
-        if (ctx.server_stats.len == 0) null else &ctx.server_stats[job.server_index],
         ctx.jsonl,
         ctx.jsonl_mutex,
         ctx.progress,
@@ -437,14 +416,13 @@ fn runBenchQuery(
     token: u64,
     server_index: usize,
     stats: ?*BenchStats,
-    server_stats: ?*BenchStats,
     jsonl: ?*std.Io.Writer,
     progress: ?*bench_progress.Progress,
     packet_scratch: ?[]u8,
 ) !void {
     var job = try bench_job.buildWithScratch(io, allocator, transport, opts, queries, rng, txid_counter, i, token, server_index, packet_scratch);
     defer job.deinit(allocator);
-    try runPreparedBenchQuery(io, allocator, transport, &job, stats, server_stats, jsonl, progress);
+    try runPreparedBenchQuery(io, allocator, transport, &job, stats, jsonl, progress);
 }
 
 fn runPreparedBenchQuery(
@@ -453,14 +431,13 @@ fn runPreparedBenchQuery(
     transport: *BenchTransport,
     job: *const BenchJob,
     stats: ?*BenchStats,
-    server_stats: ?*BenchStats,
     jsonl: ?*std.Io.Writer,
     progress: ?*bench_progress.Progress,
 ) !void {
     var result: BenchResult = .{};
     try runBenchJobWithTransport(io, allocator, transport, job, &result);
     defer if (result.response) |response| allocator.free(response);
-    const valid = try bench_result_recorder.recordQueryResult(io, job, &result, stats, server_stats, jsonl, null, progress);
+    const valid = try bench_result_recorder.recordQueryResult(io, job, &result, stats, jsonl, null, progress);
     if (valid) {
         if (result.response) |response| try transport.updateCookie(io, job.server_index, response);
     }

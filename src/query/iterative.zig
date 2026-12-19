@@ -192,7 +192,6 @@ pub fn freeServerList(allocator: std.mem.Allocator, servers: *std.ArrayList(Serv
 pub fn singleServerOptions(allocator: std.mem.Allocator, opts: *const Options, server: Server) !Options {
     var local = opts.*;
     local.servers = .empty;
-    local.server_strategy = .first;
     local.rd = false;
     local.dnssec_ok = opts.edns;
     const host = try allocator.dupe(u8, server.host);

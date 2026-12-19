@@ -367,3 +367,19 @@ test "qiz --color controls ANSI output for help, query, short, json, and errors"
     try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, stdin_term);
     try std.testing.expectEqualStrings("198.51.100.77\n", stdin_stdout);
 }
+
+test "cli contract: query, verify, and bench reject multiple servers and removed --server-strategy" {
+    const cases = [_]struct { args: []const []const u8, needle: []const u8 }{
+        .{ .args = &.{ "@192.0.2.1", "@192.0.2.2", "example.com" }, .needle = "MultipleServersUnsupported" },
+        .{ .args = &.{ "verify", "@192.0.2.1", "@192.0.2.2", "example.com" }, .needle = "MultipleServersUnsupported" },
+        .{ .args = &.{ "bench", "@192.0.2.1", "@192.0.2.2", "example.com", "--count=1" }, .needle = "MultipleServersUnsupported" },
+        .{ .args = &.{ "@192.0.2.1", "example.com", "--server-strategy=all" }, .needle = "UnknownOption" },
+        .{ .args = &.{ "bench", "@192.0.2.1", "example.com", "--server-strategy=first" }, .needle = "UnknownOption" },
+    };
+    for (cases) |tc| {
+        const res = try runQiz(tc.args);
+        defer freeResult(res);
+        try std.testing.expectEqual(std.process.Child.Term{ .exited = 2 }, res.term);
+        try std.testing.expect(std.mem.find(u8, res.stderr, tc.needle) != null);
+    }
+}

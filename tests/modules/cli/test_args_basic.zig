@@ -181,7 +181,7 @@ test "generic type and class mnemonics parse" {
 }
 
 test "long options accept equals form for normal query" {
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "--server=1.1.1.1", "--port=5353", "--protocol=tcp", "--type=AAAA", "--class=1", "--bind=0.0.0.0#0", "--timeout=1234", "--retries=4", "--server-strategy=all", "example.com" });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "--server=1.1.1.1", "--port=5353", "--protocol=tcp", "--type=AAAA", "--class=1", "--bind=0.0.0.0#0", "--timeout=1234", "--retries=4", "example.com" });
     defer opts.deinit(std.testing.allocator);
 
     try std.testing.expectEqualStrings("1.1.1.1", opts.servers.items[0].host);
@@ -192,7 +192,6 @@ test "long options accept equals form for normal query" {
     try std.testing.expectEqualStrings("0.0.0.0", opts.bind_addr.?);
     try std.testing.expectEqual(@as(u32, 1234), opts.timeout_ms);
     try std.testing.expectEqual(@as(u8, 4), opts.retries);
-    try std.testing.expectEqual(qiz.options.ServerStrategy.all, opts.server_strategy);
     try qiz.validate.options(&opts);
 }
 
@@ -358,23 +357,23 @@ test "query all reports failure and json includes per-server error object" {
     defer stdout.deinit();
     var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer stderr.deinit();
-    try std.testing.expectEqual(@as(u8, 1), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ oversized, "--tcp", "example.com", "--server-strategy=all" }, &stdout.writer, &stderr.writer));
+    try std.testing.expectEqual(@as(u8, 1), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ oversized, "--tcp", "example.com" }, &stdout.writer, &stderr.writer));
 
     var json_stdout: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer json_stdout.deinit();
     var json_stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer json_stderr.deinit();
-    try std.testing.expectEqual(@as(u8, 1), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ oversized, "--tcp", "example.com", "--server-strategy=all", "--json" }, &json_stdout.writer, &json_stderr.writer));
+    try std.testing.expectEqual(@as(u8, 1), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ oversized, "--tcp", "example.com", "--json" }, &json_stdout.writer, &json_stderr.writer));
     const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, json_stdout.written(), .{});
     defer parsed.deinit();
-    const responses = parsed.value.object.get("responses").?.array.items;
-    try std.testing.expectEqual(@as(usize, 1), responses.len);
-    const err_obj = responses[0].object.get("error").?.object;
+    const err_obj = parsed.value.object.get("error").?.object;
     try std.testing.expectEqualStrings("HostNameTooLong", err_obj.get("code").?.string);
 }
 
-test "query all server strategy rejects removed raw dumps" {
-    try std.testing.expectError(error.UnknownOption, qiz.cli.parse(std.testing.allocator, &.{ "@192.0.2.1", "@192.0.2.2", "example.com", "--server-strategy=all", "--raw" }));
+test "query rejects removed raw dumps and server-strategy" {
+    try std.testing.expectError(error.UnknownOption, qiz.cli.parse(std.testing.allocator, &.{ "@192.0.2.1", "example.com", "--raw" }));
+    try std.testing.expectError(error.UnknownOption, qiz.cli.parse(std.testing.allocator, &.{ "@192.0.2.1", "example.com", "--server-strategy=all" }));
+    try std.testing.expectError(error.UnknownOption, qiz.cli.parse(std.testing.allocator, &.{ "@192.0.2.1", "example.com", "--server-strategy=race" }));
 }
 
 test "verbose query is printed when execution fails before response" {
@@ -397,41 +396,18 @@ test "verbose query is printed when execution fails before response" {
     try std.testing.expect(std.mem.find(u8, text, "Attempts: 3") != null);
 }
 
-test "query all server strategy accepts json summary" {
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "@192.0.2.1", "@192.0.2.2", "example.com", "--server-strategy=all", "--json" });
-    defer opts.deinit(std.testing.allocator);
-
-    try std.testing.expectEqual(qiz.options.Command.query, opts.command);
-    try std.testing.expectEqual(qiz.options.ServerStrategy.all, opts.server_strategy);
-    try std.testing.expectEqual(qiz.options.OutputMode.json, opts.output);
-    try qiz.validate.options(&opts);
-}
-
-test "race server strategy validates for every DNS protocol" {
-    const proxy = "--proxy=socks5://127.0.0.1:1080";
-    var udp = try qiz.cli.parse(std.testing.allocator, &.{ "@192.0.2.1", "@192.0.2.2", "example.com", "--server-strategy=race", proxy });
-    defer udp.deinit(std.testing.allocator);
-    try qiz.validate.options(&udp);
-
-    var tcp = try qiz.cli.parse(std.testing.allocator, &.{ "@192.0.2.1", "@192.0.2.2", "example.com", "--tcp", "--server-strategy=race", proxy });
-    defer tcp.deinit(std.testing.allocator);
-    try qiz.validate.options(&tcp);
-
-    var dot = try qiz.cli.parse(std.testing.allocator, &.{ "@tls://192.0.2.1", "@tls://192.0.2.2", "example.com", "--server-strategy=race", proxy });
-    defer dot.deinit(std.testing.allocator);
-    try qiz.validate.options(&dot);
-
-    var doh = try qiz.cli.parse(std.testing.allocator, &.{ "@https://192.0.2.1/dns-query", "@https://192.0.2.2/dns-query", "example.com", "--server-strategy=race", proxy });
-    defer doh.deinit(std.testing.allocator);
-    try qiz.validate.options(&doh);
-
-    var doq = try qiz.cli.parse(std.testing.allocator, &.{ "@quic://192.0.2.1", "@quic://192.0.2.2", "example.com", "--server-strategy=race", proxy });
-    defer doq.deinit(std.testing.allocator);
-    try qiz.validate.options(&doq);
-
-    var trace = try qiz.cli.parse(std.testing.allocator, &.{ "trace", "example.com", "--server-strategy=race" });
-    defer trace.deinit(std.testing.allocator);
-    try std.testing.expectError(error.UnsupportedFeature, qiz.validate.options(&trace));
+test "query, verify, and bench reject multiple servers" {
+    const cases = [_][]const []const u8{
+        &.{ "@192.0.2.1", "@192.0.2.2", "example.com" },
+        &.{ "--server=192.0.2.1", "--server=192.0.2.2", "example.com", "--json" },
+        &.{ "verify", "@192.0.2.1", "@192.0.2.2", "example.com" },
+        &.{ "bench", "@192.0.2.1", "@192.0.2.2", "example.com", "--count=1" },
+    };
+    for (cases) |argv| {
+        var opts = try qiz.cli.parse(std.testing.allocator, argv);
+        defer opts.deinit(std.testing.allocator);
+        try std.testing.expectError(error.MultipleServersUnsupported, qiz.validate.options(&opts));
+    }
 }
 
 test "removed human section toggles are rejected" {
@@ -829,7 +805,7 @@ test "tcp query can use socks5 connect proxy" {
     try std.testing.expectEqual(qiz.options.Protocol.tcp, result.protocol);
 }
 
-test "udp race sends multiple servers through one socks5 proxy" {
+test "udp query sends through socks5 proxy" {
     var proxy: FakeSocks5UdpDns = .{};
     try proxy.init();
     defer proxy.deinit();
@@ -837,7 +813,7 @@ test "udp race sends multiple servers through one socks5 proxy" {
     const proxy_arg = try std.testing.allocator.print("socks5://127.0.0.1:{d}", .{proxy.port});
     defer std.testing.allocator.free(proxy_arg);
 
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "@first.example.test", "@second.example.test", "example.com", "--server-strategy=race", "--proxy", proxy_arg });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "@first.example.test", "example.com", "--proxy", proxy_arg });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
 
@@ -848,8 +824,7 @@ test "udp race sends multiple servers through one socks5 proxy" {
     defer std.testing.allocator.free(result.response);
     defer if (result.resolved_ip) |ip| std.testing.allocator.free(ip);
     try std.testing.expectEqual(qiz.options.Protocol.udp, result.protocol);
-    try std.testing.expect(proxy.queries.load(.seq_cst) >= 1);
-    try std.testing.expect(proxy.queries.load(.seq_cst) <= 2);
+    try std.testing.expectEqual(@as(u32, 1), proxy.queries.load(.seq_cst));
 }
 
 test "socks5 udp uses one deadline across setup stages" {

@@ -43,7 +43,6 @@ fn parseInner(
         if (i == 0) {
             if (std.mem.eql(u8, arg, "bench")) {
                 opts.command = .bench;
-                opts.server_strategy = .all;
                 opts.retries = 0;
                 continue;
             }
@@ -233,11 +232,6 @@ fn parseInner(
         }
         if (std.mem.eql(u8, arg, "--no-proxy")) {
             opts.proxy = null;
-            continue;
-        }
-        if (try optionValue(args, &i, "--server-strategy", null, failing_value)) |val| {
-            opts.server_strategy = try parse_values.parseServerStrategy(val);
-            opts.server_strategy_set = true;
             continue;
         }
         if (try optionValue(args, &i, "--doh-path", null, failing_value)) |val| {
@@ -545,7 +539,6 @@ fn formatParseDiagnostic(diag: *Diagnostic, err: anyerror, token: []const u8, va
         error.Socks5CredentialTooLong => diag.set("SOCKS5 username/password exceeds 255 bytes in '{s}'", .{subject}),
         error.UnknownProtocol => diag.set("unknown protocol '{s}' (expected udp, tcp, dot, doh, or doq)", .{subject}),
         error.InvalidColor => diag.set("invalid --color value '{s}' (expected auto, always, or never)", .{subject}),
-        error.UnknownServerStrategy => diag.set("unknown server strategy '{s}' (expected first, all, or race)", .{subject}),
         error.UnknownBenchFileMode => diag.set("unknown file mode '{s}' (expected cycle or random)", .{subject}),
         error.UnknownDohMethod => diag.set("unknown DoH method '{s}' (expected post or get)", .{subject}),
         error.UnknownHttpVersion => diag.set("unknown HTTP version '{s}' (expected 1.1, 2, or 3)", .{subject}),

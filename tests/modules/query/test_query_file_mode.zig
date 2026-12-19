@@ -106,35 +106,18 @@ test "plain query file supports json array output" {
     try std.testing.expectEqual(@as(u32, 2), server.queries.load(.seq_cst));
 }
 
-test "plain query file json keeps per-server array closed" {
+test "plain query file rejects multiple servers" {
     var file = try fake_dns.TempPath.init("queries.txt", "one.example A\n");
     defer file.deinit();
     const path = file.path;
-
-    var first: FakeTcpDns = .{ .expected_accepts = 1 };
-    try first.init();
-    defer first.deinit();
-    var second: FakeTcpDns = .{ .expected_accepts = 1 };
-    try second.init();
-    defer second.deinit();
-
-    const first_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{first.port});
-    defer std.testing.allocator.free(first_arg);
-    const second_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{second.port});
-    defer std.testing.allocator.free(second_arg);
 
     var stdout: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer stdout.deinit();
     var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer stderr.deinit();
 
-    try std.testing.expectEqual(@as(u8, 0), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ first_arg, second_arg, "--tcp", "--server-strategy", "all", "--file", path, "--json", "--timeout", "500" }, &stdout.writer, &stderr.writer));
-    const text = try stdout.toOwnedSlice();
-    defer std.testing.allocator.free(text);
-
-    try std.testing.expect(std.mem.endsWith(u8, text, "}]}]}\n"));
-    try std.testing.expectEqual(@as(u32, 1), first.queries.load(.seq_cst));
-    try std.testing.expectEqual(@as(u32, 1), second.queries.load(.seq_cst));
+    try std.testing.expectError(error.InvalidArguments, qiz.app.run(std.testing.io, std.testing.allocator, &.{ "@192.0.2.1", "@192.0.2.2", "--tcp", "--file", path, "--json", "--timeout", "500" }, &stdout.writer, &stderr.writer));
+    try std.testing.expect(std.mem.find(u8, stderr.written(), "MultipleServersUnsupported") != null);
 }
 
 test "plain query file failure returns nonzero with structured json error entry" {
