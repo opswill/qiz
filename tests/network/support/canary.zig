@@ -435,8 +435,9 @@ pub fn expectBenchJson(expected: BenchJsonExpect, stdout: []const u8) !void {
         if (noerror < expected.min_noerror) return error.TooFewNoerrorResponses;
     }
     if (expected.server_count) |want_servers| {
-        const servers = try requireArray(bench, "servers");
-        if (servers.items.len != want_servers) return error.UnexpectedServerCount;
+        if (want_servers != 1) return error.UnexpectedServerCount;
+        const srv = try requireObject(bench, "server");
+        _ = try requireString(srv, "address");
     }
 }
 

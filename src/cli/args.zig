@@ -41,6 +41,15 @@ fn parseInner(
         failing_value.* = null;
         active_protocol.* = opts.protocol;
         if (i == 0) {
+            if (std.mem.eql(u8, arg, "diff")) {
+                opts.command = .diff;
+                continue;
+            }
+            if (std.mem.eql(u8, arg, "check")) {
+                opts.command = .check;
+                opts.max_queries = 128;
+                continue;
+            }
             if (std.mem.eql(u8, arg, "bench")) {
                 opts.command = .bench;
                 opts.retries = 0;
@@ -232,6 +241,30 @@ fn parseInner(
         }
         if (std.mem.eql(u8, arg, "--no-proxy")) {
             opts.proxy = null;
+            continue;
+        }
+        if (try optionValue(args, &i, "--compare", null, failing_value)) |val| {
+            try parse_values.addDiffCompare(&opts, val);
+            continue;
+        }
+        if (try optionValue(args, &i, "--ttl-tolerance", null, failing_value)) |val| {
+            opts.diff_ttl_tolerance = try std.fmt.parseInt(u32, val, 10);
+            opts.diff_compare.ttl = true;
+            opts.diff_options_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--parent", null, failing_value)) |val| {
+            try parse_values.appendCheckParent(allocator, &opts, val);
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--no-tcp-check")) {
+            opts.check_tcp = false;
+            opts.check_options_set = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--no-edns-check")) {
+            opts.check_edns = false;
+            opts.check_options_set = true;
             continue;
         }
         if (try optionValue(args, &i, "--doh-path", null, failing_value)) |val| {
@@ -498,6 +531,15 @@ fn parseInner(
         return opts;
     }
 
+    if (opts.command == .check) {
+        if (pos_len > 0) opts.setBorrowedName(allocator, positionals[0]);
+        if (pos_len > 1) {
+            failing_token.* = positionals[1];
+            return error.TooManyPositionals;
+        }
+        return opts;
+    }
+
     if (opts.reverse and pos_len > 0) {
         failing_token.* = positionals[0];
         return error.TooManyPositionals;
@@ -539,6 +581,7 @@ fn formatParseDiagnostic(diag: *Diagnostic, err: anyerror, token: []const u8, va
         error.Socks5CredentialTooLong => diag.set("SOCKS5 username/password exceeds 255 bytes in '{s}'", .{subject}),
         error.UnknownProtocol => diag.set("unknown protocol '{s}' (expected udp, tcp, dot, doh, or doq)", .{subject}),
         error.InvalidColor => diag.set("invalid --color value '{s}' (expected auto, always, or never)", .{subject}),
+        error.UnknownDiffCompare => diag.set("unknown --compare value '{s}' (expected answer, authority, additional, flags, ttl, or all)", .{subject}),
         error.UnknownBenchFileMode => diag.set("unknown file mode '{s}' (expected cycle or random)", .{subject}),
         error.UnknownDohMethod => diag.set("unknown DoH method '{s}' (expected post or get)", .{subject}),
         error.UnknownHttpVersion => diag.set("unknown HTTP version '{s}' (expected 1.1, 2, or 3)", .{subject}),

@@ -1,7 +1,7 @@
 // Shared normalized CLI option types for all qiz commands.
 const std = @import("std");
 
-pub const Command = enum { query, verify, trace, bench, rdap };
+pub const Command = enum { query, diff, check, verify, trace, bench, rdap };
 pub const rdap_default_timeout_ms: u32 = 3000;
 pub const Protocol = enum { udp, tcp, dot, doh, doq };
 pub const OutputMode = enum { human, short, json };
@@ -10,6 +10,14 @@ pub const DohMethod = enum { post, get };
 pub const HttpVersion = enum { http1, http2, http3 };
 pub const AddressFamily = enum { any, ipv4, ipv6 };
 pub const BenchFileMode = enum { cycle, random };
+
+pub const DiffCompare = struct {
+    answer: bool = true,
+    authority: bool = false,
+    additional: bool = false,
+    flags: bool = false,
+    ttl: bool = false,
+};
 
 pub const RawEdnsOption = struct {
     code: u16,
@@ -30,6 +38,10 @@ pub const Server = struct {
     protocol_hint: ?Protocol = null,
     doh_path: []const u8 = "/dns-query",
     owned_host: bool = false,
+
+    pub fn effectiveProtocol(self: Server, default_protocol: Protocol) Protocol {
+        return self.protocol_hint orelse default_protocol;
+    }
 };
 
 pub const Proxy = struct {
@@ -134,6 +146,14 @@ pub const Options = struct {
     verify_time: ?[]const u8 = null,
     verify_iterative: bool = false,
     verify_options_set: bool = false,
+    diff_compare: DiffCompare = .{},
+    diff_compare_set: bool = false,
+    diff_ttl_tolerance: ?u32 = null,
+    diff_options_set: bool = false,
+    check_parents: std.ArrayList(Server) = .empty,
+    check_tcp: bool = true,
+    check_edns: bool = true,
+    check_options_set: bool = false,
     help: bool = false,
     version: bool = false,
 
@@ -164,10 +184,14 @@ pub const Options = struct {
         for (self.trace_roots.items) |server| {
             if (server.owned_host) allocator.free(server.host);
         }
+        for (self.check_parents.items) |server| {
+            if (server.owned_host) allocator.free(server.host);
+        }
         for (self.doh_headers.items) |hdr| allocator.free(hdr.lower_name);
         for (self.raw_edns_options.items) |opt| allocator.free(opt.data);
         self.servers.deinit(allocator);
         self.trace_roots.deinit(allocator);
+        self.check_parents.deinit(allocator);
         self.verify_trust_anchors.deinit(allocator);
         self.verify_trust_anchor_files.deinit(allocator);
         self.doh_headers.deinit(allocator);

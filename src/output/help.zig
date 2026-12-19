@@ -12,6 +12,8 @@ pub fn printStyled(w: *std.Io.Writer, command: Command, color_enabled: bool) !vo
     const s = Style.init(color_enabled);
     const text = switch (command) {
         .query => query_help,
+        .diff => diff_help,
+        .check => check_help,
         .verify => verify_help,
         .trace => trace_help,
         .rdap => whois_help,
@@ -102,6 +104,8 @@ const query_help =
     \\Query DNS using the system resolver unless a server is supplied.
     \\
     \\Other commands:
+    \\  qiz diff -h                           Compare DNS responses across servers
+    \\  qiz check -h                          Check zone delegation and authoritative NS health
     \\  qiz verify -h                         Local DNSSEC chain validation
     \\  qiz trace -h                          Iterative DNS trace
     \\  qiz whois -h                          RDAP Whois lookup
@@ -168,10 +172,88 @@ const query_help =
     \\  -h, --help                            Show query help
     \\  -V, --version                         Show version
     \\
-    \\Not supported: --trust-anchor, --trust-anchor-file, --no-default-anchors,
-    \\  --verify-time, --max-queries, --iterative, --root, --follow-cname, --rdap-base,
-    \\  and benchmark options: --count, --duration, --concurrency, --rate, --connections,
-    \\  --warmup, --file-mode, --shuffle, --seed, --random-label, --progress, --jsonl, --fail.
+    \\Not supported: --compare, --ttl-tolerance, --parent, --no-tcp-check, --no-edns-check,
+    \\  --trust-anchor, --trust-anchor-file, --no-default-anchors, --verify-time,
+    \\  --max-queries, --iterative, --root, --follow-cname, --rdap-base, and benchmark
+    \\  options: --count, --duration, --concurrency, --rate, --connections, --warmup,
+    \\  --file-mode, --shuffle, --seed, --random-label, --progress, --jsonl, --fail.
+    \\
+;
+
+const diff_help =
+    \\Usage:
+    \\  qiz diff @server1 @server2 [@server3...] <name> [type] [class] [options]
+    \\  qiz diff @server1 @server2 [@server3...] -r <ip> [options]
+    \\
+    \\Query two or more DNS servers concurrently and compare their responses.
+    \\By default compares RCODE and normalized Answer RRsets (ignoring TTL and order).
+    \\Servers may mix protocols via URI schemes (e.g. @1.1.1.1 @https://dns.google/dns-query).
+    \\
+    \\Comparison:
+    \\  @server, --server <server>            DNS server; repeatable (at least 2 required)
+    \\  --compare <section>                   answer, authority, additional, flags, ttl, or all
+    \\                                        Repeatable or comma-separated; default answer
+    \\  --ttl-tolerance <seconds>             Maximum allowed TTL spread (implies ttl comparison)
+    \\
+    \\Target, transport, DNS, EDNS, and runtime:
+    \\  -p/--port, -t/--type <type> (single), --class <class>, -r/--reverse <ip>, --idn/--no-idn
+    \\  -P/--protocol <udp|tcp|dot|doh|doq>, --udp/--tcp/--dot/--doh/--doq, --tcp-fallback
+    \\  -4/--ipv4, -6/--ipv6, --bind, --proxy/--no-proxy, -T/--timeout <ms|duration>, --retries
+    \\  --tls-server-name, --tls-ca-file, --insecure, --doh-*, --http*
+    \\  --rd/--cd/--ad, --dnssec/--no-dnssec, --edns/--no-edns, --bufsize, --edns-option
+    \\  --ecs, --cookie, --nsid, --padding
+    \\  Run qiz -h for transport, TLS, DoH, DNS flags, and EDNS argument details.
+    \\
+    \\Output:
+    \\  -j, --json                            Structured comparison report in JSON
+    \\  --color <auto|always|never>           Terminal color, default auto (respects NO_COLOR)
+    \\  -v, --verbose                         Show all sections, resolved IPs, and flags
+    \\  -h, --help                            Show diff help
+    \\
+    \\Exit codes:
+    \\  0  All servers responded and matched under the selected comparison rules
+    \\  1  Responses differed or one or more servers failed
+    \\  2  Invalid arguments
+    \\
+    \\Not supported: --file, multiple --type values, --short/--no-short, -V/--version,
+    \\  --root, --parent, --no-tcp-check, --no-edns-check, --follow-cname, --max-queries,
+    \\  verify, whois, and bench options.
+    \\
+;
+
+const check_help =
+    \\Usage:
+    \\  qiz check <zone> [options]
+    \\
+    \\Check zone delegation consistency and authoritative nameserver health.
+    \\Discovers parent delegation (NS + glue) and probes every NS IP for reachability,
+    \\AA=1 authority, Parent/Child NS match, glue match, SOA serial agreement, TCP, and EDNS.
+    \\
+    \\Delegation check:
+    \\  -R, --root <server>                   Custom starting root (<ip|host>[:port]); repeatable
+    \\  --parent <server>                     Direct parent server (<ip|host>[:port]); repeatable
+    \\  --max-queries <n>                     Maximum DNS requests, including retries, default 128
+    \\  --no-tcp-check                        Skip TCP SOA connectivity check
+    \\  --no-edns-check                       Skip EDNS0 compatibility check
+    \\
+    \\Network and runtime:
+    \\  -4/--ipv4, -6/--ipv6, --bind, --proxy/--no-proxy, --idn/--no-idn
+    \\  -T/--timeout <ms|duration>, --retries <n>
+    \\
+    \\Output:
+    \\  -j, --json                            Structured health report in JSON
+    \\  --color <auto|always|never>           Terminal color, default auto (respects NO_COLOR)
+    \\  -v, --verbose                         Show query counts and per-probe timing details
+    \\  -h, --help                            Show check help
+    \\
+    \\Exit codes:
+    \\  0  PASS or WARN (no FAIL checks)
+    \\  1  One or more FAIL checks or runtime error
+    \\  2  Invalid arguments
+    \\
+    \\Not supported: @server/--server, --port, -t/--type, --class, -r/--reverse, --file,
+    \\  --short/--no-short, -V/--version, --protocol, TLS/DoH, DNS flags, EDNS overrides,
+    \\  diff, trace, verify, whois, and bench options.
     \\
 ;
 
