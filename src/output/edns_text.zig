@@ -36,6 +36,36 @@ pub fn printDefaultStyled(w: *std.Io.Writer, s: Style, response_edns: ?dns.edns.
                 try w.writeByte(' ');
                 try printNsidValue(w, opt.data);
             },
+            .DAU => {
+                try w.writeAll(", ");
+                try s.write(w, .label, "DAU:");
+                try w.writeByte(' ');
+                try printByteList(w, opt.data);
+            },
+            .DHU => {
+                try w.writeAll(", ");
+                try s.write(w, .label, "DHU:");
+                try w.writeByte(' ');
+                try printByteList(w, opt.data);
+            },
+            .N3U => {
+                try w.writeAll(", ");
+                try s.write(w, .label, "N3U:");
+                try w.writeByte(' ');
+                try printByteList(w, opt.data);
+            },
+            .TCP_KEEPALIVE => {
+                try w.writeAll(", ");
+                try s.write(w, .label, "KEEPALIVE:");
+                try w.writeByte(' ');
+                try printKeepaliveValue(w, opt.data);
+            },
+            .REPORT_CHANNEL => {
+                try w.writeAll(", ");
+                try s.write(w, .label, "REPORT-CHANNEL:");
+                try w.writeByte(' ');
+                try printReportChannelValue(w, opt.data);
+            },
             .EXTENDED_DNS_ERROR => {
                 try w.writeAll(", ");
                 try s.begin(w, .warn);
@@ -151,6 +181,36 @@ fn printOptions(w: *std.Io.Writer, s: Style, edns: *const dns.edns.EdnsOpt) !voi
                 try printNsidValue(w, opt.data);
                 try w.writeByte('\n');
             },
+            .DAU => {
+                try s.write(w, .label, "DAU:");
+                try w.writeByte(' ');
+                try printByteList(w, opt.data);
+                try w.writeByte('\n');
+            },
+            .DHU => {
+                try s.write(w, .label, "DHU:");
+                try w.writeByte(' ');
+                try printByteList(w, opt.data);
+                try w.writeByte('\n');
+            },
+            .N3U => {
+                try s.write(w, .label, "N3U:");
+                try w.writeByte(' ');
+                try printByteList(w, opt.data);
+                try w.writeByte('\n');
+            },
+            .TCP_KEEPALIVE => {
+                try s.write(w, .label, "KEEPALIVE:");
+                try w.writeByte(' ');
+                try printKeepaliveValue(w, opt.data);
+                try w.writeByte('\n');
+            },
+            .REPORT_CHANNEL => {
+                try s.write(w, .label, "REPORT-CHANNEL:");
+                try w.writeByte(' ');
+                try printReportChannelValue(w, opt.data);
+                try w.writeByte('\n');
+            },
             .EXTENDED_DNS_ERROR => {
                 try s.write(w, .warn, "EDE:");
                 try w.writeByte(' ');
@@ -210,6 +270,45 @@ fn printNsidValue(w: *std.Io.Writer, data: []const u8) !void {
     try w.writeAll("hex=");
     try dns_text.writeHex(w, data);
     if (dns_text.isPrintable(data)) try w.print(" text=\"{s}\"", .{data});
+}
+
+fn printByteList(w: *std.Io.Writer, data: []const u8) !void {
+    if (data.len == 0) {
+        try w.writeAll("(empty)");
+        return;
+    }
+    for (data, 0..) |b, i| {
+        if (i != 0) try w.writeByte(',');
+        try w.print("{d}", .{b});
+    }
+}
+
+fn printKeepaliveValue(w: *std.Io.Writer, data: []const u8) !void {
+    if (data.len == 0) {
+        try w.writeAll("requested");
+        return;
+    }
+    if (data.len != 2) {
+        try dns_text.writeHex(w, data);
+        return;
+    }
+    const tenths = std.mem.readInt(u16, data[0..2], .big);
+    try w.print("{d}.{d}s", .{ tenths / 10, tenths % 10 });
+}
+
+fn printReportChannelValue(w: *std.Io.Writer, data: []const u8) !void {
+    var pos: usize = 0;
+    var buf: [255]u8 = undefined;
+    const agent = dns.reconstructNameInto(data, &pos, &buf) catch {
+        try dns_text.writeHex(w, data);
+        return;
+    };
+    if (pos != data.len) {
+        try dns_text.writeHex(w, data);
+        return;
+    }
+    try w.writeAll(agent);
+    if (!std.mem.endsWith(u8, agent, ".")) try w.writeByte('.');
 }
 
 fn printEdeValue(w: *std.Io.Writer, data: []const u8) !void {

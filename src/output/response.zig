@@ -98,7 +98,7 @@ pub fn printResponseWithDiagnostics(
 ) !void {
     const header = try dns.parseHeader(packet);
     if (opts.output == .json) {
-        return json_output.printDocument(w, allocator, opts, protocol, server_index, packet, header, elapsed_ms, retries, http_version);
+        return json_output.printDocument(w, allocator, opts, protocol, server_index, packet, header, elapsed_ms, retries, http_version, resolved_ip, diagnostics);
     }
 
     if (opts.output == .short) {
@@ -232,10 +232,12 @@ pub fn printJsonValue(
     elapsed_ms: u64,
     retries: u16,
     http_version: HttpVersion,
+    resolved_ip: ?[]const u8,
+    diagnostics: ?*const diag_types.QueryDiagnostics,
 ) !void {
     _ = query_packet;
     const header = try dns.parseHeader(packet);
-    try json_output.printValue(w, allocator, opts, protocol, server_index, packet, header, elapsed_ms, retries, http_version);
+    try json_output.printValue(w, allocator, opts, protocol, server_index, packet, header, elapsed_ms, retries, http_version, resolved_ip, diagnostics);
 }
 
 pub fn printJsonErrorValue(

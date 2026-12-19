@@ -14,8 +14,11 @@ pub fn print(w: *std.Io.Writer, allocator: std.mem.Allocator, opts: *const Optio
         15 => try printMx(w, allocator, opts, packet, rdata),
         6 => try printSoa(w, allocator, opts, packet, rdata),
         16, 99 => try printTxt(w, rdata),
+        17 => try printRp(w, allocator, opts, packet, rdata),
+        29 => try printLoc(w, rdata),
         33 => try printSrv(w, allocator, opts, packet, rdata),
         35 => try printNaptr(w, allocator, opts, packet, rdata),
+        37 => try printCert(w, rdata),
         43, 59 => try printDsLike(w, rdata),
         44 => try printSshfp(w, rdata),
         46 => try printRrsig(w, allocator, opts, packet, rdata),
@@ -24,6 +27,9 @@ pub fn print(w: *std.Io.Writer, allocator: std.mem.Allocator, opts: *const Optio
         50 => try printNsec3(w, rdata),
         51 => try printNsec3Param(w, rdata),
         52, 53 => try printTlsa(w, rdata),
+        61 => try printOpenpgpkey(w, rdata),
+        62 => try printCsync(w, rdata),
+        63 => try printZonemd(w, rdata),
         64, 65 => try printSvcb(w, allocator, opts, packet, rdata),
         257 => try printCaa(w, rdata),
         256 => try printUri(w, rdata),
@@ -240,6 +246,108 @@ fn printNaptr(w: *std.Io.Writer, allocator: std.mem.Allocator, opts: *const Opti
     try writeQuotedString(w, regexp);
     try w.writeByte(' ');
     try dns_text.writeName(w, allocator, opts, replacement);
+    try w.writeByte('\n');
+}
+
+fn printRp(w: *std.Io.Writer, allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, rdata: []const u8) !void {
+    const off = rdataOffset(packet, rdata) orelse return hexRdata(w, rdata);
+    var pos: usize = off;
+    var mbox_buf: [255]u8 = undefined;
+    var txt_buf: [255]u8 = undefined;
+    const mbox = dns.reconstructNameInto(packet, &pos, &mbox_buf) catch return hexRdata(w, rdata);
+    const txt = dns.reconstructNameInto(packet, &pos, &txt_buf) catch return hexRdata(w, rdata);
+    if (pos != off + rdata.len) return hexRdata(w, rdata);
+    try dns_text.writeName(w, allocator, opts, mbox);
+    try w.writeByte(' ');
+    try dns_text.writeName(w, allocator, opts, txt);
+    try w.writeByte('\n');
+}
+
+fn decodeLocSizeCm(encoded: u8) ?u64 {
+    const mantissa: u64 = encoded >> 4;
+    const exp: u8 = encoded & 0x0f;
+    if (mantissa > 9 or exp > 9) return null;
+    var val: u64 = mantissa;
+    for (0..exp) |_| val *= 10;
+    return val;
+}
+
+fn writeLocMeters(w: *std.Io.Writer, cm: u64) !void {
+    try w.print("{d}.{d:0>2}m", .{ cm / 100, cm % 100 });
+}
+
+fn writeLocAngle(w: *std.Io.Writer, raw: u32, pos_hemi: u8, neg_hemi: u8) !void {
+    const origin: u32 = 0x8000_0000;
+    const hemi = if (raw >= origin) pos_hemi else neg_hemi;
+    const delta: u32 = if (raw >= origin) raw - origin else origin - raw;
+    const deg = delta / 3_600_000;
+    const rem1 = delta % 3_600_000;
+    const min = rem1 / 60_000;
+    const rem2 = rem1 % 60_000;
+    const sec = rem2 / 1000;
+    const msec = rem2 % 1000;
+    try w.print("{d} {d} {d}.{d:0>3} {c}", .{ deg, min, sec, msec, hemi });
+}
+
+fn printLoc(w: *std.Io.Writer, rdata: []const u8) !void {
+    if (rdata.len != 16 or rdata[0] != 0) return hexRdata(w, rdata);
+    const size_cm = decodeLocSizeCm(rdata[1]) orelse return hexRdata(w, rdata);
+    const hp_cm = decodeLocSizeCm(rdata[2]) orelse return hexRdata(w, rdata);
+    const vp_cm = decodeLocSizeCm(rdata[3]) orelse return hexRdata(w, rdata);
+    const lat = std.mem.readInt(u32, rdata[4..8], .big);
+    const lon = std.mem.readInt(u32, rdata[8..12], .big);
+    const alt_raw = std.mem.readInt(u32, rdata[12..16], .big);
+    const alt_cm: i64 = @as(i64, alt_raw) - 10_000_000;
+    try writeLocAngle(w, lat, 'N', 'S');
+    try w.writeByte(' ');
+    try writeLocAngle(w, lon, 'E', 'W');
+    try w.writeByte(' ');
+    if (alt_cm < 0) try w.writeByte('-');
+    try writeLocMeters(w, @abs(alt_cm));
+    try w.writeByte(' ');
+    try writeLocMeters(w, size_cm);
+    try w.writeByte(' ');
+    try writeLocMeters(w, hp_cm);
+    try w.writeByte(' ');
+    try writeLocMeters(w, vp_cm);
+    try w.writeByte('\n');
+}
+
+fn printCert(w: *std.Io.Writer, rdata: []const u8) !void {
+    if (rdata.len < 5) return hexRdata(w, rdata);
+    const cert_type = std.mem.readInt(u16, rdata[0..2], .big);
+    const key_tag = std.mem.readInt(u16, rdata[2..4], .big);
+    const algorithm = rdata[4];
+    try w.print("{d} {d} {d}", .{ cert_type, key_tag, algorithm });
+    if (rdata.len > 5) {
+        try w.writeByte(' ');
+        try writeBase64(w, rdata[5..]);
+    }
+    try w.writeByte('\n');
+}
+
+fn printOpenpgpkey(w: *std.Io.Writer, rdata: []const u8) !void {
+    if (rdata.len == 0) return hexRdata(w, rdata);
+    try writeBase64(w, rdata);
+    try w.writeByte('\n');
+}
+
+fn printCsync(w: *std.Io.Writer, rdata: []const u8) !void {
+    if (rdata.len < 6 or !isValidTypeBitmaps(rdata[6..])) return hexRdata(w, rdata);
+    const serial = std.mem.readInt(u32, rdata[0..4], .big);
+    const flags = std.mem.readInt(u16, rdata[4..6], .big);
+    try w.print("{d} {d}", .{ serial, flags });
+    try printTypeBitmaps(w, rdata[6..]);
+    try w.writeByte('\n');
+}
+
+fn printZonemd(w: *std.Io.Writer, rdata: []const u8) !void {
+    if (rdata.len < 6) return hexRdata(w, rdata);
+    const serial = std.mem.readInt(u32, rdata[0..4], .big);
+    const scheme = rdata[4];
+    const hash_alg = rdata[5];
+    try w.print("{d} {d} {d} ", .{ serial, scheme, hash_alg });
+    try dns_text.writeHex(w, rdata[6..]);
     try w.writeByte('\n');
 }
 

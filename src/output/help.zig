@@ -111,10 +111,10 @@ const query_help =
     \\Target:
     \\  @server, --server <server>            DNS server; repeatable
     \\  -p, --port <n>                        Override server port
-    \\  -t, --type <type>                     Query type, default A
+    \\  -t, --type <type>                     Query type, default A; repeatable or comma-separated
     \\  --class <class>                       Query class, default IN
     \\  -r, --reverse <ip>                    Reverse PTR lookup
-    \\  -f, --file <path>                     Query file; excludes name/type/class
+    \\  -f, --file <path>                     Query file or '-' for stdin; excludes name/type/class
     \\  --idn, --no-idn                       Toggle Punycode conversion, default on
     \\  --server-strategy <first|all|race>    Multi-server behavior, default first
     \\
@@ -152,7 +152,7 @@ const query_help =
     \\  --edns, --no-edns                     Toggle EDNS, default on
     \\  --bufsize <n>                         UDP payload size, default 1232
     \\  --edns-option <code[:hex]>            Raw EDNS option; repeatable
-    \\  --ecs <cidr>, --no-ecs                Client Subnet
+    \\  --ecs <cidr|ip|0>, --no-ecs           Client Subnet (IP defaults to /24 or /56; 0 = 0.0.0.0/0)
     \\  --cookie[=hex], --no-cookie           DNS Cookie
     \\  --nsid, --no-nsid                     NSID
     \\  --padding <n>, --no-padding           Padding
@@ -161,7 +161,7 @@ const query_help =
     \\  -s, --short, --no-short               Answer RDATA only
     \\  -j, --json                            JSON document
     \\  --color <auto|always|never>           Terminal color, default auto (respects NO_COLOR)
-    \\  -v, --verbose                         Detailed human diagnostics
+    \\  -v, --verbose                         Detailed human diagnostics (with --json, adds diagnostics object)
     \\
     \\Runtime:
     \\  -T, --timeout <ms|duration>           Network timeout, default 5000ms; excludes host lookup
@@ -170,7 +170,7 @@ const query_help =
     \\  -V, --version                         Show version
     \\
     \\Not supported: --trust-anchor, --trust-anchor-file, --no-default-anchors,
-    \\  --verify-time, --max-queries, --iterative, --root, --rdap-base,
+    \\  --verify-time, --max-queries, --iterative, --root, --follow-cname, --rdap-base,
     \\  and benchmark options: --count, --duration, --concurrency, --rate, --connections,
     \\  --warmup, --file-mode, --shuffle, --seed, --random-label, --progress, --jsonl, --fail.
     \\
@@ -216,7 +216,7 @@ const verify_help =
     \\  2  Invalid arguments or trust anchor configuration
     \\
     \\Not supported: --short/--no-short, -V/--version, --no-edns, --rd/--no-rd, --cd/--no-cd,
-    \\  --ad/--no-ad, --dnssec/--no-dnssec, --file, --server-strategy all/race, whois, and bench options.
+    \\  --ad/--no-ad, --dnssec/--no-dnssec, --file, --follow-cname, --server-strategy all/race, whois, and bench options.
     \\
 ;
 
@@ -231,6 +231,7 @@ const trace_help =
     \\
     \\Trace:
     \\  -R, --root <server>                   Custom root (<ip|host>[:port]); repeatable
+    \\  --follow-cname                        Restart iterative trace on cross-zone CNAME targets
     \\  --max-queries <n>                     Query limit, default 64
     \\  -P, --protocol <udp|tcp>              Select transport (UDP or TCP only)
     \\  --udp                                 UDP, default
@@ -293,11 +294,11 @@ const bench_help =
     \\Benchmark DNS queries; retries default to 0.
     \\
     \\Workload:
-    \\  -t, --type <type>                     Query type, default A; repeatable
+    \\  -t, --type <type>                     Query type, default A; repeatable or comma-separated
     \\                                        With --file, supplies types for untyped lines
     \\                                        Typed file lines conflict with --type
     \\  --class <class>                       Query class, default IN; not with --file
-    \\  -f, --file <path>                     Query file; excludes name/class
+    \\  -f, --file <path>                     Query file or '-' for stdin; excludes name/class
     \\  --file-mode <cycle|random>            File selection, default cycle
     \\  --shuffle                             Shuffle file once
     \\  --seed <n>                            Reproducible random seed

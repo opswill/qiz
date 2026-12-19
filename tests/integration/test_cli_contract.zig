@@ -332,4 +332,38 @@ test "qiz --color controls ANSI output for help, query, short, json, and errors"
     const parsed = try std.json.parseFromSlice(std.json.Value, a, q_json.stdout, .{});
     defer parsed.deinit();
     try std.testing.expect(parsed.value == .object);
+
+    // Multi-type query returns responses array in JSON.
+    const q_multi = try runQiz(&.{ server_arg, "example.com", "-t", "A,AAAA", "--json", "--timeout=2000", "--retries=0" });
+    defer freeResult(q_multi);
+    try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, q_multi.term);
+    const multi_parsed = try std.json.parseFromSlice(std.json.Value, a, q_multi.stdout, .{});
+    defer multi_parsed.deinit();
+    const responses = multi_parsed.value.object.get("responses").?.array.items;
+    try std.testing.expectEqual(@as(usize, 2), responses.len);
+    try std.testing.expectEqualStrings("A", responses[0].object.get("query").?.object.get("type").?.string);
+    try std.testing.expectEqualStrings("AAAA", responses[1].object.get("query").?.object.get("type").?.string);
+
+    // --file - reads queries from stdin.
+    const argv = [_][]const u8{ paths.binary, server_arg, "--file", "-", "--short", "--timeout=2000", "--retries=0" };
+    var child = try std.process.spawn(io, .{
+        .argv = &argv,
+        .stdin = .pipe,
+        .stdout = .pipe,
+        .stderr = .pipe,
+    });
+    var stdin_buf: [64]u8 = undefined;
+    var stdin_writer = child.stdin.?.writer(io, &stdin_buf);
+    try stdin_writer.interface.writeAll("example.com A\n");
+    try stdin_writer.interface.flush();
+    child.stdin.?.close(io);
+    child.stdin = null;
+
+    var out_buf: [1024]u8 = undefined;
+    var stdout_reader = child.stdout.?.reader(io, &out_buf);
+    const stdin_stdout = try stdout_reader.interface.allocRemaining(a, .limited(64 * 1024));
+    defer a.free(stdin_stdout);
+    const stdin_term = try child.wait(io);
+    try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, stdin_term);
+    try std.testing.expectEqualStrings("198.51.100.77\n", stdin_stdout);
 }

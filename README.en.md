@@ -83,7 +83,7 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 `type` defaults to `A (1)` and `class` defaults to `IN (1)`. Names are case-insensitive; types accept `TYPE<n>` or decimal numbers, and classes accept `CLASS<n>` or decimal numbers, with `n` in `0–65535`. For example, `-t HTTPS`, `-t TYPE65`, and `-t 65` are equivalent, as are `--class IN`, `--class CLASS1`, and `--class 1`.
 
 <details>
-<summary>Show all 34 built-in type names and numeric codes</summary>
+<summary>Show all 36 built-in type names and numeric codes</summary>
 
 Sorted by TYPE code. This table lists every type name qiz parses directly, not every registered DNS type.
 
@@ -97,6 +97,7 @@ Sorted by TYPE code. This table lists every type name qiz parses directly, not e
 | `HINFO` | 13 |
 | `MX` | 15 |
 | `TXT` | 16 |
+| `RP` | 17 |
 | `AAAA` | 28 |
 | `LOC` | 29 |
 | `SRV` | 33 |
@@ -116,6 +117,7 @@ Sorted by TYPE code. This table lists every type name qiz parses directly, not e
 | `CDS` | 59 |
 | `CDNSKEY` | 60 |
 | `OPENPGPKEY` | 61 |
+| `CSYNC` | 62 |
 | `ZONEMD` | 63 |
 | `SVCB` | 64 |
 | `HTTPS` | 65 |
@@ -147,10 +149,10 @@ Class names that are not built in require `CLASS<n>` or a number. For example, s
 |---|---|
 | `@server`, `--server <server>` | DNS server (`@host`, `@host:port`, `@[::1]:53`, or URI); repeatable |
 | `-p, --port <port>` | Override server port |
-| `-t, --type <type>` | Query type, default `A` (repeatable in `bench`) |
+| `-t, --type <type>` | Query type, default `A` (repeatable or comma-separated in `query` and `bench`, e.g. `-t A,AAAA`) |
 | `--class <class>` | Query class, default `IN` |
 | `-r, --reverse <ip>` | Reverse PTR lookup (IPv4 or IPv6) |
-| `-f, --file <path>` | Batch query file with `name [type] [class]` per line (`#` comments supported; 1 MiB limit) |
+| `-f, --file <path>` | Batch query file (or `-` for stdin) with `name [type] [class]` per line (`#` comments supported; 1 MiB limit) |
 | `--idn`, `--no-idn` | Toggle Punycode conversion for Unicode labels (enabled by default; does not run full IDNA2008 validation) |
 | `-h, --help` | Show help |
 | `-V, --version` | Show version (top-level `qiz` only) |
@@ -228,7 +230,7 @@ EDNS is enabled by default with a `1232`-byte UDP payload size. `BADVERS`/`FORME
 | `--edns`, `--no-edns` | Enable or disable EDNS |
 | `--bufsize <n>` | EDNS UDP payload size, default `1232` |
 | `--edns-option <code[:hex]>` | Add raw EDNS option; repeatable |
-| `--ecs <cidr\|0>`, `--no-ecs` | Send or disable EDNS Client Subnet (`0` sends opt-out) |
+| `--ecs <cidr\|ip\|0>`, `--no-ecs` | Send or disable EDNS Client Subnet (bare IPs default to `/24` or `/56`; `0` sends opt-out) |
 | `--cookie[=hex]`, `--no-cookie` | Send or disable DNS Cookie (auto-generated when value is omitted; pass explicit value as `--cookie=<hex>`) |
 | `--nsid`, `--no-nsid` | Request or disable NSID |
 | `--padding <n>`, `--no-padding` | Add or disable fixed-length EDNS padding |
@@ -240,8 +242,8 @@ EDNS is enabled by default with a `1232`-byte UDP payload size. `BADVERS`/`FORME
 
 | Option | Description |
 |---|---|
-| `-s, --short`, `--no-short` | Print answer RDATA only (mutually exclusive with `--json`; never colorized) |
-| `-j, --json` | Emit a JSON document (with `--server-strategy all` or `--file`, failed entries include an `error` field and the command exits non-zero; never colorized) |
+| `-s, --short`, `--no-short` | Print answer RDATA only (mutually exclusive with `--json` and `--verbose`; never colorized) |
+| `-j, --json` | Emit a JSON document (includes `resolved_ip`; with `-v/--verbose`, includes `diagnostics`; multi-type, `--server-strategy all`, and `--file` emit a `responses` array; never colorized) |
 | `--color <auto\|always\|never>` | Control ANSI terminal color across all commands (default `auto`: checks TTY independently per stream, respects non-empty `NO_COLOR` and `TERM=dumb`) |
 | `-v, --verbose` | Append header, full sections, EDNS, TLS/DoH diagnostics, and wire hex to human output |
 | `-T, --timeout <ms\|duration>` | Per-query network timeout in ms or `<n>[ms\|s\|m\|h]`, default `5000ms` (excludes system hostname lookup) |
@@ -299,7 +301,7 @@ qiz trace -r 1.1.1.1 --verbose
 ```
 
 - `--max-queries <n>` defaults to `64`; supports `--json` (structured per-hop delegation chain), CD/AD, EDNS, `-4/-6`, `--bind`, `--proxy`, `--timeout`, `--retries`, and `-v`.
-- Falls back to the system resolver when NS glue is unavailable (noted in output); fails over to the next NS on timeout or `FORMERR`/`SERVFAIL`/`NOTIMP`/`REFUSED`; does not follow cross-zone CNAME chains by default.
+- Falls back to the system resolver when NS glue is unavailable (noted in output); fails over to the next NS on timeout or `FORMERR`/`SERVFAIL`/`NOTIMP`/`REFUSED`; does not follow cross-zone CNAME chains by default (pass `--follow-cname` to restart iterative trace across zones with loop detection).
 - Exits `0` only on an authoritative `NOERROR` or authoritative `NXDOMAIN` response; exits non-zero otherwise.
 - Rejects `@server`/`--server`, `--port`, `--file`, `--short`, DoT/DoH/DoQ, and RD/DO overrides.
 
@@ -338,7 +340,7 @@ qiz bench @quic://dns.adguard-dns.com example.com A --connections 4 --concurrenc
 | `--rate <qps>` | Global dispatch rate limit |
 | `--connections <n>` | Connection/session pool size per server/protocol (not supported with UDP + `--proxy`) |
 | `--warmup <n\|duration>` | Warmup count or duration excluded from statistics |
-| `-f, --file <path>` | Query dataset file (1 MiB limit; excludes positional `name` and `--class`; repeatable `--type` supplies types for untyped lines) |
+| `-f, --file <path>` | Query dataset file or `-` for stdin (1 MiB limit; excludes positional `name` and `--class`; repeatable or comma-separated `--type` supplies types for untyped lines) |
 | `--file-mode <cycle\|random>` | File traversal mode, default `cycle` |
 | `--shuffle` / `--seed <n>` | Shuffle dataset on startup / reproducible RNG seed |
 | `--random-label <len>` | Prepend a random leftmost label per query (max 63) |

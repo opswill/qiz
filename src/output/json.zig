@@ -6,6 +6,7 @@ const rr_text = @import("rr_text.zig");
 const HttpVersion = @import("../options.zig").HttpVersion;
 const Options = @import("../options.zig").Options;
 const Protocol = @import("../options.zig").Protocol;
+const diag_types = @import("../query_diagnostics.zig");
 
 pub fn printDocument(
     w: *std.Io.Writer,
@@ -18,9 +19,11 @@ pub fn printDocument(
     elapsed_ms: u64,
     retries: u16,
     http_version: HttpVersion,
+    resolved_ip: ?[]const u8,
+    diagnostics: ?*const diag_types.QueryDiagnostics,
 ) !void {
     try w.writeByte('{');
-    try printFields(w, allocator, opts, protocol, server_index, packet, header, elapsed_ms, retries, http_version);
+    try printFields(w, allocator, opts, protocol, server_index, packet, header, elapsed_ms, retries, http_version, resolved_ip, diagnostics);
     try w.writeAll("}\n");
 }
 
@@ -35,9 +38,11 @@ pub fn printValue(
     elapsed_ms: u64,
     retries: u16,
     http_version: HttpVersion,
+    resolved_ip: ?[]const u8,
+    diagnostics: ?*const diag_types.QueryDiagnostics,
 ) !void {
     try w.writeByte('{');
-    try printFields(w, allocator, opts, protocol, server_index, packet, header, elapsed_ms, retries, http_version);
+    try printFields(w, allocator, opts, protocol, server_index, packet, header, elapsed_ms, retries, http_version, resolved_ip, diagnostics);
     try w.writeByte('}');
 }
 
@@ -93,6 +98,8 @@ fn printFields(
     elapsed_ms: u64,
     retries: u16,
     http_version: HttpVersion,
+    resolved_ip: ?[]const u8,
+    diagnostics: ?*const diag_types.QueryDiagnostics,
 ) !void {
     const server = opts.servers.items[server_index];
     const response_edns = try dns.edns.parseEdnsFromPacket(packet, allocator);
@@ -130,6 +137,10 @@ fn printFields(
     try w.writeAll("},\"server\":{\"address\":");
     try dns_text.writeJsonString(w, server.host);
     try w.print(",\"port\":{d},\"protocol\":\"{s}\"", .{ server.port, @tagName(protocol) });
+    if (resolved_ip) |ip| {
+        try w.writeAll(",\"resolved_ip\":");
+        try dns_text.writeJsonString(w, ip);
+    }
     if (opts.proxy) |proxy| {
         try w.writeAll(",\"proxy\":{\"scheme\":\"socks5\",\"address\":");
         try dns_text.writeJsonString(w, proxy.host);
@@ -159,6 +170,71 @@ fn printFields(
         retries,
     });
     if (response_edns) |edns| try printEdns(w, &edns);
+    if (opts.verbose) {
+        if (diagnostics) |diag| try printDiagnostics(w, diag);
+    }
+}
+
+fn printDiagnostics(w: *std.Io.Writer, diag: *const diag_types.QueryDiagnostics) !void {
+    const has_timing = diag.timing.connect_ms != null or diag.timing.tls_ms != null or diag.timing.query_ms != null;
+    if (!has_timing and diag.tls == null and diag.http == null) return;
+    try w.writeAll(",\"diagnostics\":{");
+    var first = true;
+    if (has_timing) {
+        first = false;
+        try w.writeAll("\"timing\":{");
+        var t_first = true;
+        if (diag.timing.connect_ms) |ms| {
+            try w.print("\"connect_ms\":{d}", .{ms});
+            t_first = false;
+        }
+        if (diag.timing.tls_ms) |ms| {
+            if (!t_first) try w.writeByte(',');
+            try w.print("\"tls_ms\":{d}", .{ms});
+            t_first = false;
+        }
+        if (diag.timing.query_ms) |ms| {
+            if (!t_first) try w.writeByte(',');
+            try w.print("\"query_ms\":{d}", .{ms});
+        }
+        try w.writeByte('}');
+    }
+    if (diag.tls) |*tls_info| {
+        if (!first) try w.writeByte(',');
+        first = false;
+        try w.writeAll("\"tls\":{");
+        var f = true;
+        try writeOptionalJsonField(w, &f, "version", tls_info.version);
+        try writeOptionalJsonField(w, &f, "cipher", tls_info.cipher);
+        try writeOptionalJsonField(w, &f, "alpn", tls_info.alpn);
+        try writeOptionalJsonField(w, &f, "cert_subject", tls_info.cert_subject);
+        try writeOptionalJsonField(w, &f, "cert_issuer", tls_info.cert_issuer);
+        try writeOptionalJsonField(w, &f, "cert_not_after", tls_info.cert_not_after);
+        try writeOptionalJsonField(w, &f, "cert_san", tls_info.cert_san);
+        try w.writeByte('}');
+    }
+    if (diag.http) |*http_info| {
+        if (!first) try w.writeByte(',');
+        try w.print("\"http\":{{\"status\":{d},\"headers\":[", .{http_info.status});
+        for (http_info.headers.items, 0..) |hdr, idx| {
+            if (idx != 0) try w.writeByte(',');
+            try w.writeAll("{\"name\":");
+            try dns_text.writeJsonString(w, hdr.name);
+            try w.writeAll(",\"value\":");
+            try dns_text.writeJsonString(w, hdr.value);
+            try w.writeByte('}');
+        }
+        try w.writeAll("]}");
+    }
+    try w.writeByte('}');
+}
+
+fn writeOptionalJsonField(w: *std.Io.Writer, first: *bool, key: []const u8, value: ?[]const u8) !void {
+    const v = value orelse return;
+    if (!first.*) try w.writeByte(',');
+    first.* = false;
+    try w.print("\"{s}\":", .{key});
+    try dns_text.writeJsonString(w, v);
 }
 
 pub fn printSections(w: *std.Io.Writer, allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, header: dns.Header) !void {
@@ -296,6 +372,30 @@ fn printEdnsOption(w: *std.Io.Writer, opt: dns.edns.EdnsOption) !void {
                 try dns_text.writeJsonString(w, opt.data);
             }
         },
+        .DAU, .DHU, .N3U => {
+            try w.writeAll(",\"algorithms\":[");
+            for (opt.data, 0..) |b, i| {
+                if (i != 0) try w.writeByte(',');
+                try w.print("{d}", .{b});
+            }
+            try w.writeByte(']');
+        },
+        .TCP_KEEPALIVE => {
+            if (opt.data.len == 2) {
+                const tenths = std.mem.readInt(u16, opt.data[0..2], .big);
+                try w.print(",\"timeout_ms\":{d}", .{@as(u32, tenths) * 100});
+            }
+        },
+        .REPORT_CHANNEL => {
+            var pos: usize = 0;
+            var buf: [255]u8 = undefined;
+            if (dns.reconstructNameInto(opt.data, &pos, &buf)) |agent| {
+                if (pos == opt.data.len) {
+                    try w.writeAll(",\"agent_domain\":");
+                    try dns_text.writeJsonString(w, agent);
+                }
+            } else |_| {}
+        },
         .EXTENDED_DNS_ERROR => if (opt.data.len >= 2) {
             const code = std.mem.readInt(u16, opt.data[0..2], .big);
             try w.print(",\"ede_code\":{d},\"ede_name\":", .{code});
@@ -318,8 +418,13 @@ fn ednsOptionName(code: dns.edns.OptionCode) []const u8 {
         .CLIENT_SUBNET => "ecs",
         .COOKIE => "cookie",
         .NSID => "nsid",
+        .DAU => "dau",
+        .DHU => "dhu",
+        .N3U => "n3u",
+        .TCP_KEEPALIVE => "tcp_keepalive",
         .EXTENDED_DNS_ERROR => "ede",
         .PADDING => "padding",
+        .REPORT_CHANNEL => "report_channel",
         else => "unknown",
     };
 }

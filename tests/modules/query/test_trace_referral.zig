@@ -1066,3 +1066,122 @@ test "trace --json outputs structured delegation hop, authoritative answers, and
         try std.testing.expectEqual(false, proxy.get("auth").?.bool);
     }
 }
+
+test "trace --follow-cname restarts iterative trace and detects CNAME loops" {
+    const a = std.testing.allocator;
+
+    // 1. Cross-zone CNAME followed to an authoritative A answer.
+    const DynamicCnameServer = struct {
+        sock: std.Io.net.Socket = undefined,
+        port: u16 = 0,
+        task: ?net.Task = null,
+        loop_mode: bool = false,
+
+        fn start(self: *@This()) !void {
+            self.sock = try net.bindUdp(0);
+            self.port = self.sock.address.getPort();
+            self.task = try std.Io.concurrent(io, serve, .{self});
+        }
+
+        fn stopAndClose(self: *@This()) void {
+            net.stop(&self.task);
+            self.sock.close(io);
+        }
+
+        fn serve(self: *@This()) anyerror!void {
+            while (true) {
+                var req: [512]u8 = undefined;
+                const msg = self.sock.receive(io, &req) catch |err| {
+                    if (net.isPeerGone(err)) continue;
+                    return err;
+                };
+                if (msg.data.len < 12) continue;
+                var qpos: usize = 12;
+                var qbuf: [255]u8 = undefined;
+                const qname = qiz.dns.reconstructNameInto(msg.data, &qpos, &qbuf) catch continue;
+                if (qpos + 4 > msg.data.len) continue;
+                const qend = qpos + 4;
+
+                var resp: std.ArrayList(u8) = .empty;
+                defer resp.deinit(std.heap.smp_allocator);
+                try resp.appendSlice(std.heap.smp_allocator, msg.data[0..2]);
+                try resp.appendSlice(std.heap.smp_allocator, &.{ 0x84, 0x00, 0, 1, 0, 1, 0, 0, 0, 0 });
+                try resp.appendSlice(std.heap.smp_allocator, msg.data[12..qend]);
+
+                if (std.ascii.eqlIgnoreCase(qname, "alias.example.test")) {
+                    try appendNameRr(&resp, std.heap.smp_allocator, "alias.example.test", 5, 300, "target.other.test");
+                } else if (self.loop_mode) {
+                    try appendNameRr(&resp, std.heap.smp_allocator, "target.other.test", 5, 300, "alias.example.test");
+                } else {
+                    try appendARr(&resp, std.heap.smp_allocator, "target.other.test", 300, .{ 198, 51, 100, 99 });
+                }
+
+                self.sock.send(io, &msg.from, resp.items) catch |err| {
+                    if (net.isPeerGone(err)) continue;
+                    return err;
+                };
+            }
+        }
+    };
+
+    var srv: DynamicCnameServer = .{};
+    try srv.start();
+    defer srv.stopAndClose();
+    const root = try a.print("127.0.0.1:{d}", .{srv.port});
+    defer a.free(root);
+
+    {
+        var stdout: std.Io.Writer.Allocating = .init(a);
+        defer stdout.deinit();
+        var stderr: std.Io.Writer.Allocating = .init(a);
+        defer stderr.deinit();
+        const code = try qiz.app.run(io, a, &.{
+            "trace", "alias.example.test", "A", "--root", root, "--follow-cname", "--retries=0", "--timeout=1000",
+        }, &stdout.writer, &stderr.writer);
+        try std.testing.expectEqual(@as(u8, 0), code);
+        try std.testing.expect(std.mem.find(u8, stdout.written(), "Following CNAME target target.other.test.") != null);
+        try std.testing.expect(std.mem.find(u8, stdout.written(), "198.51.100.99") != null);
+        try std.testing.expect(std.mem.find(u8, stdout.written(), "Trace complete: 2 queries") != null);
+    }
+
+    // 1b. JSON mode reports cname_followed (not cname_not_followed) on the followed hop.
+    {
+        var stdout: std.Io.Writer.Allocating = .init(a);
+        defer stdout.deinit();
+        var stderr: std.Io.Writer.Allocating = .init(a);
+        defer stderr.deinit();
+        const code = try qiz.app.run(io, a, &.{
+            "trace", "alias.example.test", "A", "--root", root, "--follow-cname", "--retries=0", "--timeout=1000", "--json",
+        }, &stdout.writer, &stderr.writer);
+        try std.testing.expectEqual(@as(u8, 0), code);
+
+        const parsed = try std.json.parseFromSlice(std.json.Value, a, stdout.written(), .{});
+        defer parsed.deinit();
+        const obj = parsed.value.object;
+        try std.testing.expectEqual(true, obj.get("complete").?.bool);
+        const hops = obj.get("hops").?.array.items;
+        try std.testing.expectEqual(@as(usize, 2), hops.len);
+        const res0 = hops[0].object.get("result").?.object;
+        try std.testing.expectEqualStrings("target.other.test", res0.get("cname_followed").?.string);
+        try std.testing.expect(res0.get("cname_not_followed") == null);
+    }
+
+    // 2. CNAME loop is detected and terminates with exit code 1 and outcome cname_loop in JSON.
+    srv.loop_mode = true;
+    {
+        var stdout: std.Io.Writer.Allocating = .init(a);
+        defer stdout.deinit();
+        var stderr: std.Io.Writer.Allocating = .init(a);
+        defer stderr.deinit();
+        const code = try qiz.app.run(io, a, &.{
+            "trace", "alias.example.test", "A", "--root", root, "--follow-cname", "--retries=0", "--timeout=1000", "--json",
+        }, &stdout.writer, &stderr.writer);
+        try std.testing.expectEqual(@as(u8, 1), code);
+
+        const parsed = try std.json.parseFromSlice(std.json.Value, a, stdout.written(), .{});
+        defer parsed.deinit();
+        const obj = parsed.value.object;
+        try std.testing.expectEqual(false, obj.get("complete").?.bool);
+        try std.testing.expectEqualStrings("cname_loop", obj.get("outcome").?.string);
+    }
+}

@@ -146,6 +146,14 @@ pub fn runWithEnv(
         return 0;
     }
 
+    if (opts.query_types.items.len > 1) {
+        queryMultiTypes(io, allocator, &opts, stdout, stderr) catch |err| {
+            if (err == error.QueryFailedPrinted) return 1;
+            return err;
+        };
+        return 0;
+    }
+
     if (opts.server_strategy == .all) {
         if (opts.output == .json) {
             return if (try queryAllJson(io, allocator, &opts, stdout)) 0 else 1;
@@ -216,11 +224,53 @@ fn inferHelpCommand(args: []const []const u8) []const u8 {
     return "qiz -h";
 }
 
-fn queryFile(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdout: *std.Io.Writer, stderr: *std.Io.Writer) !void {
-    const content = std.Io.Dir.cwd().readFileAlloc(io, opts.query_file.?, allocator, .limited(1024 * 1024 + 1)) catch |err| switch (err) {
+fn readQueryInput(io: std.Io, allocator: std.mem.Allocator, path: []const u8) ![]u8 {
+    if (std.mem.eql(u8, path, "-")) {
+        var buf: [4096]u8 = undefined;
+        var reader = std.Io.File.stdin().reader(io, &buf);
+        return reader.interface.allocRemaining(allocator, .limited(1024 * 1024 + 1)) catch |err| switch (err) {
+            error.StreamTooLong => return error.FileTooBig,
+            error.ReadFailed => return reader.err orelse error.ReadFailed,
+            else => return err,
+        };
+    }
+    return std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1024 * 1024 + 1)) catch |err| switch (err) {
         error.StreamTooLong => return error.FileTooBig,
         else => return err,
     };
+}
+
+fn queryMultiTypes(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdout: *std.Io.Writer, stderr: *std.Io.Writer) !void {
+    const original_qtype = opts.qtype;
+    defer opts.qtype = original_qtype;
+
+    if (opts.output == .json) {
+        var buffer: std.Io.Writer.Allocating = .init(allocator);
+        defer buffer.deinit();
+        var any_failed = false;
+        try buffer.writer.writeAll("{\"responses\":[");
+        for (opts.query_types.items, 0..) |qtype, i| {
+            if (i != 0) try buffer.writer.writeByte(',');
+            opts.qtype = qtype;
+            if (!try queryJsonValue(io, allocator, opts, &buffer.writer)) any_failed = true;
+        }
+        try buffer.writer.writeAll("]}\n");
+        try stdout.writeAll(buffer.written());
+        if (any_failed) return error.QueryFailedPrinted;
+        return;
+    }
+
+    var failed = false;
+    for (opts.query_types.items, 0..) |qtype, i| {
+        if (i != 0 and opts.output != .short) try stdout.writeByte('\n');
+        opts.qtype = qtype;
+        if (!try queryHumanValue(io, allocator, opts, stdout, stderr)) failed = true;
+    }
+    if (failed) return error.QueryFailedPrinted;
+}
+
+fn queryFile(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdout: *std.Io.Writer, stderr: *std.Io.Writer) !void {
+    const content = try readQueryInput(io, allocator, opts.query_file.?);
     defer allocator.free(content);
 
     var queries: std.ArrayList(QueryLine) = .empty;
@@ -409,6 +459,6 @@ fn queryOnceJsonValue(io: std.Io, allocator: std.mem.Allocator, opts: *Options, 
     };
     defer result.deinit(allocator);
     const elapsed_ms: u64 = @intCast(@max(0, started.durationTo(std.Io.Clock.Timestamp.now(io, .awake)).raw.toMilliseconds()));
-    try response_output.printJsonValue(stdout, allocator, opts, result.protocol, result.server_index, packet, result.response, elapsed_ms, result.retries, result.http_version);
+    try response_output.printJsonValue(stdout, allocator, opts, result.protocol, result.server_index, packet, result.response, elapsed_ms, result.retries, result.http_version, result.resolved_ip, &result.diagnostics);
     return true;
 }

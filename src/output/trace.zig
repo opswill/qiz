@@ -117,6 +117,20 @@ pub fn printCnameNotFollowed(
     try stdout.writeAll(" was not followed\n");
 }
 
+pub fn printCnameFollowed(
+    stdout: *std.Io.Writer,
+    allocator: std.mem.Allocator,
+    opts: *const Options,
+    target: []const u8,
+) !void {
+    const s = Style.init(opts.color_enabled);
+    try stdout.writeAll("   ");
+    try s.write(stdout, .info, "Note:");
+    try stdout.writeAll(" Following CNAME target ");
+    try dns_text.writeName(stdout, allocator, opts, target);
+    try stdout.writeByte('\n');
+}
+
 pub fn printNote(stdout: *std.Io.Writer, color_enabled: bool, text: []const u8) !void {
     const s = Style.init(color_enabled);
     try stdout.writeAll("   ");
@@ -346,6 +360,7 @@ pub const Outcome = enum {
     error_rcode,
     non_authoritative_cname_referral,
     non_authoritative_answer,
+    cname_loop,
     no_delegation_progress,
     no_usable_glue,
     max_queries_reached,
@@ -360,6 +375,7 @@ pub const Outcome = enum {
             .error_rcode => "error_rcode",
             .non_authoritative_cname_referral => "non_authoritative_cname_referral",
             .non_authoritative_answer => "non_authoritative_answer",
+            .cname_loop => "cname_loop",
             .no_delegation_progress => "no_delegation_progress",
             .no_usable_glue => "no_usable_glue",
             .max_queries_reached => "max_queries_reached",
@@ -391,6 +407,7 @@ pub const HopRecord = struct {
     full_rcode: u16,
     kind: HopKind,
     cname_not_followed: ?[]const u8 = null,
+    cname_followed: ?[]const u8 = null,
     delegation: ?DelegationInfo = null,
 };
 
@@ -513,6 +530,10 @@ fn writeHopJson(
     });
     if (hop.cname_not_followed) |target| {
         try w.writeAll(",\"cname_not_followed\":");
+        try dns_text.writeJsonName(w, allocator, display_opts, target);
+    }
+    if (hop.cname_followed) |target| {
+        try w.writeAll(",\"cname_followed\":");
         try dns_text.writeJsonName(w, allocator, display_opts, target);
     }
     try w.writeByte('}');

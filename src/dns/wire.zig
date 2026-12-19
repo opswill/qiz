@@ -368,10 +368,15 @@ fn longestZeroRun(groups: *const [8]u16) struct { start: usize, len: usize } {
 pub const edns = struct {
     pub const OptionCode = enum(u16) {
         NSID = 3,
+        DAU = 5,
+        DHU = 6,
+        N3U = 7,
         CLIENT_SUBNET = 8,
         COOKIE = 10,
+        TCP_KEEPALIVE = 11,
         PADDING = 12,
         EXTENDED_DNS_ERROR = 15,
+        REPORT_CHANNEL = 18,
         _,
 
         pub fn fromU16(value: u16) OptionCode {
@@ -690,6 +695,7 @@ pub const rr_types = struct {
         HINFO = 13,
         MX = 15,
         TXT = 16,
+        RP = 17,
         AAAA = 28,
         LOC = 29,
         SRV = 33,
@@ -709,6 +715,7 @@ pub const rr_types = struct {
         CDS = 59,
         CDNSKEY = 60,
         OPENPGPKEY = 61,
+        CSYNC = 62,
         ZONEMD = 63,
         SVCB = 64,
         HTTPS = 65,

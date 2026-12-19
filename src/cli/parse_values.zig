@@ -51,14 +51,27 @@ pub fn parsePadding(text: []const u8) !usize {
 }
 
 pub fn setQueryType(allocator: std.mem.Allocator, opts: *Options, text: []const u8) !void {
-    const qtype = try parseType(text);
-    if (opts.command == .bench) {
-        try opts.bench_types.append(allocator, qtype);
-        if (!opts.qtype_explicit) opts.qtype = qtype;
-    } else {
-        opts.qtype = qtype;
+    if (text.len == 0) return error.UnknownType;
+    var it = std.mem.splitScalar(u8, text, ',');
+    while (it.next()) |part| {
+        if (part.len == 0) return error.UnknownType;
+        const qtype = try parseType(part);
+        switch (opts.command) {
+            .bench => {
+                try opts.bench_types.append(allocator, qtype);
+                if (!opts.qtype_explicit) opts.qtype = qtype;
+            },
+            .query => {
+                try opts.query_types.append(allocator, qtype);
+                if (!opts.qtype_explicit) opts.qtype = qtype;
+            },
+            else => {
+                if (opts.qtype_explicit) return error.MultipleTypesUnsupported;
+                opts.qtype = qtype;
+            },
+        }
+        opts.qtype_explicit = true;
     }
-    opts.qtype_explicit = true;
 }
 
 pub fn appendRawEdnsOption(allocator: std.mem.Allocator, opts: *Options, text: []const u8) !void {
