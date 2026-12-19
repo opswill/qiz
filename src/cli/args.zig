@@ -188,6 +188,10 @@ fn parseInner(
             try parse_values.appendTraceRoot(allocator, &opts, val);
             continue;
         }
+        if (std.mem.eql(u8, arg, "--follow-cname")) {
+            opts.trace_follow_cname = true;
+            continue;
+        }
         if (try optionValue(args, &i, "--max-queries", null, failing_value)) |val| {
             opts.max_queries = try std.fmt.parseInt(u32, val, 10);
             opts.max_queries_set = true;
@@ -516,6 +520,9 @@ fn parseInner(
     }
     if (opts.reverse) {
         if (opts.qtype != 12) return error.ReverseTypeConflict;
+        for (opts.query_types.items) |qt| {
+            if (qt != 12) return error.ReverseTypeConflict;
+        }
         for (opts.bench_types.items) |bt| {
             if (bt != 12) return error.ReverseTypeConflict;
         }
@@ -544,6 +551,7 @@ fn formatParseDiagnostic(diag: *Diagnostic, err: anyerror, token: []const u8, va
         error.UnknownHttpVersion => diag.set("unknown HTTP version '{s}' (expected 1.1, 2, or 3)", .{subject}),
         error.UnknownFailCondition => diag.set("unknown fail condition '{s}' (expected timeout, network, rcode, negative, idmismatch, or validation)", .{subject}),
         error.UnknownType => diag.set("unknown DNS query type '{s}'", .{subject}),
+        error.MultipleTypesUnsupported => diag.set("multiple query types are only supported in 'qiz' query and 'qiz bench'", .{}),
         error.UnknownClass => diag.set("unknown DNS query class '{s}'", .{subject}),
         error.InvalidAddress => diag.set("invalid IP address '{s}' for -r/--reverse", .{subject}),
         error.InvalidBindAddress => diag.set("invalid bind address '{s}' (expected addr[#port], ipv4:port, or [ipv6]:port)", .{subject}),

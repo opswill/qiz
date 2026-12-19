@@ -69,6 +69,14 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
     var query_count: u32 = 0;
     var current_zone = try allocator.dupe(u8, ".");
     defer allocator.free(current_zone);
+    var current_name = try allocator.dupe(u8, target_ascii.text);
+    defer allocator.free(current_name);
+    var visited_cnames: std.ArrayList([]u8) = .empty;
+    defer {
+        for (visited_cnames.items) |item| allocator.free(item);
+        visited_cnames.deinit(allocator);
+    }
+    try visited_cnames.append(allocator, try allocator.dupe(u8, dns_text.trimTrailingDot(current_name)));
 
     while (servers.items.len != 0) : (step += 1) {
         var hop: ?HopResponse = null;
@@ -82,6 +90,8 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
             }
             var local = try iterative.singleServerOptions(allocator, opts, server);
             defer iterative.freeLocalServers(allocator, &local);
+            local.name = current_name;
+            local.owned_name = false;
 
             const packet = try request.build(allocator, &local);
             errdefer allocator.free(packet);
@@ -147,6 +157,8 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
 
         var display = try iterative.singleServerOptions(allocator, opts, .{ .original = active_hop.host, .host = active_hop.host, .port = active_hop.port });
         defer iterative.freeLocalServers(allocator, &display);
+        display.name = current_name;
+        display.owned_name = false;
 
         const header = try dns.parseHeader(active_hop.response);
         const full_rcode = try dns_text.responseRcode(active_hop.response, header.rcode);
@@ -193,6 +205,52 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
             defer answer_summary.deinit(allocator);
             const cname_target = unfollowedCnameTarget(&answer_summary, opts.qtype);
 
+            if (opts.trace_follow_cname and cname_target != null) {
+                const target = cname_target.?;
+                if (isCnameLoopOrLimit(visited_cnames.items, target)) {
+                    if (json_mode) {
+                        return finishJsonWithHop(
+                            io,
+                            stdout,
+                            &json_rec,
+                            opts,
+                            &display,
+                            makeHopRecord(step + 1, current_zone, &active_hop, header, full_rcode, .authoritative_answer, target, null),
+                            false,
+                            .cname_loop,
+                            "CNAME loop or redirect limit reached",
+                            query_count,
+                            trace_started,
+                        );
+                    }
+                    try trace_output.printHop(stdout, opts.color_enabled, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
+                    try trace_output.printResult(stdout, opts.color_enabled, full_rcode, "authoritative answer (AA)", null);
+                    if (opts.verbose) {
+                        try printHopVerbose(stdout, allocator, &display, &active_hop);
+                    } else {
+                        try response_output.printTraceRecords(stdout, allocator, &display, active_hop.response, false);
+                    }
+                    try trace_output.printStopped(stdout, opts.color_enabled, false, "CNAME loop or redirect limit reached");
+                    return false;
+                }
+                if (json_mode) {
+                    var followed_hop = makeHopRecord(step + 1, current_zone, &active_hop, header, full_rcode, .authoritative_answer, null, null);
+                    followed_hop.cname_followed = target;
+                    try json_rec.appendHop(opts, &display, followed_hop);
+                } else {
+                    try trace_output.printHop(stdout, opts.color_enabled, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
+                    try trace_output.printResult(stdout, opts.color_enabled, full_rcode, "authoritative answer (AA)", null);
+                    try trace_output.printCnameFollowed(stdout, allocator, &display, target);
+                    if (opts.verbose) {
+                        try printHopVerbose(stdout, allocator, &display, &active_hop);
+                    } else {
+                        try response_output.printTraceRecords(stdout, allocator, &display, active_hop.response, false);
+                    }
+                }
+                try restartTraceForCname(allocator, opts, target, &servers, &current_zone, &current_name, &visited_cnames);
+                continue;
+            }
+
             if (json_mode) {
                 const is_nodata = header.ancount == 0;
                 return finishJsonWithHop(
@@ -234,6 +292,58 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
 
             const cname_target = unfollowedCnameTarget(&answer_summary, opts.qtype);
             const is_cname_referral = cname_target != null and referral.ns_names.items.len != 0 and header.ra == 0;
+            if (opts.trace_follow_cname and is_cname_referral) {
+                const target = cname_target.?;
+                const deleg: trace_output.DelegationInfo = .{
+                    .zone = referral.owner,
+                    .ns_names = referral.ns_names.items,
+                    .addresses = referral.servers.items,
+                    .next = null,
+                    .resolved_via_system = false,
+                };
+                if (isCnameLoopOrLimit(visited_cnames.items, target)) {
+                    if (json_mode) {
+                        return finishJsonWithHop(
+                            io,
+                            stdout,
+                            &json_rec,
+                            opts,
+                            &display,
+                            makeHopRecord(step + 1, current_zone, &active_hop, header, full_rcode, .non_authoritative_cname_referral, target, deleg),
+                            false,
+                            .cname_loop,
+                            "CNAME loop or redirect limit reached",
+                            query_count,
+                            trace_started,
+                        );
+                    }
+                    try trace_output.printHop(stdout, opts.color_enabled, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
+                    try trace_output.printResult(stdout, opts.color_enabled, full_rcode, "non-authoritative CNAME referral", referral.owner);
+                    if (opts.verbose) {
+                        try printHopVerbose(stdout, allocator, &display, &active_hop);
+                    } else {
+                        try response_output.printTraceRecords(stdout, allocator, &display, active_hop.response, false);
+                    }
+                    try trace_output.printStopped(stdout, opts.color_enabled, false, "CNAME loop or redirect limit reached");
+                    return false;
+                }
+                if (json_mode) {
+                    var followed_hop = makeHopRecord(step + 1, current_zone, &active_hop, header, full_rcode, .non_authoritative_cname_referral, null, deleg);
+                    followed_hop.cname_followed = target;
+                    try json_rec.appendHop(opts, &display, followed_hop);
+                } else {
+                    try trace_output.printHop(stdout, opts.color_enabled, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
+                    try trace_output.printResult(stdout, opts.color_enabled, full_rcode, "non-authoritative CNAME referral", referral.owner);
+                    try trace_output.printCnameFollowed(stdout, allocator, &display, target);
+                    if (opts.verbose) {
+                        try printHopVerbose(stdout, allocator, &display, &active_hop);
+                    } else {
+                        try response_output.printTraceRecords(stdout, allocator, &display, active_hop.response, false);
+                    }
+                }
+                try restartTraceForCname(allocator, opts, target, &servers, &current_zone, &current_name, &visited_cnames);
+                continue;
+            }
             if (json_mode) {
                 const deleg: ?trace_output.DelegationInfo = if (is_cname_referral) .{
                     .zone = referral.owner,
@@ -283,7 +393,7 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
 
         // Validate delegation scope and forward progress to prevent infinite loops or off-path referrals.
         if (referral.owner) |owner| {
-            if (!iterative.isSubdomainOf(target_ascii.text, owner) or !iterative.isStrictDescendant(owner, current_zone)) {
+            if (!iterative.isSubdomainOf(current_name, owner) or !iterative.isStrictDescendant(owner, current_zone)) {
                 if (json_mode) {
                     return finishJsonWithHop(
                         io,
@@ -671,6 +781,44 @@ pub fn referralServers(allocator: std.mem.Allocator, packet: []const u8) !std.Ar
     info.servers = .empty;
     info.deinit(allocator);
     return servers;
+}
+
+const max_cname_redirects: usize = 16;
+
+fn isCnameLoopOrLimit(visited: []const []u8, target: []const u8) bool {
+    if (visited.len >= max_cname_redirects) return true;
+    const norm = dns_text.trimTrailingDot(target);
+    for (visited) |prev| {
+        if (std.ascii.eqlIgnoreCase(prev, norm)) return true;
+    }
+    return false;
+}
+
+fn restartTraceForCname(
+    allocator: std.mem.Allocator,
+    opts: *const Options,
+    target: []const u8,
+    servers: *std.ArrayList(Server),
+    current_zone: *[]u8,
+    current_name: *[]u8,
+    visited_cnames: *std.ArrayList([]u8),
+) !void {
+    const next_name = try allocator.dupe(u8, target);
+    errdefer allocator.free(next_name);
+    const next_zone = try allocator.dupe(u8, ".");
+    errdefer allocator.free(next_zone);
+    const visited_copy = try allocator.dupe(u8, dns_text.trimTrailingDot(target));
+    errdefer allocator.free(visited_copy);
+    var next_servers = try iterative.initialServers(allocator, opts);
+    errdefer iterative.freeServerList(allocator, &next_servers);
+    try visited_cnames.append(allocator, visited_copy);
+
+    iterative.freeServerList(allocator, servers);
+    servers.* = next_servers;
+    allocator.free(current_zone.*);
+    current_zone.* = next_zone;
+    allocator.free(current_name.*);
+    current_name.* = next_name;
 }
 
 pub const freeServerList = iterative.freeServerList;

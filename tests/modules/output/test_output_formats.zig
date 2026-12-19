@@ -446,6 +446,157 @@ test "verbose output groups large TLS SAN lists and simplifies compact SANs" {
     try std.testing.expect(std.mem.find(u8, large_out.written(), "  IP (4): 223.5.5.5, 223.6.6.6, 2400:3200::1, 47.103.166.57\n") != null);
 }
 
+test "output formats RP, LOC, CERT, OPENPGPKEY, CSYNC, and ZONEMD records" {
+    var packet: std.ArrayList(u8) = .empty;
+    defer packet.deinit(std.testing.allocator);
+
+    try appendInt(&packet, u16, 0x2222);
+    try appendInt(&packet, u16, 0x8180);
+    try appendInt(&packet, u16, 1);
+    try appendInt(&packet, u16, 6);
+    try appendInt(&packet, u16, 0);
+    try appendInt(&packet, u16, 0);
+    try qiz.dns.name.appendWire(&packet, std.testing.allocator, "example.com");
+    try appendInt(&packet, u16, 255);
+    try appendInt(&packet, u16, 1);
+
+    // 1. RP (17)
+    var rp_rdata: std.ArrayList(u8) = .empty;
+    defer rp_rdata.deinit(std.testing.allocator);
+    try qiz.dns.name.appendWire(&rp_rdata, std.testing.allocator, "admin.example.com");
+    try qiz.dns.name.appendWire(&rp_rdata, std.testing.allocator, "info.example.com");
+    try appendAnswer(&packet, 17, rp_rdata.items);
+
+    // 2. LOC (29): 0 0 0.000 N 0 0 0.000 E 0.00m 1.00m 10000.00m 10.00m
+    var loc_rdata: [16]u8 = @splat(0);
+    loc_rdata[1] = 0x12; // 1 * 10^2 cm = 1.00m
+    loc_rdata[2] = 0x16; // 1 * 10^6 cm = 10000.00m
+    loc_rdata[3] = 0x13; // 1 * 10^3 cm = 10.00m
+    std.mem.writeInt(u32, loc_rdata[4..8], 0x8000_0000, .big);
+    std.mem.writeInt(u32, loc_rdata[8..12], 0x8000_0000, .big);
+    std.mem.writeInt(u32, loc_rdata[12..16], 10_000_000, .big);
+    try appendAnswer(&packet, 29, &loc_rdata);
+
+    // 3. CERT (37)
+    try appendAnswer(&packet, 37, &.{ 0, 1, 0x12, 0x34, 8, 'A', 'B', 'C' });
+
+    // 4. OPENPGPKEY (61)
+    try appendAnswer(&packet, 61, "hello");
+
+    // 5. CSYNC (62): serial=100, flags=3, bitmap for A (1) and NS (2)
+    try appendAnswer(&packet, 62, &.{ 0, 0, 0, 100, 0, 3, 0, 1, 0x60 });
+
+    // 6. ZONEMD (63): serial=20260101, scheme=1, hash=1, digest=deadbeef
+    try appendAnswer(&packet, 63, &.{ 0x01, 0x35, 0x26, 0x15, 1, 1, 0xde, 0xad, 0xbe, 0xef });
+
+    var opts: qiz.options.Options = .{ .name = "example.com", .qtype = 255 };
+    defer opts.deinit(std.testing.allocator);
+    try opts.servers.append(std.testing.allocator, .{ .original = "1.1.1.1", .host = "1.1.1.1", .port = 53 });
+
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try qiz.output.printResponse(&out.writer, std.testing.allocator, &opts, .udp, 0, packet.items, packet.items, 1, 0, .http1, null);
+    const text = out.written();
+
+    try std.testing.expect(std.mem.find(u8, text, "admin.example.com. info.example.com.") != null);
+    try std.testing.expect(std.mem.find(u8, text, "0 0 0.000 N 0 0 0.000 E 0.00m 1.00m 10000.00m 10.00m") != null);
+    try std.testing.expect(std.mem.find(u8, text, "1 4660 8 QUJD") != null);
+    try std.testing.expect(std.mem.find(u8, text, "aGVsbG8=") != null);
+    try std.testing.expect(std.mem.find(u8, text, "100 3 A NS") != null);
+    try std.testing.expect(std.mem.find(u8, text, "20260373 1 1 deadbeef") != null);
+}
+
+test "output formats extended EDNS0 options and JSON verbose diagnostics" {
+    var packet: std.ArrayList(u8) = .empty;
+    defer packet.deinit(std.testing.allocator);
+
+    try appendInt(&packet, u16, 0x3333);
+    try appendInt(&packet, u16, 0x8180);
+    try appendInt(&packet, u16, 1);
+    try appendInt(&packet, u16, 0);
+    try appendInt(&packet, u16, 0);
+    try appendInt(&packet, u16, 1);
+    try qiz.dns.name.appendWire(&packet, std.testing.allocator, "example.com");
+    try appendInt(&packet, u16, 1);
+    try appendInt(&packet, u16, 1);
+
+    // OPT with DAU(5), TCP_KEEPALIVE(11), REPORT_CHANNEL(18)
+    var opt_rdata: std.ArrayList(u8) = .empty;
+    defer opt_rdata.deinit(std.testing.allocator);
+    // DAU = [8, 13, 15]
+    try appendInt(&opt_rdata, u16, 5);
+    try appendInt(&opt_rdata, u16, 3);
+    try opt_rdata.appendSlice(std.testing.allocator, &.{ 8, 13, 15 });
+    // TCP_KEEPALIVE = 300 (30.0s)
+    try appendInt(&opt_rdata, u16, 11);
+    try appendInt(&opt_rdata, u16, 2);
+    try appendInt(&opt_rdata, u16, 300);
+    // REPORT_CHANNEL = "report.example.com."
+    var rc_wire: std.ArrayList(u8) = .empty;
+    defer rc_wire.deinit(std.testing.allocator);
+    try qiz.dns.name.appendWire(&rc_wire, std.testing.allocator, "report.example.com");
+    try appendInt(&opt_rdata, u16, 18);
+    try appendInt(&opt_rdata, u16, @intCast(rc_wire.items.len));
+    try opt_rdata.appendSlice(std.testing.allocator, rc_wire.items);
+
+    try packet.append(std.testing.allocator, 0);
+    try appendInt(&packet, u16, 41);
+    try appendInt(&packet, u16, 1232);
+    try appendInt(&packet, u32, 0);
+    try appendInt(&packet, u16, @intCast(opt_rdata.items.len));
+    try packet.appendSlice(std.testing.allocator, opt_rdata.items);
+
+    // Human mode
+    var human_opts: qiz.options.Options = .{ .name = "example.com" };
+    defer human_opts.deinit(std.testing.allocator);
+    try human_opts.servers.append(std.testing.allocator, .{ .original = "dns.example", .host = "dns.example", .port = 443 });
+
+    var human_out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer human_out.deinit();
+    try qiz.output.printResponse(&human_out.writer, std.testing.allocator, &human_opts, .doh, 0, packet.items, packet.items, 12, 0, .http2, "198.51.100.1");
+    try std.testing.expect(std.mem.find(u8, human_out.written(), "DAU: 8,13,15") != null);
+    try std.testing.expect(std.mem.find(u8, human_out.written(), "KEEPALIVE: 30.0s") != null);
+    try std.testing.expect(std.mem.find(u8, human_out.written(), "REPORT-CHANNEL: report.example.com.") != null);
+
+    // JSON + verbose diagnostics
+    var json_opts: qiz.options.Options = .{
+        .name = "example.com",
+        .protocol = .doh,
+        .output = .json,
+        .json_requested = true,
+        .verbose = true,
+    };
+    defer json_opts.deinit(std.testing.allocator);
+    try json_opts.servers.append(std.testing.allocator, .{ .original = "https://dns.example/dns-query", .host = "dns.example", .port = 443 });
+
+    var diag: qiz.diagnostics.QueryDiagnostics = .{
+        .timing = .{ .connect_ms = 3, .tls_ms = 7, .query_ms = 2 },
+        .tls = .{
+            .version = @constCast("TLSv1.3"),
+            .alpn = @constCast("h2"),
+        },
+        .http = .{ .status = 200 },
+    };
+    var json_out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer json_out.deinit();
+    try qiz.output.printResponseWithDiagnostics(&json_out.writer, std.testing.allocator, &json_opts, .doh, 0, packet.items, packet.items, 12, 0, .http2, "198.51.100.1", &diag);
+
+    const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, json_out.written(), .{});
+    defer parsed.deinit();
+    const root = parsed.value.object;
+    try std.testing.expectEqualStrings("198.51.100.1", root.get("server").?.object.get("resolved_ip").?.string);
+    const diag_obj = root.get("diagnostics").?.object;
+    try std.testing.expectEqual(@as(i64, 3), diag_obj.get("timing").?.object.get("connect_ms").?.integer);
+    try std.testing.expectEqualStrings("TLSv1.3", diag_obj.get("tls").?.object.get("version").?.string);
+    try std.testing.expectEqualStrings("h2", diag_obj.get("tls").?.object.get("alpn").?.string);
+    try std.testing.expectEqual(@as(i64, 200), diag_obj.get("http").?.object.get("status").?.integer);
+    const edns_opts = root.get("edns").?.object.get("options").?.array.items;
+    try std.testing.expectEqual(@as(usize, 3), edns_opts.len);
+    try std.testing.expectEqualStrings("dau", edns_opts[0].object.get("name").?.string);
+    try std.testing.expectEqual(@as(i64, 30000), edns_opts[1].object.get("timeout_ms").?.integer);
+    try std.testing.expectEqualStrings("report.example.com", edns_opts[2].object.get("agent_domain").?.string);
+}
+
 fn appendAnswer(packet: *std.ArrayList(u8), rtype: u16, rdata: []const u8) !void {
     try packet.appendSlice(std.testing.allocator, &.{ 0xc0, 0x0c });
     try appendInt(packet, u16, rtype);

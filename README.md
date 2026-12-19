@@ -83,7 +83,7 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 `type` 默认 `A (1)`，`class` 默认 `IN (1)`。名称不区分大小写；类型可用 `TYPE<n>` 或十进制数字指定，类别可用 `CLASS<n>` 或十进制数字指定，`n` 的范围均为 `0–65535`。例如，`-t HTTPS`、`-t TYPE65` 与 `-t 65` 等价，`--class IN`、`--class CLASS1` 与 `--class 1` 等价。
 
 <details>
-<summary>查看全部内置类型名称及编号（34 种）</summary>
+<summary>查看全部内置类型名称及编号（36 种）</summary>
 
 按 TYPE 编号升序排列；此表列出 qiz 可直接解析的全部类型名称，并非全部已注册的 DNS 类型。
 
@@ -97,6 +97,7 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 | `HINFO` | 13 |
 | `MX` | 15 |
 | `TXT` | 16 |
+| `RP` | 17 |
 | `AAAA` | 28 |
 | `LOC` | 29 |
 | `SRV` | 33 |
@@ -116,6 +117,7 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 | `CDS` | 59 |
 | `CDNSKEY` | 60 |
 | `OPENPGPKEY` | 61 |
+| `CSYNC` | 62 |
 | `ZONEMD` | 63 |
 | `SVCB` | 64 |
 | `HTTPS` | 65 |
@@ -147,10 +149,10 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 |---|---|
 | `@server`, `--server <server>` | 指定 DNS server（`@host`、`@host:port`、`@[::1]:53` 或 URI），可重复 |
 | `-p, --port <port>` | 覆盖 server 端口 |
-| `-t, --type <type>` | 查询类型，默认 `A`（`bench` 下可重复） |
+| `-t, --type <type>` | 查询类型，默认 `A`（普通 `query` 与 `bench` 下可重复或逗号分隔，如 `-t A,AAAA`） |
 | `--class <class>` | 查询 class，默认 `IN` |
 | `-r, --reverse <ip>` | IPv4 / IPv6 PTR 反向查询 |
-| `-f, --file <path>` | 批量查询文件，每行 `name [type] [class]`（支持 `#` 注释，文件上限 1 MiB） |
+| `-f, --file <path>` | 批量查询文件（传 `-` 从 stdin 读取），每行 `name [type] [class]`（支持 `#` 注释，文件上限 1 MiB） |
 | `--idn`, `--no-idn` | 开关 Unicode label 的 Punycode 转换（默认开启，不执行完整 IDNA2008 校验） |
 | `-h, --help` | 显示帮助 |
 | `-V, --version` | 显示版本号（仅顶层 `qiz`） |
@@ -228,7 +230,7 @@ EDNS 默认开启，默认 UDP payload size 为 `1232`；遇 `BADVERS`/`FORMERR`
 | `--edns`, `--no-edns` | 启用或禁用 EDNS |
 | `--bufsize <n>` | EDNS UDP payload size，默认 `1232` |
 | `--edns-option <code[:hex]>` | 添加原始 EDNS option，可重复 |
-| `--ecs <cidr\|0>`, `--no-ecs` | 发送/禁用 EDNS Client Subnet（`0` 为 opt-out） |
+| `--ecs <cidr\|ip\|0>`, `--no-ecs` | 发送/禁用 EDNS Client Subnet（裸 IP 默认 `/24` 或 `/56`，`0` 为 opt-out） |
 | `--cookie[=hex]`, `--no-cookie` | 发送/禁用 DNS Cookie（省略值时自动生成；传值须使用 `--cookie=<hex>`） |
 | `--nsid`, `--no-nsid` | 请求/禁用 NSID |
 | `--padding <n>`, `--no-padding` | 添加/禁用固定长度 EDNS padding |
@@ -240,8 +242,8 @@ EDNS 默认开启，默认 UDP payload size 为 `1232`；遇 `BADVERS`/`FORMERR`
 
 | 参数 | 说明 |
 |---|---|
-| `-s, --short`, `--no-short` | 仅输出 answer RDATA（与 `--json` 互斥；永不着色） |
-| `-j, --json` | 输出 JSON 文档（`--server-strategy all` 或 `--file` 下单条失败写入 `error` 字段并最终返回非零；永不着色） |
+| `-s, --short`, `--no-short` | 仅输出 answer RDATA（与 `--json`、`--verbose` 互斥；永不着色） |
+| `-j, --json` | 输出 JSON 文档（含 `resolved_ip`；配合 `-v/--verbose` 输出 `diagnostics`；多类型/`--server-strategy all`/`--file` 下返回 `responses` 数组；永不着色） |
 | `--color <auto\|always\|never>` | 控制所有子命令的终端着色（默认 `auto`：`stdout`/`stderr` 独立检测 TTY，遵循非空 `NO_COLOR` 与 `TERM=dumb`） |
 | `-v, --verbose` | 在 human 输出后追加 header、完整 section、EDNS、TLS/DoH 诊断与 wire hex |
 | `-T, --timeout <ms\|duration>` | 单次网络超时，支持纯毫秒或 `<n>[ms\|s\|m\|h]`，默认 `5000ms`（不含系统 hostname lookup） |
@@ -299,7 +301,7 @@ qiz trace -r 1.1.1.1 --verbose
 ```
 
 - `--max-queries <n>` 默认 `64`；支持 `--json`（输出每一跳的结构化委派链）、CD/AD、EDNS、`-4/-6`、`--bind`、`--proxy`、`--timeout`、`--retries`、`-v`。
-- 无可用 glue 时回退系统 resolver 解析 NS 地址并标记；同区节点遇超时或 `FORMERR`/`SERVFAIL`/`NOTIMP`/`REFUSED` 自动切换下一个 NS；默认不跨区追踪 CNAME。
+- 无可用 glue 时回退系统 resolver 解析 NS 地址并标记；同区节点遇超时或 `FORMERR`/`SERVFAIL`/`NOTIMP`/`REFUSED` 自动切换下一个 NS；默认不跨区追踪 CNAME（传 `--follow-cname` 可跨区重启迭代追踪并检测环路）。
 - 收到权威 `NOERROR` 或权威 `NXDOMAIN` 时退出码 `0`，其余终止原因返回非零。
 - 不支持 `@server`/`--server`、`--port`、`--file`、`--short`、DoT/DoH/DoQ 及 RD/DO 覆盖。
 
@@ -338,7 +340,7 @@ qiz bench @quic://dns.adguard-dns.com example.com A --connections 4 --concurrenc
 | `--rate <qps>` | 全局启动限速 |
 | `--connections <n>` | 每个 server/protocol 的连接或会话池大小（UDP + `--proxy` 下不支持） |
 | `--warmup <n\|duration>` | 预热查询数或时长，不计入统计 |
-| `-f, --file <path>` | 从文件读取查询集（上限 1 MiB；与位置 `name`、`--class` 互斥；可重复 `--type` 供未写类型的文件行使用） |
+| `-f, --file <path>` | 从文件或 `-`（stdin）读取查询集（上限 1 MiB；与位置 `name`、`--class` 互斥；可重复或逗号分隔 `--type` 供未写类型的文件行使用） |
 | `--file-mode <cycle\|random>` | 文件遍历模式，默认 `cycle` |
 | `--shuffle` / `--seed <n>` | 启动时打乱查询文件 / 指定随机种子 |
 | `--random-label <len>` | 每次查询追加随机最左 label（最长 63） |

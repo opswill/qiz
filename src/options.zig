@@ -67,6 +67,7 @@ pub const Options = struct {
     name: ?[]const u8 = null,
     qtype: u16 = 1,
     qtype_explicit: bool = false,
+    query_types: std.ArrayList(u16) = .empty,
     bench_types: std.ArrayList(u16) = .empty,
     qclass: u16 = 1,
     qclass_explicit: bool = false,
@@ -127,6 +128,7 @@ pub const Options = struct {
     fail_validation: bool = false,
     bench_options_set: bool = false,
     trace_roots: std.ArrayList(Server) = .empty,
+    trace_follow_cname: bool = false,
     max_queries: u32 = 64,
     max_queries_set: bool = false,
     verify_trust_anchors: std.ArrayList([]const u8) = .empty,
@@ -173,6 +175,7 @@ pub const Options = struct {
         self.verify_trust_anchor_files.deinit(allocator);
         self.doh_headers.deinit(allocator);
         self.raw_edns_options.deinit(allocator);
+        self.query_types.deinit(allocator);
         self.bench_types.deinit(allocator);
     }
 };

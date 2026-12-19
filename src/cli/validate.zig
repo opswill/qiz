@@ -18,6 +18,9 @@ pub fn optionsWithDiagnostic(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.short_requested and opts.json_requested) {
         return fail(diag, error.OutputConflict, "'--short' cannot be combined with '--json'", .{});
     }
+    if (opts.short_requested and opts.verbose) {
+        return fail(diag, error.OutputConflict, "'--short' cannot be combined with '--verbose'", .{});
+    }
 
     switch (opts.command) {
         .rdap => return validateRdap(opts, diag),
@@ -40,6 +43,16 @@ pub fn optionsWithDiagnostic(opts: *const Options, diag: ?*Diagnostic) !void {
         if (idn.hasNonAscii(name)) {
             if (!opts.idn_enabled) return fail(diag, error.UnsupportedFeature, "non-ASCII domain '{s}' requires IDN (remove --no-idn)", .{name});
             if (!std.unicode.utf8ValidateSlice(name)) return fail(diag, error.InvalidIdnName, "domain name is not valid UTF-8", .{});
+        }
+    }
+    if (opts.ecs) |ecs_text| {
+        if (!isValidEcsInput(ecs_text)) {
+            return fail(diag, error.InvalidEcs, "invalid --ecs value '{s}' (expected <cidr>, <ip>, or 0)", .{ecs_text});
+        }
+    }
+    if (opts.cookie) |cookie_text| {
+        if (!isValidCookieInput(cookie_text)) {
+            return fail(diag, error.InvalidCookie, "invalid --cookie value '{s}' (expected 16 hex chars client cookie, or 32..80 hex chars with server cookie)", .{cookie_text});
         }
     }
     if (opts.ecs != null and opts.qclass != 1) {
@@ -84,6 +97,7 @@ pub fn optionsWithDiagnostic(opts: *const Options, diag: ?*Diagnostic) !void {
 fn validateQuery(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.rdap_base != null) return fail(diag, error.UnsupportedFeature, "--rdap-base is only supported by 'qiz whois'", .{});
     if (opts.trace_roots.items.len != 0) return fail(diag, error.UnsupportedFeature, "--root is only supported by 'qiz trace' and 'qiz verify --iterative'", .{});
+    if (opts.trace_follow_cname) return fail(diag, error.UnsupportedFeature, "--follow-cname is only supported by 'qiz trace'", .{});
     if (opts.max_queries_set) return fail(diag, error.UnsupportedFeature, "--max-queries is only supported by 'qiz trace' and 'qiz verify'", .{});
     if (opts.verify_options_set) return fail(diag, error.UnsupportedFeature, "DNSSEC verification options are only supported by 'qiz verify'", .{});
     if (opts.bench_options_set) return fail(diag, error.UnsupportedFeature, "benchmark options are only supported by 'qiz bench'", .{});
@@ -96,6 +110,7 @@ fn validateVerify(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.short_option_set) return fail(diag, error.OutputConflict, "verify does not support '--short' or '--no-short'", .{});
     if (opts.query_file != null) return fail(diag, error.UnsupportedFeature, "verify does not support '--file'", .{});
     if (opts.rdap_base != null) return fail(diag, error.UnsupportedFeature, "verify does not support '--rdap-base'", .{});
+    if (opts.trace_follow_cname) return fail(diag, error.UnsupportedFeature, "verify does not support '--follow-cname'", .{});
     if (opts.bench_options_set) return fail(diag, error.UnsupportedFeature, "verify does not support benchmark options", .{});
     if (opts.verify_iterative) {
         if (opts.servers.items.len != 0) {
@@ -213,6 +228,7 @@ fn validateBench(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.verbose) return fail(diag, error.UnsupportedFeature, "bench does not support '--verbose'", .{});
     if (opts.rdap_base != null) return fail(diag, error.UnsupportedFeature, "bench does not support '--rdap-base'", .{});
     if (opts.trace_roots.items.len != 0) return fail(diag, error.UnsupportedFeature, "bench does not support '--root'", .{});
+    if (opts.trace_follow_cname) return fail(diag, error.UnsupportedFeature, "bench does not support '--follow-cname'", .{});
     if (opts.max_queries_set) return fail(diag, error.UnsupportedFeature, "bench does not support '--max-queries'", .{});
     if (opts.verify_options_set) return fail(diag, error.UnsupportedFeature, "bench does not support verify options", .{});
     if (opts.server_strategy_set) return fail(diag, error.UnsupportedFeature, "bench runs every server and does not support '--server-strategy'", .{});
@@ -250,7 +266,7 @@ fn validateRdap(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.dns_flags_set or opts.edns_options_set or opts.tcp_fallback_set) {
         return fail(diag, error.UnsupportedFeature, "whois does not support DNS flags, EDNS, or --tcp-fallback options", .{});
     }
-    if (opts.trace_roots.items.len != 0 or opts.max_queries_set or opts.verify_options_set or opts.bench_options_set) {
+    if (opts.trace_roots.items.len != 0 or opts.trace_follow_cname or opts.max_queries_set or opts.verify_options_set or opts.bench_options_set) {
         return fail(diag, error.UnsupportedFeature, "whois does not support trace, verify, or benchmark options", .{});
     }
     if (opts.doh_path_set or opts.doh_method_set or opts.http_version_set or opts.doh_headers.items.len != 0 or opts.tls_server_name != null) {
@@ -308,6 +324,34 @@ fn validRequestTarget(path: []const u8) bool {
 fn hasUnsafeHttpByte(text: []const u8) bool {
     for (text) |c| if (c <= ' ' or c >= 0x7f or c == '#') return true;
     return false;
+}
+
+fn isValidEcsInput(text: []const u8) bool {
+    if (text.len == 0) return false;
+    if (std.mem.eql(u8, text, "0")) return true;
+    if (std.mem.findScalar(u8, text, '/')) |slash| {
+        const addr_text = text[0..slash];
+        const prefix_text = text[slash + 1 ..];
+        if (prefix_text.len == 0) return false;
+        const prefix = std.fmt.parseInt(u8, prefix_text, 10) catch return false;
+        const parsed = dns.ip_literal.parse(addr_text) catch return false;
+        const max_prefix: u8 = switch (parsed) {
+            .ip4 => 32,
+            .ip6 => 128,
+        };
+        return prefix <= max_prefix;
+    }
+    _ = dns.ip_literal.parse(text) catch return false;
+    return true;
+}
+
+fn isValidCookieInput(text: []const u8) bool {
+    if (text.len == 0) return true;
+    if (text.len % 2 != 0 or text.len > 80 or (text.len != 16 and text.len < 32)) return false;
+    for (text) |c| {
+        if (!std.ascii.isHex(c)) return false;
+    }
+    return true;
 }
 
 fn isValidVerifyTimeSyntax(text: []const u8) bool {

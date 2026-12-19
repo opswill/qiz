@@ -63,3 +63,86 @@ test "validation rejects empty TLS SNI, port zero proxy/rdap, bench -x type conf
         try std.testing.expectError(error.UnsupportedFeature, qiz.validate.options(&opts));
     }
 }
+
+test "validation rejects --short with --verbose and validates --ecs/--cookie early" {
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "@1.1.1.1", "example.com", "--short", "--verbose" });
+        defer opts.deinit(std.testing.allocator);
+        try std.testing.expectError(error.OutputConflict, qiz.validate.options(&opts));
+    }
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "@1.1.1.1", "example.com", "--ecs=not-an-ip" });
+        defer opts.deinit(std.testing.allocator);
+        try std.testing.expectError(error.InvalidEcs, qiz.validate.options(&opts));
+    }
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "@1.1.1.1", "example.com", "--ecs=192.0.2.1/33" });
+        defer opts.deinit(std.testing.allocator);
+        try std.testing.expectError(error.InvalidEcs, qiz.validate.options(&opts));
+    }
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "@1.1.1.1", "example.com", "--ecs=192.0.2.1" });
+        defer opts.deinit(std.testing.allocator);
+        try qiz.validate.options(&opts);
+    }
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "@1.1.1.1", "example.com", "--ecs=0" });
+        defer opts.deinit(std.testing.allocator);
+        try qiz.validate.options(&opts);
+    }
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "@1.1.1.1", "example.com", "--cookie=1234" });
+        defer opts.deinit(std.testing.allocator);
+        try std.testing.expectError(error.InvalidCookie, qiz.validate.options(&opts));
+    }
+}
+
+test "multi-type query parsing and command restrictions" {
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "@1.1.1.1", "example.com", "-t", "A", "-t", "AAAA,MX" });
+        defer opts.deinit(std.testing.allocator);
+        try qiz.validate.options(&opts);
+        try std.testing.expectEqual(@as(usize, 3), opts.query_types.items.len);
+        try std.testing.expectEqual(@as(u16, 1), opts.query_types.items[0]);
+        try std.testing.expectEqual(@as(u16, 28), opts.query_types.items[1]);
+        try std.testing.expectEqual(@as(u16, 15), opts.query_types.items[2]);
+    }
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "@1.1.1.1", "example.com", "-t", "A,AAAA" });
+        defer opts.deinit(std.testing.allocator);
+        try qiz.validate.options(&opts);
+        try std.testing.expectEqual(@as(usize, 2), opts.bench_types.items.len);
+    }
+    try std.testing.expectError(error.MultipleTypesUnsupported, qiz.cli.parse(std.testing.allocator, &.{ "trace", "example.com", "-t", "A", "-t", "AAAA" }));
+    try std.testing.expectError(error.MultipleTypesUnsupported, qiz.cli.parse(std.testing.allocator, &.{ "verify", "@1.1.1.1", "example.com", "A,AAAA" }));
+    try std.testing.expectError(error.UnknownType, qiz.cli.parse(std.testing.allocator, &.{ "@1.1.1.1", "example.com", "A," }));
+}
+
+test "trace --follow-cname is only allowed on trace command" {
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "trace", "example.com", "--follow-cname" });
+        defer opts.deinit(std.testing.allocator);
+        try std.testing.expect(opts.trace_follow_cname);
+        try qiz.validate.options(&opts);
+    }
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "@1.1.1.1", "example.com", "--follow-cname" });
+        defer opts.deinit(std.testing.allocator);
+        try std.testing.expectError(error.UnsupportedFeature, qiz.validate.options(&opts));
+    }
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "verify", "@1.1.1.1", "example.com", "--follow-cname" });
+        defer opts.deinit(std.testing.allocator);
+        try std.testing.expectError(error.UnsupportedFeature, qiz.validate.options(&opts));
+    }
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "@1.1.1.1", "example.com", "--follow-cname" });
+        defer opts.deinit(std.testing.allocator);
+        try std.testing.expectError(error.UnsupportedFeature, qiz.validate.options(&opts));
+    }
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "whois", "example.com", "--follow-cname" });
+        defer opts.deinit(std.testing.allocator);
+        try std.testing.expectError(error.UnsupportedFeature, qiz.validate.options(&opts));
+    }
+}

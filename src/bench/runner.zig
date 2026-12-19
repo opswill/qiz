@@ -34,7 +34,15 @@ pub fn runWithProgress(io: std.Io, allocator: std.mem.Allocator, opts: *const Op
     var queries: std.ArrayList(QueryLine) = .empty;
     defer queries.deinit(allocator);
     if (opts.query_file) |path| {
-        const content = std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1024 * 1024 + 1)) catch |err| switch (err) {
+        const content = if (std.mem.eql(u8, path, "-")) blk: {
+            var buf: [4096]u8 = undefined;
+            var reader = std.Io.File.stdin().reader(io, &buf);
+            break :blk reader.interface.allocRemaining(allocator, .limited(1024 * 1024 + 1)) catch |err| switch (err) {
+                error.StreamTooLong => return error.FileTooBig,
+                error.ReadFailed => return reader.err orelse error.ReadFailed,
+                else => return err,
+            };
+        } else std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1024 * 1024 + 1)) catch |err| switch (err) {
             error.StreamTooLong => return error.FileTooBig,
             else => return err,
         };
