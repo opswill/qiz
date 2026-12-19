@@ -109,14 +109,13 @@ const query_help =
     \\  To query a name that matches a command, add a trailing dot: qiz trace. A
     \\
     \\Target:
-    \\  @server, --server <server>            DNS server; repeatable
+    \\  @server, --server <server>            DNS server (single server; defaults to system resolver)
     \\  -p, --port <n>                        Override server port
     \\  -t, --type <type>                     Query type, default A; repeatable or comma-separated
     \\  --class <class>                       Query class, default IN
     \\  -r, --reverse <ip>                    Reverse PTR lookup
     \\  -f, --file <path>                     Query file or '-' for stdin; excludes name/type/class
     \\  --idn, --no-idn                       Toggle Punycode conversion, default on
-    \\  --server-strategy <first|all|race>    Multi-server behavior, default first
     \\
     \\Transport:
     \\  -P, --protocol <udp|tcp|dot|doh|doq>  Select DNS transport
@@ -216,7 +215,7 @@ const verify_help =
     \\  2  Invalid arguments or trust anchor configuration
     \\
     \\Not supported: --short/--no-short, -V/--version, --no-edns, --rd/--no-rd, --cd/--no-cd,
-    \\  --ad/--no-ad, --dnssec/--no-dnssec, --file, --follow-cname, --server-strategy all/race, whois, and bench options.
+    \\  --ad/--no-ad, --dnssec/--no-dnssec, --file, --follow-cname, whois, and bench options.
     \\
 ;
 
@@ -252,7 +251,7 @@ const trace_help =
     \\  -v, --verbose                         Detailed human diagnostics
     \\  -h, --help                            Show trace help
     \\
-    \\Not supported: @server/--server, --port, --server-strategy, --file, --short/--no-short,
+    \\Not supported: @server/--server, --port, --file, --short/--no-short,
     \\  -V/--version, --rd/--no-rd, --dnssec/--no-dnssec, DoT/DoH/DoQ,
     \\  TLS/DoH settings, verify, whois, and bench options.
     \\
@@ -279,7 +278,7 @@ const whois_help =
     \\  -v, --verbose                         Human details, notices, and links
     \\  -h, --help                            Show whois help
     \\
-    \\Not supported: @server/--server, --port, --server-strategy, -r/--reverse, --type, --class, --file,
+    \\Not supported: @server/--server, --port, -r/--reverse, --type, --class, --file,
     \\  --short/--no-short, -V/--version, DNS transports, DNS flags/EDNS, retries, TCP fallback,
     \\  TLS server name, DoH, verify, trace, and bench options.
     \\
@@ -333,6 +332,6 @@ const bench_help =
     \\  -h, --help                            Show benchmark help
     \\
     \\A run with zero successful responses exits nonzero.
-    \\Not supported: --short/--no-short, --verbose, -V/--version, --server-strategy, verify, trace, and whois options.
+    \\Not supported: --short/--no-short, --verbose, -V/--version, verify, trace, and whois options.
     \\
 ;

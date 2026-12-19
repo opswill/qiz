@@ -6,7 +6,6 @@ const Protocol = @import("../options.zig").Protocol;
 const HttpVersion = @import("../options.zig").HttpVersion;
 const udp_compat = @import("../transport/udp.zig");
 const tcp_compat = @import("../transport/tcp.zig");
-const net = @import("../platform/compat/net.zig");
 const doh_compat = @import("../protocol/doh/h1.zig");
 const doh2_compat = @import("../protocol/doh/h2.zig");
 const doh_negotiate = @import("../protocol/doh/negotiate.zig");
@@ -63,7 +62,6 @@ pub fn queryWithBudget(io: std.Io, allocator: std.mem.Allocator, opts: *const Op
 
 fn queryInternal(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, budget: ?*Budget) !Result {
     if (opts.servers.items.len == 0) return error.MissingServer;
-    if (opts.server_strategy == .race and budget == null) return queryRace(io, allocator, opts, packet);
     var last_err: anyerror = error.NetworkFailed;
     for (opts.servers.items, 0..) |_, i| {
         return queryServerInternal(io, allocator, opts, packet, i, budget) catch |err| {
@@ -73,129 +71,6 @@ fn queryInternal(io: std.Io, allocator: std.mem.Allocator, opts: *const Options,
         };
     }
     return last_err;
-}
-
-fn queryRace(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, packet: []const u8) !Result {
-    if (opts.servers.items.len == 0) return error.MissingServer;
-    if (opts.servers.items.len == 1) return queryServer(io, allocator, opts, packet, 0);
-    if (opts.protocol == .udp and opts.proxy == null) return queryRaceUdp(io, allocator, opts, packet);
-    return queryRaceConcurrent(io, allocator, opts, packet);
-}
-
-fn queryRaceUdp(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, packet: []const u8) !Result {
-    const servers = try asciiServers(allocator, opts.servers.items);
-    defer freeAsciiServers(allocator, servers);
-
-    var last_err: anyerror = error.Timeout;
-    var attempt: u16 = 0;
-    while (attempt <= opts.retries) : (attempt += 1) {
-        const race = udp_compat.queryRace(io, allocator, servers, packet, opts.timeout_ms, opts.address_family, opts.bind_addr, opts.bind_port, udpResponseLimit(opts), validateResponseMatchesQuery) catch |err| {
-            if (!isRetryable(err)) return err;
-            last_err = err;
-            continue;
-        };
-        if (opts.tcp_fallback and race.response.len >= 4 and (race.response[2] & 0x02) != 0) {
-            allocator.free(race.response);
-            if (race.peer_ip) |ip| allocator.free(ip);
-            var result = try tcpResult(allocator, opts, packet, race.server_index, null);
-            result.retries += attempt;
-            return result;
-        }
-        return .{ .response = race.response, .protocol = .udp, .server_index = race.server_index, .retries = attempt, .resolved_ip = race.peer_ip };
-    }
-    return last_err;
-}
-
-const RaceShared = struct {
-    io: std.Io,
-    mutex: std.Io.Mutex = .init,
-    condition: std.Io.Condition = .init,
-    pending: usize,
-    winner: ?usize = null,
-    last_err: anyerror = error.NetworkFailed,
-};
-
-const RaceWorker = struct {
-    shared: *RaceShared,
-    opts: *const Options,
-    packet: []const u8,
-    server_index: usize,
-    cancellation: net.Cancellation = .init,
-    result: ?Result = null,
-};
-
-fn queryRaceConcurrent(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, packet: []const u8) !Result {
-    const worker_allocator = std.heap.smp_allocator;
-    const workers = try allocator.alloc(RaceWorker, opts.servers.items.len);
-    defer allocator.free(workers);
-    const threads = try allocator.alloc(std.Thread, workers.len);
-    defer allocator.free(threads);
-
-    var shared: RaceShared = .{ .io = io, .pending = workers.len };
-    for (workers, 0..) |*worker, i| worker.* = .{
-        .shared = &shared,
-        .opts = opts,
-        .packet = packet,
-        .server_index = i,
-    };
-
-    var spawned: usize = 0;
-    errdefer {
-        for (workers[0..spawned]) |*worker| worker.cancellation.request();
-        for (threads[0..spawned]) |thread| thread.join();
-        for (workers[0..spawned]) |*worker| if (worker.result) |*result| result.deinit(worker_allocator);
-    }
-    for (workers, 0..) |*worker, i| {
-        threads[i] = try std.Thread.spawn(.{}, runRaceWorker, .{worker});
-        spawned += 1;
-    }
-
-    shared.mutex.lockUncancelable(io);
-    while (shared.winner == null and shared.pending != 0) shared.condition.waitUncancelable(io, &shared.mutex);
-    const winner = shared.winner;
-    const last_err = shared.last_err;
-    shared.mutex.unlock(io);
-
-    if (winner) |winner_index| {
-        for (workers, 0..) |*worker, i| if (i != winner_index) worker.cancellation.request();
-    }
-    for (threads) |thread| thread.join();
-    spawned = 0;
-    defer for (workers) |*worker| if (worker.result) |*result| result.deinit(worker_allocator);
-
-    const winner_index = winner orelse return last_err;
-    const worker_result = workers[winner_index].result.?;
-    const response = try allocator.dupe(u8, worker_result.response);
-    errdefer allocator.free(response);
-    const resolved_ip = if (worker_result.resolved_ip) |ip| try allocator.dupe(u8, ip) else null;
-    errdefer if (resolved_ip) |ip| allocator.free(ip);
-    const diagnostics = try worker_result.diagnostics.clone(allocator);
-    return .{
-        .response = response,
-        .protocol = worker_result.protocol,
-        .server_index = worker_result.server_index,
-        .retries = worker_result.retries,
-        .http_version = worker_result.http_version,
-        .resolved_ip = resolved_ip,
-        .diagnostics = diagnostics,
-    };
-}
-
-fn runRaceWorker(worker: *RaceWorker) void {
-    const old_cancellation = net.swapCancellation(&worker.cancellation);
-    defer _ = net.swapCancellation(old_cancellation);
-
-    const result = queryServer(worker.shared.io, std.heap.smp_allocator, worker.opts, worker.packet, worker.server_index);
-    worker.shared.mutex.lockUncancelable(worker.shared.io);
-    defer worker.shared.mutex.unlock(worker.shared.io);
-    if (result) |value| {
-        worker.result = value;
-        if (worker.shared.winner == null) worker.shared.winner = worker.server_index;
-    } else |err| {
-        worker.shared.last_err = err;
-    }
-    worker.shared.pending -= 1;
-    worker.shared.condition.signal(worker.shared.io);
 }
 
 pub fn queryServer(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, server_index: usize) !Result {
@@ -435,31 +310,6 @@ fn isRetryable(err: anyerror) bool {
         => false,
         else => true,
     };
-}
-
-fn asciiServers(allocator: std.mem.Allocator, servers: []const Server) ![]Server {
-    const out = try allocator.alloc(Server, servers.len);
-    errdefer allocator.free(out);
-    var initialized: usize = 0;
-    errdefer for (out[0..initialized]) |server| {
-        if (server.owned_host) allocator.free(server.host);
-    };
-
-    for (servers, 0..) |server, i| {
-        const host = try idn.toAscii(allocator, server.host);
-        out[i] = server;
-        out[i].host = host.text;
-        out[i].owned_host = host.owned;
-        initialized += 1;
-    }
-    return out;
-}
-
-fn freeAsciiServers(allocator: std.mem.Allocator, servers: []Server) void {
-    for (servers) |server| {
-        if (server.owned_host) allocator.free(server.host);
-    }
-    allocator.free(servers);
 }
 
 fn resultFromResponse(allocator: std.mem.Allocator, packet: []const u8, response: []u8, protocol: Protocol, server_index: usize, retries: u16) !Result {

@@ -76,7 +76,6 @@ fn runBackpressure(count: u32, timeout_ms: u32, delay_ms: u32, reply: bool) !str
         .duration_ms = null,
         .server_count = 1,
         .stats = &stats,
-        .server_stats = &.{},
         .jsonl = null,
     });
     const elapsed_ms = started.durationTo(std.Io.Clock.Timestamp.now(std.testing.io, .awake)).raw.toMilliseconds();

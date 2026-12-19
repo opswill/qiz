@@ -147,7 +147,7 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 
 | 参数 | 说明 |
 |---|---|
-| `@server`, `--server <server>` | 指定 DNS server（`@host`、`@host:port`、`@[::1]:53` 或 URI），可重复 |
+| `@server`, `--server <server>` | 指定单个 DNS server（`@host`、`@host:port`、`@[::1]:53` 或 URI；省略时使用系统 resolver） |
 | `-p, --port <port>` | 覆盖 server 端口 |
 | `-t, --type <type>` | 查询类型，默认 `A`（普通 `query` 与 `bench` 下可重复或逗号分隔，如 `-t A,AAAA`） |
 | `--class <class>` | 查询 class，默认 `IN` |
@@ -161,13 +161,12 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 > [!NOTE]
 > 普通 query 中 `--file` 不能与位置 `name` 或显式 `--type`/`--class` 同时使用。
 
-### 协议、网络与多 Server 策略
+### 协议与网络
 
 | 参数 | 说明 |
 |---|---|
 | `-P, --protocol <p>` | 选择协议：`udp`、`tcp`、`dot`、`doh`、`doq` |
 | `--udp`, `--tcp`, `--dot`, `--doh`, `--doq` | 协议快捷参数 |
-| `--server-strategy <first\|all\|race>` | 多 server 策略（仅普通 query），默认 `first` |
 | `-4, --ipv4`, `-6, --ipv6` | 强制 IPv4 或 IPv6 |
 | `--bind <addr>` | 绑定本地源地址和可选端口（支持 `addr[#port]`、`ipv4:port`、`[ipv6]:port`） |
 | `--proxy <socks5://[user:pass@]host:port>` | 使用 SOCKS5 代理（端口必填；UDP/DoH3/DoQ 需代理支持 UDP ASSOCIATE） |
@@ -182,22 +181,6 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 | `tls://host` | DoT | `853` |
 | `https://host/path` | DoH | `443` |
 | `quic://host` | DoQ | `853` |
-
-**多 Server 策略：**
-
-通过重复 `@server` 或 `--server` 指定多个服务器；以下策略仅适用于普通 query。
-
-| 策略 | 执行方式与结果 | 适用场景 |
-|---|---|---|
-| `first`（默认） | 按服务器配置顺序查询，取得首个合法响应后停止，只输出该响应。超时等可恢复错误按重试配置处理后，仍失败则尝试下一台；不可恢复错误直接终止。并非只查询第一台服务器。 | 按优先级查询，备用服务器故障切换 |
-| `all` | 按配置顺序逐台查询（非并发），输出每台的响应或查询错误；单台查询失败后继续查询其余服务器，存在失败时最终返回非零退出码。`--json` 将结果放入 `responses` 数组，失败项包含 `error` 字段。 | 对比不同服务器的解析结果 |
-| `race` | 并发向多个服务器查询，只输出首个合法响应，并取消其余网络 I/O；全部失败时报告错误。支持全部 DNS 传输协议，但无法取消正在执行的系统 hostname lookup。 | 优先获取最快响应 |
-
-```sh
-qiz @1.1.1.1 @8.8.8.8 example.com A --server-strategy first
-qiz @1.1.1.1 @8.8.8.8 example.com A --server-strategy all --json
-qiz @1.1.1.1 @8.8.8.8 example.com A --server-strategy race
-```
 
 ### DoH、DoT、DoQ 与 TLS
 
@@ -243,7 +226,7 @@ EDNS 默认开启，默认 UDP payload size 为 `1232`；遇 `BADVERS`/`FORMERR`
 | 参数 | 说明 |
 |---|---|
 | `-s, --short`, `--no-short` | 仅输出 answer RDATA（与 `--json`、`--verbose` 互斥；永不着色） |
-| `-j, --json` | 输出 JSON 文档（含 `resolved_ip`；配合 `-v/--verbose` 输出 `diagnostics`；多类型/`--server-strategy all`/`--file` 下返回 `responses` 数组；永不着色） |
+| `-j, --json` | 输出 JSON 文档（含 `resolved_ip`；配合 `-v/--verbose` 输出 `diagnostics`；多类型/`--file` 下返回 `responses` 数组；永不着色） |
 | `--color <auto\|always\|never>` | 控制所有子命令的终端着色（默认 `auto`：`stdout`/`stderr` 独立检测 TTY，遵循非空 `NO_COLOR` 与 `TERM=dumb`） |
 | `-v, --verbose` | 在 human 输出后追加 header、完整 section、EDNS、TLS/DoH 诊断与 wire hex |
 | `-T, --timeout <ms\|duration>` | 单次网络超时，支持纯毫秒或 `<n>[ms\|s\|m\|h]`，默认 `5000ms`（不含系统 hostname lookup） |
@@ -286,7 +269,7 @@ qiz verify @1.1.1.1 example.com A --verify-time 2026-12-09T00:00:00Z --max-queri
 | `2` | 参数非法/冲突或信任锚配置错误 |
 
 > [!NOTE]
-> 自定义信任锚按最长后缀匹配，验证失败不回退上级或根锚。支持默认 human、`-v`、`--json`；不支持 `--short`、`-V`、`--no-edns`、RD/CD/AD/DO 覆盖、`--file`、`--server-strategy all/race`。
+> 自定义信任锚按最长后缀匹配，验证失败不回退上级或根锚。支持默认 human、`-v`、`--json`；不支持 `--short`、`-V`、`--no-edns`、RD/CD/AD/DO 覆盖、`--file`。
 
 ### `qiz trace` — 迭代追踪
 

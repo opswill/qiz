@@ -36,7 +36,6 @@ pub const Config = struct {
     duration_ms: ?u64,
     server_count: usize,
     stats: ?*BenchStats,
-    server_stats: []BenchStats,
     jsonl: ?*std.Io.Writer,
     progress: ?*bench_progress.Progress = null,
     jsonl_token_start: u64 = 0,
@@ -88,7 +87,6 @@ const Worker = struct {
         window: usize,
         duration_ms: ?u64,
         stats: ?*BenchStats,
-        server_stats: []BenchStats,
     };
 
     pub fn init(self: *Worker, allocator: std.mem.Allocator, args: InitArgs) !void {
@@ -102,7 +100,6 @@ const Worker = struct {
             .shared = args.shared,
             .template = args.template,
             .stats = args.stats,
-            .server_stats = args.server_stats,
             .timeout_ns = @as(u64, args.opts.timeout_ms) * std.time.ns_per_ms,
             .duration_ns = if (args.duration_ms) |ms| ms * std.time.ns_per_ms else null,
         };

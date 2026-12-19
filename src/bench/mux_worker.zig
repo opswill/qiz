@@ -42,7 +42,6 @@ pub const Base = struct {
     shared: *Shared,
     template: []const u8,
     stats: ?*bench_stats.Stats,
-    server_stats: []bench_stats.Stats,
     timeout_ns: u64,
     duration_ns: ?u64,
     nearest_deadline: u64 = NO_DEADLINE,
@@ -166,9 +165,6 @@ pub const Base = struct {
     ) void {
         const stats = self.stats orelse return;
         bench_stats.recordSuccess(stats, rcode, ancount, elapsed_ns, bytes, 0);
-        if (self.server_stats.len != 0) {
-            bench_stats.recordSuccess(&self.server_stats[server_index], rcode, ancount, elapsed_ns, bytes, 0);
-        }
         if (self.shared.progress) |progress| progress.recordSuccess();
         if (self.shared.jsonl) |writer| {
             self.shared.jsonl_mutex.lock(self.io) catch |err| {
@@ -185,9 +181,6 @@ pub const Base = struct {
     pub fn recordFailure(self: *Base, server_index: usize, err: anyerror, elapsed_ns: u64, token: u64) void {
         const stats = self.stats orelse return;
         bench_stats.recordFailure(stats, err);
-        if (self.server_stats.len != 0) {
-            bench_stats.recordFailure(&self.server_stats[server_index], err);
-        }
         if (self.shared.progress) |progress| progress.recordFailure();
         if (self.shared.jsonl) |writer| {
             self.shared.jsonl_mutex.lock(self.io) catch |lock_err| {
@@ -221,11 +214,6 @@ pub fn runWorkers(
     defer allocator.free(worker_stats);
     for (worker_stats) |*stats| stats.* = .{};
 
-    const track_servers = config.stats != null and config.server_stats.len != 0;
-    const worker_server_stats = try allocator.alloc(bench_stats.Stats, if (track_servers) thread_count * config.server_count else 0);
-    defer allocator.free(worker_server_stats);
-    for (worker_server_stats) |*stats| stats.* = .{};
-
     const workers = try allocator.alloc(Worker, thread_count);
     defer allocator.free(workers);
     var initialized: usize = 0;
@@ -244,7 +232,6 @@ pub fn runWorkers(
             .window = window,
             .duration_ms = config.duration_ms,
             .stats = if (config.stats != null) &worker_stats[thread_index] else null,
-            .server_stats = if (track_servers) worker_server_stats[thread_index * config.server_count ..][0..config.server_count] else &.{},
         });
         initialized += 1;
         ref_offset += ref_count;
@@ -276,13 +263,6 @@ pub fn runWorkers(
 
     if (config.stats) |total_stats| {
         for (worker_stats) |*stats| bench_stats.merge(total_stats, stats);
-        if (track_servers) {
-            for (0..thread_count) |thread_index| {
-                for (0..config.server_count) |server_index| {
-                    bench_stats.merge(&config.server_stats[server_index], &worker_server_stats[thread_index * config.server_count + server_index]);
-                }
-            }
-        }
     }
     return started;
 }

@@ -18,27 +18,25 @@ pub fn recordQueryResult(
     job: *const bench_job.Job,
     result: *const bench_job.Result,
     stats: ?*bench_stats.Stats,
-    server_stats: ?*bench_stats.Stats,
     jsonl: ?*std.Io.Writer,
     jsonl_mutex: ?*std.Io.Mutex,
     progress: ?*bench_progress.Progress,
 ) !bool {
     if (result.err) |err| {
-        try recordFailure(io, job, result, stats, server_stats, jsonl, jsonl_mutex, progress, err);
+        try recordFailure(io, job, result, stats, jsonl, jsonl_mutex, progress, err);
         return false;
     }
     const response = result.response.?;
     const bytes = response.len;
 
     const validated = validateResponseMatchesJob(job, response) catch |err| {
-        try recordFailure(io, job, result, stats, server_stats, jsonl, jsonl_mutex, progress, err);
+        try recordFailure(io, job, result, stats, jsonl, jsonl_mutex, progress, err);
         return false;
     };
 
     const rcode = validated.fullRcode();
     if (stats) |s| {
         bench_stats.recordSuccess(s, rcode, validated.header.ancount, result.ns, bytes, result.retries);
-        if (server_stats) |ss| bench_stats.recordSuccess(ss, rcode, validated.header.ancount, result.ns, bytes, result.retries);
         if (progress) |p| p.recordSuccess();
         if (jsonl) |w| {
             if (jsonl_mutex) |mutex| {
@@ -58,7 +56,6 @@ fn recordFailure(
     job: *const bench_job.Job,
     result: *const bench_job.Result,
     stats: ?*bench_stats.Stats,
-    server_stats: ?*bench_stats.Stats,
     jsonl: ?*std.Io.Writer,
     jsonl_mutex: ?*std.Io.Mutex,
     progress: ?*bench_progress.Progress,
@@ -67,7 +64,6 @@ fn recordFailure(
     // Warmup runs pass `stats == null`; transient warmup failures must not abort the benchmark.
     const s = stats orelse return;
     bench_stats.recordFailure(s, err);
-    if (server_stats) |ss| bench_stats.recordFailure(ss, err);
     if (progress) |p| p.recordFailure();
     if (jsonl) |w| {
         if (jsonl_mutex) |mutex| {

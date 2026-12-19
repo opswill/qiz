@@ -65,7 +65,7 @@ test "bench udp multi-in-flight records timeouts under loss and terminates" {
     try std.testing.expect(std.mem.find(u8, text, "success       24") != null);
 }
 
-test "bench udp multi-in-flight splits queries across servers" {
+test "bench udp multi-in-flight only targets first server when resolver list has backups" {
     var first: FakeUdpBenchDns = .{};
     try first.init();
     defer first.deinit();
@@ -73,14 +73,16 @@ test "bench udp multi-in-flight splits queries across servers" {
     try second.init();
     defer second.deinit();
 
-    const first_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{first.port});
-    defer std.testing.allocator.free(first_arg);
-    const second_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{second.port});
-    defer std.testing.allocator.free(second_arg);
-
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", first_arg, second_arg, "udp-multiplex.example", "--count", "16", "--concurrency", "4", "--timeout", "2000" });
+    var opts: qiz.options.Options = .{
+        .command = .bench,
+        .name = "udp-multiplex.example",
+        .bench_count = 16,
+        .bench_concurrency = 4,
+        .timeout_ms = 2000,
+    };
     defer opts.deinit(std.testing.allocator);
-    try qiz.validate.options(&opts);
+    try opts.servers.append(std.testing.allocator, .{ .original = "127.0.0.1", .host = "127.0.0.1", .port = first.port });
+    try opts.servers.append(std.testing.allocator, .{ .original = "127.0.0.1", .host = "127.0.0.1", .port = second.port });
 
     var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer out.deinit();
@@ -88,9 +90,9 @@ test "bench udp multi-in-flight splits queries across servers" {
     const text = try out.toOwnedSlice();
     defer std.testing.allocator.free(text);
 
-    try std.testing.expect(std.mem.find(u8, text, "Requests:    32") != null);
+    try std.testing.expect(std.mem.find(u8, text, "Requests:    16") != null);
     try std.testing.expectEqual(@as(u32, 16), first.queries.load(.seq_cst));
-    try std.testing.expectEqual(@as(u32, 16), second.queries.load(.seq_cst));
+    try std.testing.expectEqual(@as(u32, 0), second.queries.load(.seq_cst));
 }
 
 test "bench udp multi-in-flight rejects mismatched question" {

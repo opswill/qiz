@@ -44,14 +44,12 @@ test "bench options accept equals form" {
     try qiz.validate.options(&opts);
 }
 
-test "bench uses all servers with json summary" {
+test "bench rejects multiple servers" {
     var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "@192.0.2.1", "@192.0.2.2", "example.com", "--json", "--count=1" });
     defer opts.deinit(std.testing.allocator);
 
     try std.testing.expectEqual(@as(usize, 2), opts.servers.items.len);
-    try std.testing.expectEqual(qiz.options.ServerStrategy.all, opts.server_strategy);
-    try std.testing.expectEqual(qiz.options.OutputMode.json, opts.output);
-    try qiz.validate.options(&opts);
+    try std.testing.expectError(error.MultipleServersUnsupported, qiz.validate.options(&opts));
 }
 
 test "bench concurrency supports implemented transports" {
@@ -84,15 +82,8 @@ test "bench concurrency supports implemented transports" {
     try qiz.validate.options(&doq);
 }
 
-test "bench uses all servers and rejects server strategy" {
-    var default_all = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "@192.0.2.1", "@192.0.2.2", "example.com", "--count=1" });
-    defer default_all.deinit(std.testing.allocator);
-    try std.testing.expectEqual(qiz.options.ServerStrategy.all, default_all.server_strategy);
-    try qiz.validate.options(&default_all);
-
-    var explicit = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "@192.0.2.1", "@192.0.2.2", "example.com", "--server-strategy=all", "--count=1" });
-    defer explicit.deinit(std.testing.allocator);
-    try std.testing.expectError(error.UnsupportedFeature, qiz.validate.options(&explicit));
+test "bench rejects removed server-strategy option" {
+    try std.testing.expectError(error.UnknownOption, qiz.cli.parse(std.testing.allocator, &.{ "bench", "@192.0.2.1", "example.com", "--server-strategy=all", "--count=1" }));
 }
 
 test "bench fail conditions and progress parse" {
@@ -163,16 +154,6 @@ test "bench connections accept udp tcp dot doh and doq" {
     var concurrent = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "@1.1.1.1", "example.com", "--tcp", "--connections", "2", "--concurrency", "2" });
     defer concurrent.deinit(std.testing.allocator);
     try qiz.validate.options(&concurrent);
-}
-
-test "bench rejects a multi-server count that overflows tokens" {
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "@192.0.2.1", "@192.0.2.2", "example.com", "--count=4294967295" });
-    defer opts.deinit(std.testing.allocator);
-    try qiz.validate.options(&opts);
-
-    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
-    defer out.deinit();
-    try std.testing.expectError(error.InvalidCount, qiz.bench.run(std.testing.io, std.testing.allocator, &opts, &out.writer));
 }
 
 test "bench --fail accepts case-insensitive condition names" {

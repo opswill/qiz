@@ -12,12 +12,13 @@ pub fn durationMs(opts: *const Options, warmup: bool) ?u64 {
 }
 
 pub fn activeServerCount(opts: *const Options) usize {
-    return opts.servers.items.len;
+    return if (opts.servers.items.len == 0) 0 else 1;
 }
 
 pub fn totalCount(opts: *const Options, warmup: bool) !?u32 {
     if (durationMs(opts, warmup) != null) return null;
-    return std.math.mul(u32, queryCount(opts, warmup), @intCast(activeServerCount(opts))) catch error.InvalidCount;
+    if (activeServerCount(opts) == 0) return 0;
+    return queryCount(opts, warmup);
 }
 
 pub fn elapsedMs(io: std.Io, started: std.Io.Clock.Timestamp) u64 {

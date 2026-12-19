@@ -727,7 +727,6 @@ fn resolveRecord(
 ) !bool {
     var local = opts.*;
     local.servers = .empty;
-    local.server_strategy = .first;
     local.rd = true;
     local.name = name;
     local.qtype = qtype;

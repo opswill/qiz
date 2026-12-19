@@ -147,7 +147,7 @@ Class names that are not built in require `CLASS<n>` or a number. For example, s
 
 | Option | Description |
 |---|---|
-| `@server`, `--server <server>` | DNS server (`@host`, `@host:port`, `@[::1]:53`, or URI); repeatable |
+| `@server`, `--server <server>` | Single DNS server (`@host`, `@host:port`, `@[::1]:53`, or URI; defaults to system resolver) |
 | `-p, --port <port>` | Override server port |
 | `-t, --type <type>` | Query type, default `A` (repeatable or comma-separated in `query` and `bench`, e.g. `-t A,AAAA`) |
 | `--class <class>` | Query class, default `IN` |
@@ -161,13 +161,12 @@ Class names that are not built in require `CLASS<n>` or a number. For example, s
 > [!NOTE]
 > In normal query mode, `--file` cannot be combined with a positional `name` or explicit `--type`/`--class`.
 
-### Protocols, Networking, and Multi-Server Strategy
+### Protocols and Networking
 
 | Option | Description |
 |---|---|
 | `-P, --protocol <p>` | Select transport: `udp`, `tcp`, `dot`, `doh`, `doq` |
 | `--udp`, `--tcp`, `--dot`, `--doh`, `--doq` | Transport shortcuts |
-| `--server-strategy <first\|all\|race>` | Multi-server strategy (normal query only), default `first` |
 | `-4, --ipv4`, `-6, --ipv6` | Force IPv4 or IPv6 |
 | `--bind <addr>` | Bind local source address and optional port (`addr[#port]`, `ipv4:port`, or `[ipv6]:port`) |
 | `--proxy <socks5://[user:pass@]host:port>` | SOCKS5 proxy (port required; UDP/DoH3/DoQ require UDP ASSOCIATE support) |
@@ -182,22 +181,6 @@ Class names that are not built in require `CLASS<n>` or a number. For example, s
 | `tls://host` | DoT | `853` |
 | `https://host/path` | DoH | `443` |
 | `quic://host` | DoQ | `853` |
-
-**Multi-server strategies:**
-
-Repeat `@server` or `--server` to specify multiple servers. These strategies apply only to normal query mode.
-
-| Strategy | Execution and results | Use case |
-|---|---|---|
-| `first` (default) | Query servers in configuration order, stopping at and printing only the first valid response. Recoverable errors such as timeouts follow the retry settings; if the query still fails, try the next server. Non-recoverable errors stop immediately. This does not mean querying only the first server. | Priority-based queries with failover to backup servers |
-| `all` | Query every server sequentially in configuration order (not concurrently), printing each response or query error. Continue after individual query failures and exit non-zero if any fail. With `--json`, results appear in a `responses` array and failed entries include an `error` field. | Compare answers from different servers |
-| `race` | Query servers concurrently, printing only the first valid response and canceling the remaining network I/O. Report an error if all fail. Works across all DNS transports, but cannot cancel in-flight system hostname lookups. | Obtain the fastest response |
-
-```sh
-qiz @1.1.1.1 @8.8.8.8 example.com A --server-strategy first
-qiz @1.1.1.1 @8.8.8.8 example.com A --server-strategy all --json
-qiz @1.1.1.1 @8.8.8.8 example.com A --server-strategy race
-```
 
 ### DoH, DoT, DoQ, and TLS
 
@@ -243,7 +226,7 @@ EDNS is enabled by default with a `1232`-byte UDP payload size. `BADVERS`/`FORME
 | Option | Description |
 |---|---|
 | `-s, --short`, `--no-short` | Print answer RDATA only (mutually exclusive with `--json` and `--verbose`; never colorized) |
-| `-j, --json` | Emit a JSON document (includes `resolved_ip`; with `-v/--verbose`, includes `diagnostics`; multi-type, `--server-strategy all`, and `--file` emit a `responses` array; never colorized) |
+| `-j, --json` | Emit a JSON document (includes `resolved_ip`; with `-v/--verbose`, includes `diagnostics`; multi-type and `--file` emit a `responses` array; never colorized) |
 | `--color <auto\|always\|never>` | Control ANSI terminal color across all commands (default `auto`: checks TTY independently per stream, respects non-empty `NO_COLOR` and `TERM=dumb`) |
 | `-v, --verbose` | Append header, full sections, EDNS, TLS/DoH diagnostics, and wire hex to human output |
 | `-T, --timeout <ms\|duration>` | Per-query network timeout in ms or `<n>[ms\|s\|m\|h]`, default `5000ms` (excludes system hostname lookup) |
@@ -286,7 +269,7 @@ qiz verify @1.1.1.1 example.com A --verify-time 2026-12-09T00:00:00Z --max-queri
 | `2` | Invalid/conflicting arguments or trust-anchor configuration error |
 
 > [!NOTE]
-> Custom trust anchors match by longest zone suffix and never silently fall back to parent or root anchors on failure. Supports default human output, `-v`, and `--json`; rejects `--short`, `-V`, `--no-edns`, RD/CD/AD/DO overrides, `--file`, and `--server-strategy all/race`.
+> Custom trust anchors match by longest zone suffix and never silently fall back to parent or root anchors on failure. Supports default human output, `-v`, and `--json`; rejects `--short`, `-V`, `--no-edns`, RD/CD/AD/DO overrides, and `--file`.
 
 ### `qiz trace` — Iterative Trace
 

@@ -301,32 +301,6 @@ test "network query: UDP truncation triggers TCP fallback and --no-tcp-fallback 
     }, canary.expectDnsJson);
 }
 
-test "network query: --server-strategy first, all, and race succeed across public resolvers" {
-    const first_candidates = [_]Candidate{
-        .{ .label = "strategy-first-udp", .args = &.{ "@223.5.5.5", "@1.1.1.1", "example.com", "A", "--server-strategy", "first", "--json" } },
-        .{ .label = "strategy-first-udp-global", .args = &.{ "@1.1.1.1", "@8.8.8.8", "example.com", "A", "--server-strategy", "first", "--json" } },
-        .{ .label = "strategy-first-doh2-ip", .args = &.{ "@https://8.8.8.8/dns-query", "@https://1.1.1.1/dns-query", "example.com", "A", "--http2", "--server-strategy", "first", "--json" } },
-    };
-    try canary.runCandidates("strategy-first", &first_candidates, DnsJsonExpect{
-        .require_ipv4_answer = true,
-    }, canary.expectDnsJson);
-
-    const all_candidates = [_]Candidate{
-        .{ .label = "strategy-all-udp", .args = &.{ "@223.5.5.5", "@1.1.1.1", "example.com", "A", "--server-strategy", "all", "--json" } },
-        .{ .label = "strategy-all-udp-global", .args = &.{ "@1.1.1.1", "@8.8.8.8", "example.com", "A", "--server-strategy", "all", "--json" } },
-        .{ .label = "strategy-all-doh2-ip", .args = &.{ "@https://8.8.8.8/dns-query", "@https://1.1.1.1/dns-query", "example.com", "A", "--http2", "--server-strategy", "all", "--json" } },
-    };
-    try canary.runCandidates("strategy-all", &all_candidates, &[_][]const u8{ "A", "A" }, expectResponsesArrayWithTypes);
-
-    const race_candidates = [_]Candidate{
-        .{ .label = "strategy-race-doh2-ip", .args = &.{ "@https://8.8.8.8/dns-query", "@https://1.1.1.1/dns-query", "example.com", "A", "--http2", "--server-strategy", "race", "--json" } },
-        .{ .label = "strategy-race-udp", .args = &.{ "@223.5.5.5", "@1.1.1.1", "@8.8.8.8", "example.com", "A", "--server-strategy", "race", "--json" } },
-    };
-    try canary.runCandidates("strategy-race", &race_candidates, DnsJsonExpect{
-        .require_ipv4_answer = true,
-    }, canary.expectDnsJson);
-}
-
 test "network query: --file executes batch queries with JSON responses output" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
