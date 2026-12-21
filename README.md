@@ -153,6 +153,8 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 | `--class <class>` | 查询 class，默认 `IN` |
 | `-r, --reverse <ip>` | IPv4 / IPv6 PTR 反向查询 |
 | `-f, --file <path>` | 批量查询文件（传 `-` 从 stdin 读取），每行 `name [type] [class]`（支持 `#` 注释，文件上限 1 MiB） |
+| `--search`, `--no-search` | 遇 `NXDOMAIN` 时按系统 DNS 搜索域列表展开查询（默认关闭；FQDN 及 `-r/--reverse` 不展开） |
+| `--ndots <n>` | 搜索域展开的点号阈值（`0..15`，默认取系统配置或 `1`；隐式启用 `--search`） |
 | `--idn`, `--no-idn` | 开关 Unicode label 的 Punycode 转换（默认开启，不执行完整 IDNA2008 校验） |
 | `-h, --help` | 显示帮助 |
 | `-V, --version` | 显示版本号（仅顶层 `qiz`） |

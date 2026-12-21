@@ -130,6 +130,7 @@ fn validateDiff(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.verify_options_set) return fail(diag, error.UnsupportedFeature, "diff does not support verify options", .{});
     if (opts.bench_options_set) return fail(diag, error.UnsupportedFeature, "diff does not support benchmark options", .{});
     if (opts.check_options_set) return fail(diag, error.UnsupportedFeature, "diff does not support check options", .{});
+    if (opts.search_options_set) return fail(diag, error.UnsupportedFeature, "diff does not support --search/--no-search/--ndots", .{});
     if (opts.protocol_set) {
         for (opts.servers.items) |server| {
             if (server.protocol_hint) |hint| {
@@ -158,6 +159,7 @@ fn validateCheck(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.verify_options_set) return fail(diag, error.UnsupportedFeature, "check does not support verify options", .{});
     if (opts.bench_options_set) return fail(diag, error.UnsupportedFeature, "check does not support benchmark options", .{});
     if (opts.diff_options_set) return fail(diag, error.UnsupportedFeature, "check does not support diff options", .{});
+    if (opts.search_options_set) return fail(diag, error.UnsupportedFeature, "check does not support --search/--no-search/--ndots", .{});
     if (opts.max_queries == 0) return fail(diag, error.InvalidCount, "--max-queries must be greater than 0", .{});
     try validateServerList(opts.trace_roots.items, opts, diag, "root");
     try validateServerList(opts.check_parents.items, opts, diag, "parent");
@@ -176,6 +178,10 @@ fn validateQuery(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.query_file != null and (opts.name != null or opts.qtype_explicit or opts.qclass_explicit)) {
         return fail(diag, error.QueryFileConflict, "--file cannot be combined with a positional name, --type, or --class", .{});
     }
+    if (opts.ndots) |ndots| {
+        if (ndots > 15) return fail(diag, error.InvalidNdots, "--ndots must be between 0 and 15", .{});
+        if (!opts.search) return fail(diag, error.SearchConflict, "--ndots cannot be combined with --no-search", .{});
+    }
 }
 
 fn validateVerify(opts: *const Options, diag: ?*Diagnostic) !void {
@@ -186,6 +192,7 @@ fn validateVerify(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.bench_options_set) return fail(diag, error.UnsupportedFeature, "verify does not support benchmark options", .{});
     if (opts.diff_options_set) return fail(diag, error.UnsupportedFeature, "verify does not support diff options", .{});
     if (opts.check_options_set) return fail(diag, error.UnsupportedFeature, "verify does not support check options", .{});
+    if (opts.search_options_set) return fail(diag, error.UnsupportedFeature, "verify does not support --search/--no-search/--ndots", .{});
     if (opts.verify_iterative) {
         if (opts.servers.items.len != 0) {
             return fail(diag, error.UnsupportedFeature, "verify --iterative does not accept @server/--server; use --root <server> instead", .{});
@@ -249,6 +256,7 @@ fn validateTrace(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.bench_options_set) return fail(diag, error.UnsupportedFeature, "trace does not support benchmark options", .{});
     if (opts.diff_options_set) return fail(diag, error.UnsupportedFeature, "trace does not support diff options", .{});
     if (opts.check_options_set) return fail(diag, error.UnsupportedFeature, "trace does not support check options", .{});
+    if (opts.search_options_set) return fail(diag, error.UnsupportedFeature, "trace does not support --search/--no-search/--ndots", .{});
     if (opts.short_option_set) {
         return fail(diag, error.OutputConflict, "trace does not support '--short' or '--no-short'", .{});
     }
@@ -309,6 +317,7 @@ fn validateBench(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.verify_options_set) return fail(diag, error.UnsupportedFeature, "bench does not support verify options", .{});
     if (opts.diff_options_set) return fail(diag, error.UnsupportedFeature, "bench does not support diff options", .{});
     if (opts.check_options_set) return fail(diag, error.UnsupportedFeature, "bench does not support check options", .{});
+    if (opts.search_options_set) return fail(diag, error.UnsupportedFeature, "bench does not support --search/--no-search/--ndots", .{});
     if (opts.servers.items.len > 1) return fail(diag, error.MultipleServersUnsupported, "bench only supports a single @server/--server", .{});
     if (opts.bench_count == 0) return fail(diag, error.InvalidCount, "--count must be greater than 0", .{});
     if (opts.bench_duration_ms == 0) return fail(diag, error.InvalidDuration, "--duration must be greater than 0", .{});
@@ -344,8 +353,8 @@ fn validateRdap(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.dns_flags_set or opts.edns_options_set or opts.tcp_fallback_set) {
         return fail(diag, error.UnsupportedFeature, "whois does not support DNS flags, EDNS, or --tcp-fallback options", .{});
     }
-    if (opts.trace_roots.items.len != 0 or opts.trace_follow_cname or opts.max_queries_set or opts.verify_options_set or opts.bench_options_set or opts.diff_options_set or opts.check_options_set) {
-        return fail(diag, error.UnsupportedFeature, "whois does not support trace, verify, diff, check, or benchmark options", .{});
+    if (opts.trace_roots.items.len != 0 or opts.trace_follow_cname or opts.max_queries_set or opts.verify_options_set or opts.bench_options_set or opts.diff_options_set or opts.check_options_set or opts.search_options_set) {
+        return fail(diag, error.UnsupportedFeature, "whois does not support trace, verify, diff, check, search, or benchmark options", .{});
     }
     if (opts.doh_path_set or opts.doh_method_set or opts.http_version_set or opts.doh_headers.items.len != 0 or opts.tls_server_name != null) {
         return fail(diag, error.ProtocolConflict, "whois does not support DoH options or --tls-server-name", .{});

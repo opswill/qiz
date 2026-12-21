@@ -18,6 +18,7 @@ pub const iterative = @import("query/iterative.zig");
 pub const verify_query = @import("query/verify.zig");
 pub const rdap = @import("query/rdap.zig");
 pub const resolver_config = @import("query/resolver_config.zig");
+pub const search_query = @import("query/search.zig");
 pub const output = @import("output/response.zig");
 pub const style = @import("output/style.zig");
 pub const rdap_output = @import("output/rdap.zig");

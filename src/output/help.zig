@@ -119,6 +119,8 @@ const query_help =
     \\  --class <class>                       Query class, default IN
     \\  -r, --reverse <ip>                    Reverse PTR lookup
     \\  -f, --file <path>                     Query file or '-' for stdin; excludes name/type/class
+    \\  --search, --no-search                 Use system DNS search list on NXDOMAIN, default off
+    \\  --ndots <n>                           Dot threshold (0..15) for search list; implies --search
     \\  --idn, --no-idn                       Toggle Punycode conversion, default on
     \\
     \\Transport:
@@ -216,8 +218,8 @@ const diff_help =
     \\  2  Invalid arguments
     \\
     \\Not supported: --file, multiple --type values, --short/--no-short, -V/--version,
-    \\  --root, --parent, --no-tcp-check, --no-edns-check, --follow-cname, --max-queries,
-    \\  verify, whois, and bench options.
+    \\  --search/--no-search/--ndots, --root, --parent, --no-tcp-check, --no-edns-check,
+    \\  --follow-cname, --max-queries, verify, whois, and bench options.
     \\
 ;
 
@@ -253,7 +255,7 @@ const check_help =
     \\
     \\Not supported: @server/--server, --port, -t/--type, --class, -r/--reverse, --file,
     \\  --short/--no-short, -V/--version, --protocol, TLS/DoH, DNS flags, EDNS overrides,
-    \\  diff, trace, verify, whois, and bench options.
+    \\  --search/--no-search/--ndots, diff, trace, verify, whois, and bench options.
     \\
 ;
 
@@ -297,7 +299,8 @@ const verify_help =
     \\  2  Invalid arguments or trust anchor configuration
     \\
     \\Not supported: --short/--no-short, -V/--version, --no-edns, --rd/--no-rd, --cd/--no-cd,
-    \\  --ad/--no-ad, --dnssec/--no-dnssec, --file, --follow-cname, whois, and bench options.
+    \\  --ad/--no-ad, --dnssec/--no-dnssec, --file, --search/--no-search/--ndots,
+    \\  --follow-cname, whois, and bench options.
     \\
 ;
 
@@ -334,8 +337,8 @@ const trace_help =
     \\  -h, --help                            Show trace help
     \\
     \\Not supported: @server/--server, --port, --file, --short/--no-short,
-    \\  -V/--version, --rd/--no-rd, --dnssec/--no-dnssec, DoT/DoH/DoQ,
-    \\  TLS/DoH settings, verify, whois, and bench options.
+    \\  -V/--version, --rd/--no-rd, --dnssec/--no-dnssec, --search/--no-search/--ndots,
+    \\  DoT/DoH/DoQ, TLS/DoH settings, verify, whois, and bench options.
     \\
 ;
 
@@ -361,8 +364,8 @@ const whois_help =
     \\  -h, --help                            Show whois help
     \\
     \\Not supported: @server/--server, --port, -r/--reverse, --type, --class, --file,
-    \\  --short/--no-short, -V/--version, DNS transports, DNS flags/EDNS, retries, TCP fallback,
-    \\  TLS server name, DoH, verify, trace, and bench options.
+    \\  --short/--no-short, -V/--version, --search/--no-search/--ndots, DNS transports,
+    \\  DNS flags/EDNS, retries, TCP fallback, TLS server name, DoH, verify, trace, and bench options.
     \\
 ;
 
@@ -414,6 +417,7 @@ const bench_help =
     \\  -h, --help                            Show benchmark help
     \\
     \\A run with zero successful responses exits nonzero.
-    \\Not supported: --short/--no-short, --verbose, -V/--version, verify, trace, and whois options.
+    \\Not supported: --short/--no-short, --verbose, -V/--version, --search/--no-search/--ndots,
+    \\  verify, trace, and whois options.
     \\
 ;

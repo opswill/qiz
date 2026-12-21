@@ -14,6 +14,7 @@ const verify_output = @import("output/verify.zig");
 const style_mod = @import("output/style.zig");
 const compat_terminal = @import("platform/compat/terminal.zig");
 const resolver = @import("query/resolver_config.zig");
+const search_query = @import("query/search.zig");
 const diff_query = @import("query/diff.zig");
 const check_query = @import("query/check.zig");
 const trace = @import("query/trace.zig");
@@ -87,6 +88,7 @@ pub fn runWithEnv(
     };
 
     if (opts.command == .query or opts.command == .bench or (opts.command == .verify and !opts.verify_iterative)) try resolver.fillDefaultServer(io, allocator, &opts);
+    if (opts.command == .query and opts.search) try resolver.fillSearchConfig(io, allocator, &opts);
 
     switch (opts.command) {
         .bench => {
@@ -364,6 +366,33 @@ fn queryHumanValue(io: std.Io, allocator: std.mem.Allocator, opts: *Options, std
 }
 
 fn queryOnce(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdout: *std.Io.Writer) !void {
+    if (opts.search and !opts.reverse and opts.name != null and opts.search_domains.items.len != 0) {
+        var candidates = try search_query.buildCandidates(allocator, opts.name.?, opts.search_domains.items, opts.effective_ndots);
+        defer candidates.deinit(allocator);
+        const orig_name = opts.name;
+        const orig_owned = opts.owned_name;
+        defer {
+            opts.name = orig_name;
+            opts.owned_name = orig_owned;
+        }
+        for (candidates.items.items, 0..) |candidate, idx| {
+            opts.name = candidate;
+            opts.owned_name = false;
+            const is_last = idx + 1 == candidates.items.items.len;
+            if (try queryOnceAttempt(io, allocator, opts, stdout, !is_last)) return;
+        }
+        return;
+    }
+    _ = try queryOnceAttempt(io, allocator, opts, stdout, false);
+}
+
+fn queryOnceAttempt(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    opts: *const Options,
+    stdout: *std.Io.Writer,
+    continue_on_nxdomain: bool,
+) !bool {
     const packet = request.build(allocator, opts) catch |err| {
         if (opts.output == .json and err != error.OutOfMemory) {
             try response_output.printJsonErrorValue(stdout, opts, null, err, 0, 0);
@@ -391,16 +420,55 @@ fn queryOnce(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdout: *
         return err;
     };
     defer result.deinit(allocator);
+    if (continue_on_nxdomain and search_query.isNxdomainResponse(result.response)) return false;
     const elapsed_ms: u64 = @intCast(@max(0, started.durationTo(std.Io.Clock.Timestamp.now(io, .awake)).raw.toMilliseconds()));
 
     try response_output.printResponseWithDiagnostics(stdout, allocator, opts, result.protocol, result.server_index, packet, result.response, elapsed_ms, result.retries, result.http_version, result.resolved_ip, &result.diagnostics);
+    return true;
 }
 
 fn queryOnceJsonValue(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdout: *std.Io.Writer) !bool {
+    if (opts.search and !opts.reverse and opts.name != null and opts.search_domains.items.len != 0) {
+        var candidates = try search_query.buildCandidates(allocator, opts.name.?, opts.search_domains.items, opts.effective_ndots);
+        defer candidates.deinit(allocator);
+        const orig_name = opts.name;
+        const orig_owned = opts.owned_name;
+        defer {
+            opts.name = orig_name;
+            opts.owned_name = orig_owned;
+        }
+        for (candidates.items.items, 0..) |candidate, idx| {
+            opts.name = candidate;
+            opts.owned_name = false;
+            const is_last = idx + 1 == candidates.items.items.len;
+            const outcome = try queryOnceJsonAttempt(io, allocator, opts, stdout, !is_last);
+            switch (outcome) {
+                .continue_search => continue,
+                .done_ok => return true,
+                .done_err => return false,
+            }
+        }
+        return false;
+    }
+    return switch (try queryOnceJsonAttempt(io, allocator, opts, stdout, false)) {
+        .done_ok => true,
+        .done_err, .continue_search => false,
+    };
+}
+
+const JsonAttemptOutcome = enum { done_ok, done_err, continue_search };
+
+fn queryOnceJsonAttempt(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    opts: *const Options,
+    stdout: *std.Io.Writer,
+    continue_on_nxdomain: bool,
+) !JsonAttemptOutcome {
     const packet = request.build(allocator, opts) catch |err| {
         if (err == error.OutOfMemory) return err;
         try response_output.printJsonErrorValue(stdout, opts, null, err, 0, 0);
-        return false;
+        return .done_err;
     };
     defer allocator.free(packet);
     const started = std.Io.Clock.Timestamp.now(io, .awake);
@@ -408,10 +476,11 @@ fn queryOnceJsonValue(io: std.Io, allocator: std.mem.Allocator, opts: *Options, 
         if (err == error.OutOfMemory or err == error.Canceled) return err;
         const elapsed_ms: u64 = @intCast(@max(0, started.durationTo(std.Io.Clock.Timestamp.now(io, .awake)).raw.toMilliseconds()));
         try response_output.printJsonErrorValue(stdout, opts, null, err, elapsed_ms, opts.retries);
-        return false;
+        return .done_err;
     };
     defer result.deinit(allocator);
+    if (continue_on_nxdomain and search_query.isNxdomainResponse(result.response)) return .continue_search;
     const elapsed_ms: u64 = @intCast(@max(0, started.durationTo(std.Io.Clock.Timestamp.now(io, .awake)).raw.toMilliseconds()));
     try response_output.printJsonValue(stdout, allocator, opts, result.protocol, result.server_index, packet, result.response, elapsed_ms, result.retries, result.http_version, result.resolved_ip, &result.diagnostics);
-    return true;
+    return .done_ok;
 }

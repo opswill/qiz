@@ -153,6 +153,8 @@ Class names that are not built in require `CLASS<n>` or a number. For example, s
 | `--class <class>` | Query class, default `IN` |
 | `-r, --reverse <ip>` | Reverse PTR lookup (IPv4 or IPv6) |
 | `-f, --file <path>` | Batch query file (or `-` for stdin) with `name [type] [class]` per line (`#` comments supported; 1 MiB limit) |
+| `--search`, `--no-search` | Expand queries using the system DNS search list on `NXDOMAIN` (off by default; skipped for FQDNs and `-r/--reverse`) |
+| `--ndots <n>` | Dot threshold (`0..15`) for search-list ordering (defaults to system config or `1`; implies `--search`) |
 | `--idn`, `--no-idn` | Toggle Punycode conversion for Unicode labels (enabled by default; does not run full IDNA2008 validation) |
 | `-h, --help` | Show help |
 | `-V, --version` | Show version (top-level `qiz` only) |

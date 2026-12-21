@@ -134,6 +134,6 @@ pub fn link(b: *std.Build, module: *std.Build.Module, target: std.Target, path: 
     for (libraries) |file| module.addObjectFile(.{ .cwd_relative = b.pathJoin(&.{ path, "lib", file }) });
     module.linkSystemLibrary("c++", .{ .use_pkg_config = .no });
     if (target.os.tag == .windows) {
-        for ([_][]const u8{ "ws2_32", "crypt32", "iphlpapi" }) |lib| module.linkSystemLibrary(lib, .{ .use_pkg_config = .no });
+        for ([_][]const u8{ "ws2_32", "crypt32", "iphlpapi", "advapi32" }) |lib| module.linkSystemLibrary(lib, .{ .use_pkg_config = .no });
     }
 }

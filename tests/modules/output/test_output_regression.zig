@@ -170,6 +170,35 @@ test "malformed TXT and SVCB fall back cleanly to RFC 3597 hex without partial o
     try std.testing.expectEqualStrings("\\# 8 00 01 00 00 01 00 04 aa\n", svcb_out.written());
 }
 
+test "unknown RR types format as RFC 3597 TYPE<n> and \\# <len> <hex> including empty RDATA" {
+    const unknown_rdata = [_]u8{ 0xde, 0xad, 0xbe, 0xef };
+    const packet = try buildSingleAnswerPacket(65280, &unknown_rdata);
+    defer std.testing.allocator.free(packet);
+
+    var opts: qiz.options.Options = .{ .name = "example.com", .qtype = 65280, .output = .human };
+    defer opts.deinit(std.testing.allocator);
+    try opts.servers.append(std.testing.allocator, .{ .original = "1.1.1.1", .host = "1.1.1.1", .port = 53 });
+    var human_out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer human_out.deinit();
+    try qiz.output.printResponse(&human_out.writer, std.testing.allocator, &opts, .udp, 0, packet, packet, 1, 0, .http1, null);
+    try std.testing.expect(std.mem.indexOf(u8, human_out.written(), "TYPE65280") != null);
+    try std.testing.expect(std.mem.indexOf(u8, human_out.written(), "\\# 4 de ad be ef") != null);
+
+    var short_opts: qiz.options.Options = .{ .name = "example.com", .qtype = 65280, .output = .short };
+    defer short_opts.deinit(std.testing.allocator);
+    var short_out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer short_out.deinit();
+    try qiz.output.printResponse(&short_out.writer, std.testing.allocator, &short_opts, .udp, 0, packet, packet, 1, 0, .http1, null);
+    try std.testing.expectEqualStrings("\\# 4 de ad be ef\n", short_out.written());
+
+    const empty_packet = try buildSingleAnswerPacket(65280, &.{});
+    defer std.testing.allocator.free(empty_packet);
+    var empty_out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer empty_out.deinit();
+    try qiz.output.printResponse(&empty_out.writer, std.testing.allocator, &short_opts, .udp, 0, empty_packet, empty_packet, 1, 0, .http1, null);
+    try std.testing.expectEqualStrings("\\# 0\n", empty_out.written());
+}
+
 test "JSON output remains valid RFC 8259 with control bytes and invalid UTF-8" {
     const packet = try buildSingleAnswerPacket(16, &.{ 4, 'a', 0x7f, 0xff, 'b' });
     defer std.testing.allocator.free(packet);
