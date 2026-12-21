@@ -34,3 +34,24 @@ pub fn fillDefaultServer(io: std.Io, allocator: std.mem.Allocator, opts: *Option
 
     return error.NoSystemResolver;
 }
+
+pub fn fillSearchConfig(io: std.Io, allocator: std.mem.Allocator, opts: *Options) !void {
+    if (!opts.search) return;
+    if (opts.search_domains.items.len != 0) {
+        if (opts.ndots) |explicit| opts.effective_ndots = explicit;
+        return;
+    }
+
+    var config = try compat_resolver.systemSearchConfig(io, allocator);
+    defer config.deinit(allocator);
+
+    opts.effective_ndots = opts.ndots orelse config.ndots;
+    var index: usize = 0;
+    errdefer {
+        while (index < config.domains.items.len) : (index += 1) allocator.free(config.domains.items[index]);
+    }
+    while (index < config.domains.items.len) : (index += 1) {
+        try opts.search_domains.append(allocator, config.domains.items[index]);
+    }
+    config.domains.items.len = 0;
+}

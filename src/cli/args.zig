@@ -110,6 +110,24 @@ fn parseInner(
             opts.idn_enabled = false;
             continue;
         }
+        if (std.mem.eql(u8, arg, "--search")) {
+            opts.search = true;
+            opts.search_options_set = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--no-search")) {
+            opts.search = false;
+            opts.search_options_set = true;
+            continue;
+        }
+        if (try optionValue(args, &i, "--ndots", null, failing_value)) |val| {
+            const parsed = std.fmt.parseInt(u8, val, 10) catch return error.InvalidNdots;
+            if (parsed > 15) return error.InvalidNdots;
+            opts.ndots = parsed;
+            if (!opts.search_options_set) opts.search = true;
+            opts.search_options_set = true;
+            continue;
+        }
         if (std.mem.eql(u8, arg, "--shuffle")) {
             opts.bench_shuffle = true;
             opts.bench_options_set = true;
@@ -593,6 +611,7 @@ fn formatParseDiagnostic(diag: *Diagnostic, err: anyerror, token: []const u8, va
         error.InvalidBindAddress => diag.set("invalid bind address '{s}' (expected addr[#port], ipv4:port, or [ipv6]:port)", .{subject}),
         error.InvalidEdnsOption => diag.set("invalid EDNS option '{s}' (expected code[:hex])", .{subject}),
         error.InvalidPadding => diag.set("invalid EDNS padding '{s}'", .{subject}),
+        error.InvalidNdots => diag.set("invalid --ndots value '{s}' (expected integer 0..15)", .{subject}),
         error.InvalidDuration => diag.set("invalid duration '{s}' (expected <n>[ms|s|m|h])", .{subject}),
         error.ReverseTypeConflict => diag.set("-r/--reverse lookup requires PTR type", .{}),
         error.TooManyPositionals => diag.set("unexpected extra positional argument '{s}'", .{token}),

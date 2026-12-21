@@ -91,6 +91,11 @@ pub const Options = struct {
     json_requested: bool = false,
     verbose: bool = false,
     idn_enabled: bool = true,
+    search: bool = false,
+    search_options_set: bool = false,
+    ndots: ?u8 = null,
+    search_domains: std.ArrayList([]u8) = .empty,
+    effective_ndots: u8 = 1,
     rd: bool = true,
     cd: bool = false,
     ad: bool = false,
@@ -189,6 +194,7 @@ pub const Options = struct {
         }
         for (self.doh_headers.items) |hdr| allocator.free(hdr.lower_name);
         for (self.raw_edns_options.items) |opt| allocator.free(opt.data);
+        for (self.search_domains.items) |domain| allocator.free(domain);
         self.servers.deinit(allocator);
         self.trace_roots.deinit(allocator);
         self.check_parents.deinit(allocator);
@@ -196,6 +202,7 @@ pub const Options = struct {
         self.verify_trust_anchor_files.deinit(allocator);
         self.doh_headers.deinit(allocator);
         self.raw_edns_options.deinit(allocator);
+        self.search_domains.deinit(allocator);
         self.query_types.deinit(allocator);
         self.bench_types.deinit(allocator);
     }
