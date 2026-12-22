@@ -69,6 +69,7 @@ const ConnState = struct {
     want_write: bool = false,
     write_registered: bool = false,
     closed: bool = false,
+    read_broken: bool = false,
     retired: bool = false,
 };
 
@@ -307,11 +308,12 @@ const Worker = struct {
         var wrote_tls = false;
         while (!conn.closed and conn.send_off < conn.send_len) {
             const pending = conn.send_len - conn.send_off;
+            // BoringSSL requires retrying a WantRead/WantWrite SSL_write with the same slice length.
             if (conn.ssl != null and conn.tls_write_len == 0) conn.tls_write_len = pending;
             const sent = if (conn.ssl) |ssl|
-                self.tlsWrite(conn, ssl, conn.send_buf[conn.send_off..][0..conn.tls_write_len])
+                tlsWrite(conn, ssl, conn.send_buf[conn.send_off..][0..conn.tls_write_len])
             else
-                self.tcpWrite(conn, conn.send_buf[conn.send_off..conn.send_len]);
+                tcpWrite(conn, conn.send_buf[conn.send_off..conn.send_len]);
             if (sent == 0) break;
             conn.send_off += sent;
             if (conn.ssl != null) wrote_tls = true;
@@ -331,6 +333,7 @@ const Worker = struct {
             if (msg_len == 0) {
                 // Zero-length TCP DNS frame is malformed framing; close to avoid stream desync.
                 conn.closed = true;
+                conn.read_broken = true;
                 return;
             }
             const frame_len = 2 + @as(usize, msg_len);
@@ -348,8 +351,7 @@ const Worker = struct {
         }
     }
 
-    fn tcpWrite(self: *Worker, conn: *ConnState, buf: []const u8) usize {
-        _ = self;
+    fn tcpWrite(conn: *ConnState, buf: []const u8) usize {
         return net.sendNonblocking(conn.fd, buf) catch |err| {
             if (err == error.WouldBlock) return 0;
             conn.closed = true;
@@ -357,13 +359,15 @@ const Worker = struct {
         };
     }
 
-    fn tlsWrite(self: *Worker, conn: *ConnState, ssl: *tls.SSL, buf: []const u8) usize {
-        _ = self;
+    fn tlsWrite(conn: *ConnState, ssl: *tls.SSL, buf: []const u8) usize {
         const sent = tls.writeNonblocking(ssl, buf) catch |err| {
             switch (err) {
                 error.WantRead => conn.tls_write_wants_read = true,
                 error.WantWrite => conn.tls_write_wants_read = false,
-                else => conn.closed = true,
+                else => {
+                    conn.closed = true;
+                    conn.read_broken = true;
+                },
             }
             return 0;
         };
@@ -378,12 +382,13 @@ const Worker = struct {
             const space = conn.recv_buf.len - conn.recv_len;
             if (space == 0) {
                 conn.closed = true;
+                conn.read_broken = true;
                 return;
             }
             const n = if (conn.ssl) |ssl|
-                self.tlsRead(conn, ssl, conn.recv_buf[conn.recv_len..])
+                tlsRead(conn, ssl, conn.recv_buf[conn.recv_len..])
             else
-                self.tcpRead(conn, conn.recv_buf[conn.recv_len..]);
+                tcpRead(conn, conn.recv_buf[conn.recv_len..]);
             if (n == 0) return;
             if (recv_now == null) recv_now = self.base.nowNs();
             conn.recv_len += n;
@@ -391,23 +396,25 @@ const Worker = struct {
         }
     }
 
-    fn tcpRead(self: *Worker, conn: *ConnState, buf: []u8) usize {
-        _ = self;
+    fn tcpRead(conn: *ConnState, buf: []u8) usize {
         const n = net.recvNonblocking(conn.fd, buf) catch {
             conn.closed = true;
+            conn.read_broken = true;
             return 0;
         } orelse return 0;
         if (n == 0) conn.closed = true;
         return n;
     }
 
-    fn tlsRead(self: *Worker, conn: *ConnState, ssl: *tls.SSL, buf: []u8) usize {
-        _ = self;
+    fn tlsRead(conn: *ConnState, ssl: *tls.SSL, buf: []u8) usize {
         const n = tls.readNonblocking(ssl, buf) catch |err| {
             switch (err) {
                 error.WantRead => conn.tls_read_wants_write = false,
                 error.WantWrite => conn.tls_read_wants_write = true,
-                else => conn.closed = true,
+                else => {
+                    conn.closed = true;
+                    conn.read_broken = true;
+                },
             }
             return 0;
         };
@@ -417,9 +424,9 @@ const Worker = struct {
     }
 
     fn drainBeforeRetire(self: *Worker, conn: *ConnState) void {
-        if (conn.outstanding == 0 or self.base.fatal != null) return;
+        if (conn.read_broken or conn.outstanding == 0 or self.base.fatal != null) return;
         var recv_now: ?u64 = null;
-        while (self.base.fatal == null and conn.outstanding != 0) {
+        while (!conn.read_broken and self.base.fatal == null and conn.outstanding != 0) {
             const space = conn.recv_buf.len - conn.recv_len;
             if (space == 0) return;
             const n = if (conn.ssl) |ssl|

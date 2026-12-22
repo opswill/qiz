@@ -71,20 +71,6 @@ pub const TrustAnchor = struct {
         self.* = undefined;
     }
 
-    pub fn clone(self: *const TrustAnchor, allocator: std.mem.Allocator) !TrustAnchor {
-        return .{
-            .zone = self.zone,
-            .kind = self.kind,
-            .source = self.source,
-            .key_tag = self.key_tag,
-            .algorithm = self.algorithm,
-            .digest_type = self.digest_type,
-            .data = try allocator.dupe(u8, self.data),
-            .valid_from = self.valid_from,
-            .valid_until = self.valid_until,
-        };
-    }
-
     pub fn isActiveAt(self: *const TrustAnchor, epoch_sec: i64) bool {
         if (self.valid_from) |vf| {
             if (epoch_sec < vf) return false;
@@ -275,12 +261,7 @@ pub fn parseTextRecord(allocator: std.mem.Allocator, raw_line: []const u8, sourc
         const digest_type = std.fmt.parseInt(u8, tokens.items[idx + 2], 10) catch return error.InvalidTrustAnchor;
         const hex_joined = try joinTokens(allocator, tokens.items[idx + 3 ..]);
         defer allocator.free(hex_joined);
-        const digest = decodeHexAlloc(allocator, hex_joined) catch return error.InvalidTrustAnchor;
-        errdefer allocator.free(digest);
-        if (digest.len == 0) return error.InvalidTrustAnchor;
-        if (crypto.DigestType.fromU8(digest_type)) |dt| {
-            if (digest.len != dt.digestLen()) return error.InvalidTrustAnchor;
-        }
+        const digest = try decodeValidatedDsDigest(allocator, hex_joined, digest_type, false);
         return .{
             .zone = zone,
             .kind = .ds,
@@ -299,23 +280,12 @@ pub fn parseTextRecord(allocator: std.mem.Allocator, raw_line: []const u8, sourc
         const algorithm = std.fmt.parseInt(u8, tokens.items[idx + 2], 10) catch return error.InvalidTrustAnchor;
         const b64_joined = try joinTokens(allocator, tokens.items[idx + 3 ..]);
         defer allocator.free(b64_joined);
-        if (b64_joined.len == 0) return error.InvalidTrustAnchor;
-        const decoded_len = std.base64.standard.Decoder.calcSizeForSlice(b64_joined) catch return error.InvalidTrustAnchor;
-        if (decoded_len == 0) return error.InvalidTrustAnchor;
-
-        const rdata = try allocator.alloc(u8, 4 + decoded_len);
-        errdefer allocator.free(rdata);
-        std.mem.writeInt(u16, rdata[0..2], flags, .big);
-        rdata[2] = protocol;
-        rdata[3] = algorithm;
-        std.base64.standard.Decoder.decode(rdata[4..], b64_joined) catch return error.InvalidTrustAnchor;
-
-        const key_tag = records.computeKeyTag(rdata);
+        const rdata = try decodeDnskeyRdata(allocator, flags, protocol, algorithm, b64_joined);
         return .{
             .zone = zone,
             .kind = .dnskey,
             .source = source,
-            .key_tag = key_tag,
+            .key_tag = records.computeKeyTag(rdata),
             .algorithm = algorithm,
             .digest_type = 0,
             .data = rdata,
@@ -379,17 +349,7 @@ pub fn parseBindTrustAnchors(allocator: std.mem.Allocator, content: []const u8, 
                 const key_tag = std.fmt.parseInt(u16, n1.text, 10) catch return error.InvalidTrustAnchor;
                 const algorithm = std.fmt.parseInt(u8, n2.text, 10) catch return error.InvalidTrustAnchor;
                 const digest_type = std.fmt.parseInt(u8, n3.text, 10) catch return error.InvalidTrustAnchor;
-                const digest = decodeHexIgnoringWhitespace(allocator, payload.text) catch return error.InvalidTrustAnchor;
-                if (digest.len == 0) {
-                    allocator.free(digest);
-                    return error.InvalidTrustAnchor;
-                }
-                if (crypto.DigestType.fromU8(digest_type)) |dt| {
-                    if (digest.len != dt.digestLen()) {
-                        allocator.free(digest);
-                        return error.InvalidTrustAnchor;
-                    }
-                }
+                const digest = try decodeValidatedDsDigest(allocator, payload.text, digest_type, true);
                 // Ownership of `digest` transfers unconditionally to `appendUnique`.
                 try store.appendUnique(allocator, .{
                     .zone = zone,
@@ -406,18 +366,7 @@ pub fn parseBindTrustAnchors(allocator: std.mem.Allocator, content: []const u8, 
                 const algorithm = std.fmt.parseInt(u8, n3.text, 10) catch return error.InvalidTrustAnchor;
                 const b64_compact = try stripWhitespaceAlloc(allocator, payload.text);
                 defer allocator.free(b64_compact);
-                if (b64_compact.len == 0) return error.InvalidTrustAnchor;
-                const decoded_len = std.base64.standard.Decoder.calcSizeForSlice(b64_compact) catch return error.InvalidTrustAnchor;
-                if (decoded_len == 0) return error.InvalidTrustAnchor;
-
-                const rdata = try allocator.alloc(u8, 4 + decoded_len);
-                std.mem.writeInt(u16, rdata[0..2], flags, .big);
-                rdata[2] = protocol;
-                rdata[3] = algorithm;
-                std.base64.standard.Decoder.decode(rdata[4..], b64_compact) catch {
-                    allocator.free(rdata);
-                    return error.InvalidTrustAnchor;
-                };
+                const rdata = try decodeDnskeyRdata(allocator, flags, protocol, algorithm, b64_compact);
                 // Ownership of `rdata` transfers unconditionally to `appendUnique`.
                 try store.appendUnique(allocator, .{
                     .zone = zone,
@@ -505,17 +454,7 @@ pub fn parseIanaXml(allocator: std.mem.Allocator, xml: []const u8, source: Ancho
         const key_tag = std.fmt.parseInt(u16, kt_text, 10) catch return error.InvalidTrustAnchor;
         const algorithm = std.fmt.parseInt(u8, alg_text, 10) catch return error.InvalidTrustAnchor;
         const digest_type = std.fmt.parseInt(u8, dt_text, 10) catch return error.InvalidTrustAnchor;
-        const digest = decodeHexIgnoringWhitespace(allocator, dig_raw) catch return error.InvalidTrustAnchor;
-        if (digest.len == 0) {
-            allocator.free(digest);
-            return error.InvalidTrustAnchor;
-        }
-        if (crypto.DigestType.fromU8(digest_type)) |dt| {
-            if (digest.len != dt.digestLen()) {
-                allocator.free(digest);
-                return error.InvalidTrustAnchor;
-            }
-        }
+        const digest = try decodeValidatedDsDigest(allocator, dig_raw, digest_type, true);
 
         // Ownership of `digest` transfers unconditionally to `appendUnique`.
         try store.appendUnique(allocator, .{
@@ -737,4 +676,30 @@ fn nextBindToken(content: []const u8, pos: *usize) !?BindToken {
         pos.* += 1;
     }
     return .{ .text = content[start..pos.*], .quoted = false };
+}
+
+fn decodeValidatedDsDigest(allocator: std.mem.Allocator, hex_text: []const u8, digest_type: u8, ignore_ws: bool) ![]u8 {
+    const digest = if (ignore_ws)
+        decodeHexIgnoringWhitespace(allocator, hex_text) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.InvalidTrustAnchor
+    else
+        decodeHexAlloc(allocator, hex_text) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.InvalidTrustAnchor;
+    errdefer allocator.free(digest);
+    if (digest.len == 0) return error.InvalidTrustAnchor;
+    if (crypto.DigestType.fromU8(digest_type)) |dt| {
+        if (digest.len != dt.digestLen()) return error.InvalidTrustAnchor;
+    }
+    return digest;
+}
+
+fn decodeDnskeyRdata(allocator: std.mem.Allocator, flags: u16, protocol: u8, algorithm: u8, b64_text: []const u8) ![]u8 {
+    if (b64_text.len == 0) return error.InvalidTrustAnchor;
+    const decoded_len = std.base64.standard.Decoder.calcSizeForSlice(b64_text) catch return error.InvalidTrustAnchor;
+    if (decoded_len == 0) return error.InvalidTrustAnchor;
+    const rdata = try allocator.alloc(u8, 4 + decoded_len);
+    errdefer allocator.free(rdata);
+    std.mem.writeInt(u16, rdata[0..2], flags, .big);
+    rdata[2] = protocol;
+    rdata[3] = algorithm;
+    std.base64.standard.Decoder.decode(rdata[4..], b64_text) catch return error.InvalidTrustAnchor;
+    return rdata;
 }

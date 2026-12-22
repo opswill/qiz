@@ -74,20 +74,17 @@ pub fn tcpMultiplexingEligible(opts: *const Options) bool {
 }
 
 pub fn udpMultiplexSocketCount(opts: *const Options) u32 {
-    const concurrency = opts.bench_concurrency;
-    return @max(1, (concurrency + UDP_MULTIPLEX_TARGET_WINDOW - 1) / UDP_MULTIPLEX_TARGET_WINDOW);
+    const count: u32 = @intCast((@as(u64, opts.bench_concurrency) + UDP_MULTIPLEX_TARGET_WINDOW - 1) / UDP_MULTIPLEX_TARGET_WINDOW);
+    return @max(1, count);
 }
 
 pub fn tcpMultiplexConnectionCount(opts: *const Options) u32 {
-    const concurrency = opts.bench_concurrency;
-    const count = (concurrency + 1) / 2;
+    const count: u32 = @intCast((@as(u64, opts.bench_concurrency) + 1) / 2);
     return @max(1, @min(count, 200));
 }
 
 pub fn h2MultiplexConnectionCount(opts: *const Options) u32 {
-    const concurrency = opts.bench_concurrency;
-    if (concurrency <= H2_MULTIPLEX_STREAMS_PER_CONN) return 1;
-    const count: u32 = @intCast((@as(u64, concurrency) + H2_MULTIPLEX_STREAMS_PER_CONN - 1) / H2_MULTIPLEX_STREAMS_PER_CONN);
+    const count: u32 = @intCast((@as(u64, opts.bench_concurrency) + H2_MULTIPLEX_STREAMS_PER_CONN - 1) / H2_MULTIPLEX_STREAMS_PER_CONN);
     return @max(1, count);
 }
 

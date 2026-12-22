@@ -552,18 +552,6 @@ fn printShortAnswers(w: *std.Io.Writer, allocator: std.mem.Allocator, opts: *con
     }
 }
 
-fn formatTtlBuf(buf: *[40]u8, ttl: u32, verbose: bool) []const u8 {
-    var w = std.Io.Writer.fixed(buf);
-    if (verbose) {
-        w.print("{d}s (", .{ttl}) catch unreachable;
-        dns_text.writeDuration(&w, ttl) catch unreachable;
-        w.writeByte(')') catch unreachable;
-    } else {
-        dns_text.writeDuration(&w, ttl) catch unreachable;
-    }
-    return buf[0..w.end];
-}
-
 fn printSection(w: *std.Io.Writer, s: Style, title: []const u8, section: *const Section, show_empty: bool, verbose_ttl: bool, emphasize_values: bool) !void {
     if (section.rows.items.len == 0 and !show_empty) return;
     try s.sectionHeading(w, title, section.rows.items.len);
@@ -580,7 +568,7 @@ fn printSection(w: *std.Io.Writer, s: Style, title: []const u8, section: *const 
     var ttl_buf: [40]u8 = undefined;
     for (section.rows.items) |*row| {
         name_w = @max(name_w, row.name.len);
-        ttl_w = @max(ttl_w, formatTtlBuf(&ttl_buf, row.ttl_raw, verbose_ttl).len);
+        ttl_w = @max(ttl_w, dns_text.formatTtlBuf(&ttl_buf, row.ttl_raw, verbose_ttl).len);
         type_w = @max(type_w, row.typeSlice().len);
         const cls = row.classSlice();
         if (!std.mem.eql(u8, cls, "IN")) {
@@ -604,7 +592,7 @@ fn printSection(w: *std.Io.Writer, s: Style, title: []const u8, section: *const 
     try w.writeByte('\n');
 
     for (section.rows.items) |*row| {
-        const ttl_text = formatTtlBuf(&ttl_buf, row.ttl_raw, verbose_ttl);
+        const ttl_text = dns_text.formatTtlBuf(&ttl_buf, row.ttl_raw, verbose_ttl);
         try dns_text.printPadded(w, row.name, name_w);
         try w.writeAll("  ");
         try s.printPadded(w, .muted, ttl_text, ttl_w);
@@ -719,8 +707,7 @@ fn printDefaultDnssec(w: *std.Io.Writer, s: Style, opts: *const Options, header:
 }
 
 fn printVerboseWire(w: *std.Io.Writer, s: Style, query_packet: []const u8, packet: []const u8) !void {
-    try s.write(w, .heading, "Wire");
-    try w.writeByte('\n');
+    try s.headingLine(w, "Wire");
     try dns_text.writeWireHexStyled(w, s, "Query", query_packet);
     try dns_text.writeWireHexStyled(w, s, "Response", packet);
 }

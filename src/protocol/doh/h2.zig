@@ -46,10 +46,6 @@ pub const Connection = struct {
         return requestConnected(allocator, opts, server, packet, self, deadline, false);
     }
 
-    pub fn queryMany(self: *Connection, allocator: std.mem.Allocator, opts: *const Options, server: Server, packets: []const []const u8) ![][]u8 {
-        return self.queryManyWindowed(allocator, opts, server, packets, null);
-    }
-
     pub fn queryManyWindowed(self: *Connection, allocator: std.mem.Allocator, opts: *const Options, server: Server, packets: []const []const u8, window_size: ?usize) ![][]u8 {
         self.clearLastElapsed();
         const deadline = net.Deadline.init(opts.timeout_ms);

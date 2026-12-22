@@ -72,7 +72,11 @@ pub fn findExecutableOnPath(
     var paths = std.mem.tokenizeScalar(u8, env.get("PATH") orelse return null, std.Io.Dir.path.delimiter);
     while (paths.next()) |dir| {
         const path = try std.Io.Dir.path.join(allocator, &.{ dir, name });
-        if (try isExecutable(io, path)) return path;
+        const found_direct = isExecutable(io, path) catch |err| {
+            allocator.free(path);
+            return err;
+        };
+        if (found_direct) return path;
         defer allocator.free(path);
         if (builtin.os.tag == .windows) {
             const pathext = if (env.get("PATHEXT")) |v| (if (v.len != 0) v else ".COM;.EXE;.BAT;.CMD") else ".COM;.EXE;.BAT;.CMD";
@@ -83,7 +87,11 @@ pub fn findExecutableOnPath(
                 } else false;
                 if (!supported) continue;
                 const extended = try allocator.print("{s}{s}", .{ path, ext });
-                if (try isExecutable(io, extended)) return extended;
+                const found_ext = isExecutable(io, extended) catch |err| {
+                    allocator.free(extended);
+                    return err;
+                };
+                if (found_ext) return extended;
                 allocator.free(extended);
             }
         }

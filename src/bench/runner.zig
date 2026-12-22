@@ -26,8 +26,6 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
 }
 
 pub fn runWithProgress(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdout: *std.Io.Writer, stderr: ?*std.Io.Writer) !void {
-    _ = try bench_schedule.totalCount(opts, false);
-    _ = try bench_schedule.totalCount(opts, true);
     var file_content: ?[]u8 = null;
     defer if (file_content) |content| allocator.free(content);
 
@@ -74,7 +72,7 @@ pub fn runWithProgress(io: std.Io, allocator: std.mem.Allocator, opts: *const Op
     const server_count = bench_schedule.activeServerCount(opts);
     var transport = try BenchTransport.init(allocator, opts, server_count);
     defer transport.deinit();
-    try transport.preconnect(io, allocator);
+    try transport.preconnect();
     try transport.prepare(io, allocator);
     if (compat_signal.isInterrupted()) {
         if (stderr) |w| {
@@ -95,7 +93,7 @@ pub fn runWithProgress(io: std.Io, allocator: std.mem.Allocator, opts: *const Op
             }
             return error.BenchInterrupted;
         }
-        try transport.resetForMeasuredRun(io, allocator);
+        try transport.resetForMeasuredRun();
         try transport.prepare(io, allocator);
     }
 
@@ -146,13 +144,9 @@ pub fn runWithProgress(io: std.Io, allocator: std.mem.Allocator, opts: *const Op
         }
         try bench_stats.writeJson(stdout, &stats, elapsed_ns);
         try stdout.writeAll("}}\n");
-        if (fail_condition) return error.BenchFailCondition;
-        if (interrupted) return error.BenchInterrupted;
-        if (stats.success == 0) return error.BenchNoSuccessfulQueries;
-        return;
+    } else {
+        try bench_stats.writeHumanWithStatus(stdout, opts, &stats, elapsed_ns, interrupted);
     }
-
-    try bench_stats.writeHumanWithStatus(stdout, opts, &stats, elapsed_ns, interrupted);
 
     if (fail_condition) return error.BenchFailCondition;
     if (interrupted) return error.BenchInterrupted;
@@ -254,19 +248,17 @@ fn runBenchLoopUdpMultiplexedWith(
     const count_per_server: ?u32 = if (duration_ms == null) bench_schedule.queryCount(opts, stats == null) else null;
     if (count_per_server) |count| if (count == 0) return std.Io.Clock.Timestamp.now(io, .awake);
 
+    const refs = try transport.udpSocketRefs(allocator);
+    defer allocator.free(refs);
+    if (refs.len != server_count * transport.connection_count) {
+        return worker_pool.runParallelWorkers(io, allocator, transport, opts, queries, stats, jsonl, progress);
+    }
+
     var tmp_prng = std.Random.DefaultPrng.init(0);
     var tmp_rng = tmp_prng.random();
     var txid: u16 = 0;
     var template_job = try bench_job.build(io, allocator, transport, opts, queries, &tmp_rng, &txid, 0, 0, 0);
     defer template_job.deinit(allocator);
-
-    try transport.preconnect(io, allocator);
-    const refs = try transport.udpSocketRefs(allocator);
-    defer allocator.free(refs);
-
-    if (refs.len != server_count * transport.connection_count) {
-        return worker_pool.runParallelWorkers(io, allocator, transport, opts, queries, stats, jsonl, progress);
-    }
 
     const config: udp_mux.Config = .{
         .io = io,
@@ -290,11 +282,10 @@ fn runBenchLoopUdpMultiplexedWith(
 
 fn canUseProtocolMultiplex(opts: *const Options, transport: *const BenchTransport) bool {
     if (transport.slots.len == 0 or transport.connection_count != 1) return false;
-    if (pool_policy.h2MultiplexingEligible(opts)) return true;
-    return pool_policy.quicMultiplexingEligible(opts, bench_schedule.activeServerCount(opts)) and
-        (opts.protocol == .doq or (opts.protocol == .doh and opts.http_version == .http3));
+    return pool_policy.h2MultiplexingEligible(opts) or
+        pool_policy.quicMultiplexingEligible(opts, bench_schedule.activeServerCount(opts));
 }
 
 fn progressTotal(opts: *const Options) ?u64 {
-    return if (bench_schedule.totalCount(opts, false) catch unreachable) |total| total else null;
+    return if (bench_schedule.totalCount(opts, false)) |total| total else null;
 }

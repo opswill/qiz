@@ -308,6 +308,26 @@ pub fn isTcpFallback(opts: *const Options, protocol: Protocol) bool {
     return opts.protocol == .udp and protocol == .tcp;
 }
 
+pub fn formatTtlBuf(buf: *[40]u8, ttl: u32, verbose: bool) []const u8 {
+    var w = std.Io.Writer.fixed(buf);
+    if (verbose) {
+        w.print("{d}s (", .{ttl}) catch unreachable;
+        writeDuration(&w, ttl) catch unreachable;
+        w.writeByte(')') catch unreachable;
+    } else {
+        writeDuration(&w, ttl) catch unreachable;
+    }
+    return buf[0..w.end];
+}
+
+pub fn httpVersionName(version: HttpVersion) []const u8 {
+    return switch (version) {
+        .http1 => "1.1",
+        .http2 => "2",
+        .http3 => "3",
+    };
+}
+
 pub fn protocolLabel(http_version: HttpVersion, protocol: Protocol) []const u8 {
     if (protocol != .doh) return switch (protocol) {
         .udp => "UDP",

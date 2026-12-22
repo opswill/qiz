@@ -93,11 +93,16 @@ pub fn init(allocator: std.mem.Allocator, opts: *const Options, server: Server, 
 
     const ssl = ssl: {
         cached_mutex.lockUncancelable(std.Options.debug_io);
+        var locked = true;
+        defer if (locked) cached_mutex.unlock(std.Options.debug_io);
+
         var active_ctx = findCachedCtx(opts);
         if (active_ctx == null) {
+            locked = false;
             cached_mutex.unlock(std.Options.debug_io);
             new_ctx = try createCtx(allocator, opts);
             cached_mutex.lockUncancelable(std.Options.debug_io);
+            locked = true;
             active_ctx = findCachedCtx(opts);
             if (active_ctx == null) {
                 try insertCachedCtx(new_ctx.?, opts);
@@ -105,7 +110,6 @@ pub fn init(allocator: std.mem.Allocator, opts: *const Options, server: Server, 
                 new_ctx = null;
             }
         }
-        defer cached_mutex.unlock(std.Options.debug_io);
         if (new_ctx) |ctx| {
             bssl.SSL_CTX_free(ctx);
             new_ctx = null;

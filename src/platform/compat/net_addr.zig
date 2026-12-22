@@ -69,6 +69,7 @@ fn peerAddrPosix(allocator: std.mem.Allocator, fd: Socket) ![]u8 {
     var addr: posix.sockaddr.storage = undefined;
     var addrlen: posix.socklen_t = @sizeOf(posix.sockaddr.storage);
     if (posix.system.getpeername(fd, @ptrCast(&addr), &addrlen) != 0) return error.ResolveFailed;
+    if (addrlen < @sizeOf(posix.sockaddr)) return error.ResolveFailed;
     const base: *const posix.sockaddr = @ptrCast(&addr);
     return switch (base.family) {
         posix.AF.INET => blk: {

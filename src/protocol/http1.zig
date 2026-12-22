@@ -95,6 +95,8 @@ pub fn readResponse(
     }
 
     if (chunked) {
+        // RFC 9112 §6.3: close connection if both Transfer-Encoding and Content-Length were received.
+        if (content_len != null) connection_close = true;
         var extra_trailing = false;
         const body = try decodeChunkedStreaming(
             scratch_allocator,
@@ -299,7 +301,7 @@ fn parseStrictHex(text: []const u8) ?usize {
     return value;
 }
 
-pub fn hasHeaderToken(value: []const u8, token: []const u8) bool {
+fn hasHeaderToken(value: []const u8, token: []const u8) bool {
     var it = std.mem.tokenizeAny(u8, value, ", \t");
     while (it.next()) |item| {
         if (std.ascii.eqlIgnoreCase(item, token)) return true;

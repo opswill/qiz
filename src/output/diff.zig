@@ -252,23 +252,11 @@ fn writeCompareSummary(w: *std.Io.Writer, result: *const DiffResult) !void {
     }
 }
 
-fn httpVersionName(v: diff_types.HttpVersion) []const u8 {
-    return switch (v) {
-        .http1 => "1.1",
-        .http2 => "2",
-        .http3 => "3",
-    };
-}
-
 fn writeServerLabel(w: *std.Io.Writer, srv: *const ServerResult) !void {
-    if (std.mem.findScalar(u8, srv.host, ':') != null) {
-        try w.print("[{s}]:{d}", .{ srv.host, srv.port });
-    } else {
-        try w.print("{s}:{d}", .{ srv.host, srv.port });
-    }
+    try dns_text.writeHostPort(w, srv.host, srv.port);
     try w.print(" ({s}", .{@tagName(srv.protocol)});
     if (srv.protocol == .doh) {
-        try w.print("/{s}", .{httpVersionName(srv.http_version)});
+        try w.print("/{s}", .{dns_text.httpVersionName(srv.http_version)});
     }
     try w.writeByte(')');
 }
@@ -297,42 +285,33 @@ fn printJson(w: *std.Io.Writer, allocator: std.mem.Allocator, opts: *const Optio
     var class_buf: [16]u8 = undefined;
     var rcode_buf: [16]u8 = undefined;
 
-    try w.writeAll("{\"diff\":{\"equal\":");
-    try w.writeAll(if (result.equal) "true" else "false");
-    try w.writeAll(",\"all_succeeded\":");
-    try w.writeAll(if (result.all_succeeded) "true" else "false");
-    try w.writeAll(",\"query\":{\"name\":");
+    try w.print("{{\"diff\":{{\"equal\":{},\"all_succeeded\":{},\"query\":{{\"name\":", .{
+        result.equal,
+        result.all_succeeded,
+    });
     try dns_text.writeJsonString(w, result.query_name);
     try w.writeAll(",\"type\":");
     try dns_text.writeJsonString(w, dns_text.typeName(result.qtype, &type_buf));
     try w.writeAll(",\"class\":");
     try dns_text.writeJsonString(w, dns_text.className(result.qclass, &class_buf));
-    try w.writeAll("},\"compare\":{\"answer\":");
-    try w.writeAll(if (result.compare.answer) "true" else "false");
-    try w.writeAll(",\"authority\":");
-    try w.writeAll(if (result.compare.authority) "true" else "false");
-    try w.writeAll(",\"additional\":");
-    try w.writeAll(if (result.compare.additional) "true" else "false");
-    try w.writeAll(",\"flags\":");
-    try w.writeAll(if (result.compare.flags) "true" else "false");
-    try w.writeAll(",\"ttl\":");
-    try w.writeAll(if (result.compare.ttl) "true" else "false");
+    try w.print("}},\"compare\":{{\"answer\":{},\"authority\":{},\"additional\":{},\"flags\":{},\"ttl\":{}", .{
+        result.compare.answer,
+        result.compare.authority,
+        result.compare.additional,
+        result.compare.flags,
+        result.compare.ttl,
+    });
     if (result.ttl_tolerance) |tol| {
         try w.print(",\"ttl_tolerance\":{d}", .{tol});
     }
-    try w.writeAll("},\"checks\":{\"rcode_equal\":");
-    try w.writeAll(if (result.rcode_equal) "true" else "false");
-    try w.writeAll(",\"flags_equal\":");
-    try w.writeAll(if (result.flags_equal) "true" else "false");
-    try w.writeAll(",\"answer_equal\":");
-    try w.writeAll(if (result.answer_equal) "true" else "false");
-    try w.writeAll(",\"authority_equal\":");
-    try w.writeAll(if (result.authority_equal) "true" else "false");
-    try w.writeAll(",\"additional_equal\":");
-    try w.writeAll(if (result.additional_equal) "true" else "false");
-    try w.writeAll(",\"ttl_equal\":");
-    try w.writeAll(if (result.ttl_equal) "true" else "false");
-    try w.writeAll("},\"servers\":[");
+    try w.print("}},\"checks\":{{\"rcode_equal\":{},\"flags_equal\":{},\"answer_equal\":{},\"authority_equal\":{},\"additional_equal\":{},\"ttl_equal\":{}}},\"servers\":[", .{
+        result.rcode_equal,
+        result.flags_equal,
+        result.answer_equal,
+        result.authority_equal,
+        result.additional_equal,
+        result.ttl_equal,
+    });
 
     for (result.servers, 0..) |*srv, idx| {
         if (idx != 0) try w.writeByte(',');
@@ -340,7 +319,7 @@ fn printJson(w: *std.Io.Writer, allocator: std.mem.Allocator, opts: *const Optio
         try dns_text.writeJsonString(w, srv.host);
         try w.print(",\"port\":{d},\"protocol\":\"{s}\"", .{ srv.port, @tagName(srv.protocol) });
         if (srv.protocol == .doh) {
-            try w.print(",\"http_version\":\"{s}\"", .{httpVersionName(srv.http_version)});
+            try w.print(",\"http_version\":\"{s}\"", .{dns_text.httpVersionName(srv.http_version)});
         }
         try w.writeByte('}');
         try w.print(",\"elapsed_ms\":{d},\"retries\":{d}", .{ srv.elapsed_ms, srv.retries });

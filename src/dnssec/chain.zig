@@ -86,6 +86,7 @@ pub const ChainResolver = struct {
         defer self.allocator.free(fqdn);
 
         const res = try self.cfg.fetch_fn(self.cfg.fetch_ctx, self.allocator, fqdn, qtype, purpose);
+        errdefer if (res == .response) self.allocator.free(res.response);
         if (res == .response and purpose == .chain) {
             try self.cache.putPacket(self.allocator, qname, qtype, res.response, countResponseRecords(res.response));
         }
@@ -291,9 +292,13 @@ pub const ChainResolver = struct {
                 const d = records.Ds.parse(rd) catch continue;
                 try parsed_ds.append(self.allocator, d);
             }
+            if (parsed_ds.items.len == 0) {
+                try self.result.addChainStepUnique(self.allocator, child_fqdn, .bogus);
+                return .{ .terminal = .{ .status = .bogus, .reason = .ds_mismatch } };
+            }
             // RFC 6840 §5.11: if no validated DS uses a supported algorithm/digest,
             // downgrade to INSECURE immediately without fetching child DNSKEYs.
-            if (parsed_ds.items.len != 0 and ds_mod.matchDsToDnskeys(child.slice(), parsed_ds.items, &.{}, null) == .unsupported_algorithm) {
+            if (ds_mod.matchDsToDnskeys(child.slice(), parsed_ds.items, &.{}, null) == .unsupported_algorithm) {
                 try self.result.addChainStepUnique(self.allocator, child_fqdn, .insecure);
                 try self.result.addEvent(self.allocator, child_fqdn, "all DS algorithms/digests unsupported (RFC 6840 §5.11); degrading to INSECURE", .{});
                 _ = try self.cache.putZone(self.allocator, .{ .zone = child, .status = .insecure, .reason = .unsupported_algorithm });
@@ -326,9 +331,12 @@ pub const ChainResolver = struct {
                 self.cfg.sig_limit,
             );
             switch (cname_sig) {
-                .valid => {
-                    try self.result.addEvent(self.allocator, parent_fqdn, "verified CNAME at {s}; no delegation cut", .{child_fqdn});
-                    return .same_zone;
+                .valid => |vsig| {
+                    // Only a non-wildcard CNAME at `child` directly proves no delegation cut.
+                    if (!vsig.is_wildcard) {
+                        try self.result.addEvent(self.allocator, parent_fqdn, "verified CNAME at {s}; no delegation cut", .{child_fqdn});
+                        return .same_zone;
+                    }
                 },
                 .failed => |f| {
                     if (f == .signature_limit_exceeded) {

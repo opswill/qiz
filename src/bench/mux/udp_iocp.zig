@@ -394,7 +394,8 @@ const Worker = struct {
                 self.failSlot(sock, slot_index, err, send_now);
                 sock.free_sends[sock.free_send_count] = send_index;
                 sock.free_send_count += 1;
-                continue;
+                // Break instead of continuing so a persistent WSASend error does not spin on a stale send_now timestamp.
+                break;
             };
             self.pending_ops += 1;
         }

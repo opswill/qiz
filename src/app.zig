@@ -1,4 +1,4 @@
-// Top-level command runner for query, trace, whois (RDAP), and bench modes.
+// Top-level command runner for query, diff, check, verify, trace, whois (RDAP), and bench modes.
 const std = @import("std");
 const build_options = @import("build_options");
 const cli = @import("cli/args.zig");
@@ -407,8 +407,7 @@ fn queryOnceAttempt(
     var result = execute.query(io, allocator, opts, packet) catch |err| {
         if (err == error.OutOfMemory or err == error.Canceled) return err;
         if (opts.output == .json) {
-            const elapsed_ms: u64 = @intCast(@max(0, started.durationTo(std.Io.Clock.Timestamp.now(io, .awake)).raw.toMilliseconds()));
-            try response_output.printJsonErrorValue(stdout, opts, null, err, elapsed_ms, opts.retries);
+            try response_output.printJsonErrorValue(stdout, opts, null, err, elapsedMs(io, started), opts.retries);
             try stdout.writeByte('\n');
             return error.QueryFailedPrinted;
         }
@@ -421,9 +420,8 @@ fn queryOnceAttempt(
     };
     defer result.deinit(allocator);
     if (continue_on_nxdomain and search_query.isNxdomainResponse(result.response)) return false;
-    const elapsed_ms: u64 = @intCast(@max(0, started.durationTo(std.Io.Clock.Timestamp.now(io, .awake)).raw.toMilliseconds()));
 
-    try response_output.printResponseWithDiagnostics(stdout, allocator, opts, result.protocol, result.server_index, packet, result.response, elapsed_ms, result.retries, result.http_version, result.resolved_ip, &result.diagnostics);
+    try response_output.printResponseWithDiagnostics(stdout, allocator, opts, result.protocol, result.server_index, packet, result.response, elapsedMs(io, started), result.retries, result.http_version, result.resolved_ip, &result.diagnostics);
     return true;
 }
 
@@ -474,13 +472,15 @@ fn queryOnceJsonAttempt(
     const started = std.Io.Clock.Timestamp.now(io, .awake);
     var result = execute.query(io, allocator, opts, packet) catch |err| {
         if (err == error.OutOfMemory or err == error.Canceled) return err;
-        const elapsed_ms: u64 = @intCast(@max(0, started.durationTo(std.Io.Clock.Timestamp.now(io, .awake)).raw.toMilliseconds()));
-        try response_output.printJsonErrorValue(stdout, opts, null, err, elapsed_ms, opts.retries);
+        try response_output.printJsonErrorValue(stdout, opts, null, err, elapsedMs(io, started), opts.retries);
         return .done_err;
     };
     defer result.deinit(allocator);
     if (continue_on_nxdomain and search_query.isNxdomainResponse(result.response)) return .continue_search;
-    const elapsed_ms: u64 = @intCast(@max(0, started.durationTo(std.Io.Clock.Timestamp.now(io, .awake)).raw.toMilliseconds()));
-    try response_output.printJsonValue(stdout, allocator, opts, result.protocol, result.server_index, packet, result.response, elapsed_ms, result.retries, result.http_version, result.resolved_ip, &result.diagnostics);
+    try response_output.printJsonValue(stdout, allocator, opts, result.protocol, result.server_index, packet, result.response, elapsedMs(io, started), result.retries, result.http_version, result.resolved_ip, &result.diagnostics);
     return .done_ok;
+}
+
+fn elapsedMs(io: std.Io, started: std.Io.Clock.Timestamp) u64 {
+    return @intCast(@max(0, started.durationTo(std.Io.Clock.Timestamp.now(io, .awake)).raw.toMilliseconds()));
 }

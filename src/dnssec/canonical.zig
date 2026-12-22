@@ -221,10 +221,10 @@ pub fn eqlWireName(a: []const u8, b: []const u8) bool {
 
 /// Returns true if `child` equals `ancestor` or is a subdomain beneath `ancestor`.
 pub fn isSubdomainOf(child: []const u8, ancestor: []const u8) bool {
-    if (ancestor.len == 1 and ancestor[0] == 0) return true;
     var c_buf: [max_labels][]const u8 = undefined;
     var a_buf: [max_labels][]const u8 = undefined;
     const c_labels = splitLabels(child, &c_buf) catch return false;
+    if (ancestor.len == 1 and ancestor[0] == 0) return true;
     const a_labels = splitLabels(ancestor, &a_buf) catch return false;
     if (c_labels.len < a_labels.len) return false;
     const offset = c_labels.len - a_labels.len;
@@ -269,6 +269,7 @@ fn compareLabelLower(a: []const u8, b: []const u8) std.math.Order {
 
 /// Writes an uncompressed wire name as a canonical FQDN with trailing dot (root as ".").
 pub fn formatFqdn(wire: []const u8, w: *std.Io.Writer) !void {
+    if (wire.len == 0) return error.InvalidDnsName;
     if (wire.len == 1 and wire[0] == 0) {
         try w.writeByte('.');
         return;
@@ -277,7 +278,10 @@ pub fn formatFqdn(wire: []const u8, w: *std.Io.Writer) !void {
     while (pos < wire.len) {
         const llen = wire[pos];
         pos += 1;
-        if (llen == 0) break;
+        if (llen == 0) {
+            if (pos != wire.len) return error.InvalidDnsName;
+            return;
+        }
         if (pos + llen > wire.len) return error.InvalidDnsName;
         for (wire[pos .. pos + llen]) |ch| {
             if (ch == '.' or ch == '\\') {
@@ -292,6 +296,7 @@ pub fn formatFqdn(wire: []const u8, w: *std.Io.Writer) !void {
         try w.writeByte('.');
         pos += llen;
     }
+    return error.InvalidDnsName;
 }
 
 pub fn formatFqdnAlloc(allocator: std.mem.Allocator, wire: []const u8) ![]u8 {

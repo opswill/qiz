@@ -213,7 +213,7 @@ fn formatLowerWireName(allocator: std.mem.Allocator, wire: []const u8) ![]u8 {
         return try allocator.dupe(u8, ".");
     }
     var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(allocator);
+    defer out.deinit(allocator);
     var pos: usize = 0;
     while (pos < wire.len) {
         const label_len = wire[pos];
@@ -232,56 +232,62 @@ fn formatLowerWireName(allocator: std.mem.Allocator, wire: []const u8) ![]u8 {
 
 /// Expands DNS name compression pointers and lowercases domain names inside common RR types
 /// so responses with different wire compression offsets compare equal.
+/// Malformed rdata falls back to raw wire bytes so diff still reports the mismatch.
 fn canonicalizeRdata(allocator: std.mem.Allocator, packet: []const u8, rtype: u16, rdata_offset: usize, rdata: []const u8) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(allocator);
+    defer out.deinit(allocator);
 
-    switch (rtype) {
+    const end = rdata_offset + rdata.len;
+    const canonicalized = switch (rtype) {
         // Single domain name: NS(2), CNAME(5), PTR(12), DNAME(39)
-        2, 5, 12, 39 => {
+        2, 5, 12, 39 => blk: {
             var pos = rdata_offset;
-            try appendCanonicalDomain(allocator, &out, packet, &pos, rdata_offset + rdata.len);
-            if (pos == rdata_offset + rdata.len) return out.toOwnedSlice(allocator);
-            out.clearRetainingCapacity();
+            appendCanonicalDomain(allocator, &out, packet, &pos, end) catch |err| {
+                if (err == error.OutOfMemory) return error.OutOfMemory;
+                break :blk false;
+            };
+            break :blk pos == end;
         },
         // MX(15): u16 preference + domain
-        15 => if (rdata.len >= 3) {
+        15 => blk: {
+            if (rdata.len < 3) break :blk false;
             try out.appendSlice(allocator, rdata[0..2]);
             var pos = rdata_offset + 2;
-            appendCanonicalDomain(allocator, &out, packet, &pos, rdata_offset + rdata.len) catch {
-                out.clearRetainingCapacity();
-                return allocator.dupe(u8, rdata);
+            appendCanonicalDomain(allocator, &out, packet, &pos, end) catch |err| {
+                if (err == error.OutOfMemory) return error.OutOfMemory;
+                break :blk false;
             };
-            if (pos == rdata_offset + rdata.len) return out.toOwnedSlice(allocator);
-            out.clearRetainingCapacity();
+            break :blk pos == end;
         },
         // SOA(6): mname + rname + 20 bytes timers
-        6 => {
+        6 => blk: {
             var pos = rdata_offset;
-            const end = rdata_offset + rdata.len;
-            const ok = blk: {
-                appendCanonicalDomain(allocator, &out, packet, &pos, end) catch break :blk false;
-                appendCanonicalDomain(allocator, &out, packet, &pos, end) catch break :blk false;
-                if (end - pos != 20) break :blk false;
-                try out.appendSlice(allocator, packet[pos..end]);
-                break :blk true;
+            appendCanonicalDomain(allocator, &out, packet, &pos, end) catch |err| {
+                if (err == error.OutOfMemory) return error.OutOfMemory;
+                break :blk false;
             };
-            if (ok) return out.toOwnedSlice(allocator);
-            out.clearRetainingCapacity();
+            appendCanonicalDomain(allocator, &out, packet, &pos, end) catch |err| {
+                if (err == error.OutOfMemory) return error.OutOfMemory;
+                break :blk false;
+            };
+            if (end - pos != 20) break :blk false;
+            try out.appendSlice(allocator, packet[pos..end]);
+            break :blk true;
         },
         // SRV(33): 6 bytes (priority, weight, port) + target domain
-        33 => if (rdata.len >= 7) {
+        33 => blk: {
+            if (rdata.len < 7) break :blk false;
             try out.appendSlice(allocator, rdata[0..6]);
             var pos = rdata_offset + 6;
-            appendCanonicalDomain(allocator, &out, packet, &pos, rdata_offset + rdata.len) catch {
-                out.clearRetainingCapacity();
-                return allocator.dupe(u8, rdata);
+            appendCanonicalDomain(allocator, &out, packet, &pos, end) catch |err| {
+                if (err == error.OutOfMemory) return error.OutOfMemory;
+                break :blk false;
             };
-            if (pos == rdata_offset + rdata.len) return out.toOwnedSlice(allocator);
-            out.clearRetainingCapacity();
+            break :blk pos == end;
         },
-        else => {},
-    }
+        else => false,
+    };
+    if (canonicalized) return out.toOwnedSlice(allocator);
     return allocator.dupe(u8, rdata);
 }
 
@@ -289,8 +295,8 @@ fn appendCanonicalDomain(allocator: std.mem.Allocator, out: *std.ArrayList(u8), 
     if (pos.* >= end) return error.TruncatedPacket;
     const raw_name = try dns.decodeRawName(packet, pos, 0);
     if (pos.* > end) return error.TruncatedPacket;
-    const slice = raw_name.slice();
-    for (slice) |ch| {
+    // Lowercasing all wire bytes is safe because valid DNS label lengths are 0..63 (< 'A' = 65).
+    for (raw_name.slice()) |ch| {
         try out.append(allocator, std.ascii.toLower(ch));
     }
 }

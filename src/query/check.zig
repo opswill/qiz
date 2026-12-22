@@ -7,15 +7,17 @@ const request = @import("request.zig");
 const execute = @import("execute.zig");
 const iterative = @import("iterative.zig");
 const check_types = @import("../check_types.zig");
+const check_eval = @import("check_eval.zig");
 
 const Options = options_mod.Options;
+const Protocol = options_mod.Protocol;
 const Server = options_mod.Server;
 const AddressFamily = options_mod.AddressFamily;
-const CheckStatus = check_types.CheckStatus;
-const CheckItem = check_types.CheckItem;
 const GlueRecord = check_types.GlueRecord;
 const NsProbeResult = check_types.NsProbeResult;
 const CheckResult = check_types.CheckResult;
+
+pub const evaluateChecks = check_eval.evaluateChecks;
 
 pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options) !CheckResult {
     const raw_name = opts.name orelse return error.MissingName;
@@ -48,12 +50,11 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options) !Chec
     var iter_resolver = try iterative.IterativeResolver.init(allocator, opts);
     defer iter_resolver.deinit();
 
-    // Step 1: Discover parent delegation (parent NS + glue).
     discoverDelegation(io, allocator, opts, &budget, &iter_resolver, &result) catch |err| {
         if (err == error.OutOfMemory or err == error.Canceled) return err;
-        try addCheck(allocator, &result, "delegation", .fail, "failed to discover parent delegation for '{s}': {s}", .{ result.zone, @errorName(err) });
+        try check_eval.addCheck(allocator, &result, "delegation", .fail, "failed to discover parent delegation for '{s}': {s}", .{ result.zone, @errorName(err) });
         result.queries_sent = budget.requests_sent;
-        finalizeStatus(&result);
+        check_eval.finalizeStatus(&result);
         return result;
     };
 
@@ -105,20 +106,7 @@ fn discoverDelegation(
 
         var last_err: anyerror = error.NetworkFailed;
         for (servers.items) |srv| {
-            var local = try iterative.singleServerOptions(allocator, opts, srv);
-            defer iterative.freeLocalServers(allocator, &local);
-            local.protocol = .udp;
-            local.edns = true;
-            local.dnssec_ok = false;
-            local.name = result.zone;
-            local.qtype = 2; // NS
-            local.qclass = 1;
-            local.owned_name = false;
-
-            const packet = try request.build(allocator, &local);
-            defer allocator.free(packet);
-
-            var exec_res = execute.queryServerWithBudget(io, allocator, &local, packet, 0, budget) catch |err| {
+            var exec_res = queryOnce(io, allocator, opts, srv, .udp, true, result.zone, 2, budget) catch |err| {
                 if (err == error.OutOfMemory or err == error.Canceled or err == error.QueryLimitExceeded or err == error.DeadlineExceeded) return err;
                 last_err = err;
                 continue;
@@ -234,11 +222,7 @@ fn resolveNsNamesToServers(
     ns_names: []const []u8,
     out: *std.ArrayList(Server),
 ) !void {
-    const families: []const u16 = switch (opts.address_family) {
-        .ipv4 => &.{1},
-        .ipv6 => &.{28},
-        .any => &.{ 1, 28 },
-    };
+    const families = qtypesForFamily(opts.address_family);
     for (ns_names) |ns| {
         for (families) |qtype| {
             var resolved = iter_resolver.resolve(io, opts, budget, null, ns, qtype, false, null, null) catch |err| {
@@ -295,11 +279,7 @@ fn probeAllNameservers(
     iter_resolver: *iterative.IterativeResolver,
     result: *CheckResult,
 ) !void {
-    const families: []const u16 = switch (opts.address_family) {
-        .ipv4 => &.{1},
-        .ipv6 => &.{28},
-        .any => &.{ 1, 28 },
-    };
+    const families = qtypesForFamily(opts.address_family);
 
     var plans: std.ArrayList(ProbePlan) = .empty;
     defer {
@@ -575,28 +555,15 @@ fn probeSingleTarget(
 
     // 1. UDP NS query (with EDNS if enabled).
     {
-        var local = try iterative.singleServerOptions(allocator, opts, target_srv);
-        defer iterative.freeLocalServers(allocator, &local);
-        local.protocol = .udp;
-        local.edns = opts.check_edns;
-        local.dnssec_ok = false;
-        local.name = zone;
-        local.qtype = 2; // NS
-        local.qclass = 1;
-        local.owned_name = false;
-
-        const packet = try request.build(allocator, &local);
-        defer allocator.free(packet);
-
         const started = std.Io.Clock.Timestamp.now(io, .awake);
-        var exec_res = execute.queryServerWithBudget(io, allocator, &local, packet, 0, budget) catch |err| {
+        var exec_res = queryOnce(io, allocator, opts, target_srv, .udp, opts.check_edns, zone, 2, budget) catch |err| {
             if (err == error.OutOfMemory or err == error.Canceled) return err;
-            probe.elapsed_ms = @intCast(@max(0, started.durationTo(std.Io.Clock.Timestamp.now(io, .awake)).raw.toMilliseconds()));
+            probe.elapsed_ms = elapsedMs(io, started);
             probe.err_name = @errorName(err);
             return probe;
         };
         defer exec_res.deinit(allocator);
-        probe.elapsed_ms = @intCast(@max(0, started.durationTo(std.Io.Clock.Timestamp.now(io, .awake)).raw.toMilliseconds()));
+        probe.elapsed_ms = elapsedMs(io, started);
         probe.reachable = true;
 
         const hdr = dns.parseHeader(exec_res.response) catch |err| {
@@ -615,52 +582,24 @@ fn probeSingleTarget(
     }
 
     // 2. UDP SOA query for serial consistency.
-    {
-        var local = try iterative.singleServerOptions(allocator, opts, target_srv);
-        defer iterative.freeLocalServers(allocator, &local);
-        local.protocol = .udp;
-        local.edns = opts.check_edns;
-        local.dnssec_ok = false;
-        local.name = zone;
-        local.qtype = 6; // SOA
-        local.qclass = 1;
-        local.owned_name = false;
-
-        const packet = try request.build(allocator, &local);
-        defer allocator.free(packet);
-
-        if (execute.queryServerWithBudget(io, allocator, &local, packet, 0, budget)) |res_val| {
-            var exec_res = res_val;
-            defer exec_res.deinit(allocator);
-            probe.soa_serial = extractSoaSerial(allocator, exec_res.response, zone) catch null;
-        } else |err| {
-            if (err == error.OutOfMemory or err == error.Canceled) return err;
-        }
+    if (queryOnce(io, allocator, opts, target_srv, .udp, opts.check_edns, zone, 6, budget)) |res_val| {
+        var exec_res = res_val;
+        defer exec_res.deinit(allocator);
+        probe.soa_serial = extractSoaSerial(allocator, exec_res.response, zone) catch null;
+    } else |err| {
+        if (err == error.OutOfMemory or err == error.Canceled) return err;
     }
 
     // 3. Optional TCP SOA connectivity probe.
     if (opts.check_tcp) {
-        var local = try iterative.singleServerOptions(allocator, opts, target_srv);
-        defer iterative.freeLocalServers(allocator, &local);
-        local.protocol = .tcp;
-        local.edns = opts.check_edns;
-        local.dnssec_ok = false;
-        local.name = zone;
-        local.qtype = 6; // SOA
-        local.qclass = 1;
-        local.owned_name = false;
-
-        const packet = try request.build(allocator, &local);
-        defer allocator.free(packet);
-
-        if (execute.queryServerWithBudget(io, allocator, &local, packet, 0, budget)) |res_val| {
+        if (queryOnce(io, allocator, opts, target_srv, .tcp, opts.check_edns, zone, 6, budget)) |res_val| {
             var exec_res = res_val;
             defer exec_res.deinit(allocator);
             const hdr = dns.parseHeader(exec_res.response) catch null;
             if (hdr) |h| {
                 const rc = fullRcodeFromPacket(exec_res.response, h.rcode);
                 probe.tcp_ok = (rc == 0 and h.aa != 0);
-                if (!probe.tcp_ok.?) probe.tcp_err = if (h.aa == 0) "NonAuthoritative" else "ErrorRcode";
+                if (!probe.tcp_ok.?) probe.tcp_err = if (rc != 0) "ErrorRcode" else "NonAuthoritative";
             } else {
                 probe.tcp_ok = false;
                 probe.tcp_err = "InvalidDnsResponse";
@@ -674,26 +613,8 @@ fn probeSingleTarget(
 
     // 4. For in-bailiwick NS, query authoritative A/AAAA for glue consistency verification.
     if (in_bailiwick and probe.reachable and probe.aa and probe.rcode == 0) {
-        const qtypes: []const u16 = switch (opts.address_family) {
-            .ipv4 => &.{1},
-            .ipv6 => &.{28},
-            .any => &.{ 1, 28 },
-        };
-        for (qtypes) |qtype| {
-            var local = try iterative.singleServerOptions(allocator, opts, target_srv);
-            defer iterative.freeLocalServers(allocator, &local);
-            local.protocol = .udp;
-            local.edns = opts.check_edns;
-            local.dnssec_ok = false;
-            local.name = ns_name;
-            local.qtype = qtype;
-            local.qclass = 1;
-            local.owned_name = false;
-
-            const packet = try request.build(allocator, &local);
-            defer allocator.free(packet);
-
-            if (execute.queryServerWithBudget(io, allocator, &local, packet, 0, budget)) |res_val| {
+        for (qtypesForFamily(opts.address_family)) |qtype| {
+            if (queryOnce(io, allocator, opts, target_srv, .udp, opts.check_edns, ns_name, qtype, budget)) |res_val| {
                 var exec_res = res_val;
                 defer exec_res.deinit(allocator);
                 const hdr = dns.parseHeader(exec_res.response) catch continue;
@@ -709,217 +630,42 @@ fn probeSingleTarget(
     return probe;
 }
 
-/// Evaluates all core delegation and authoritative NS health checks from collected probe data.
-pub fn evaluateChecks(allocator: std.mem.Allocator, result: *CheckResult) !void {
-    // 1. Delegation discovery check.
-    if (result.parent_ns.items.len == 0) {
-        try addCheck(allocator, result, "delegation", .fail, "no delegated NS records found for '{s}'", .{result.zone});
-        finalizeStatus(result);
-        return;
-    }
-    try addCheck(allocator, result, "delegation", .pass, "found {d} delegated NS record(s) for '{s}'", .{ result.parent_ns.items.len, result.zone });
-
-    // 2. Reachability & authoritative AA=1 checks.
-    var unreachable_count: usize = 0;
-    var family_missing_count: usize = 0;
-    var reachable_ok_count: usize = 0;
-    var lame_count: usize = 0;
-    var bad_rcode_count: usize = 0;
-    var unique_ips: std.ArrayList([]const u8) = .empty;
-    defer unique_ips.deinit(allocator);
-
-    for (result.probes.items) |probe| {
-        if (probe.ip.len != 0 and !containsSlice(unique_ips.items, probe.ip)) {
-            try unique_ips.append(allocator, probe.ip);
-        }
-        if (!probe.reachable) {
-            if (probe.err_name) |ename| {
-                if (std.mem.eql(u8, ename, "NoAddressForFamily")) {
-                    family_missing_count += 1;
-                    continue;
-                }
-            }
-            unreachable_count += 1;
-        } else if (probe.rcode != 0) {
-            bad_rcode_count += 1;
-        } else {
-            reachable_ok_count += 1;
-            if (!probe.aa) lame_count += 1;
-        }
-    }
-
-    if (unreachable_count != 0 or bad_rcode_count != 0 or reachable_ok_count == 0) {
-        try addCheck(allocator, result, "ns_reachability", .fail, "{d} unreachable and {d} error-rcode probe(s) out of {d}", .{ unreachable_count + if (reachable_ok_count == 0) family_missing_count else 0, bad_rcode_count, result.probes.items.len });
-    } else if (family_missing_count != 0) {
-        try addCheck(allocator, result, "ns_reachability", .warn, "all {d} available endpoint(s) responded with NOERROR ({d} NS lack an address in the requested IP family)", .{ reachable_ok_count, family_missing_count });
-    } else {
-        try addCheck(allocator, result, "ns_reachability", .pass, "all {d} NS endpoint(s) responded with NOERROR", .{result.probes.items.len});
-    }
-
-    if (lame_count != 0) {
-        try addCheck(allocator, result, "ns_authority", .fail, "{d} NS endpoint(s) returned non-authoritative response (AA=0, lame delegation)", .{lame_count});
-    } else if (reachable_ok_count != 0) {
-        try addCheck(allocator, result, "ns_authority", .pass, "all responding NS endpoints returned AA=1", .{});
-    }
-
-    // 3. Redundancy check.
-    if (result.parent_ns.items.len < 2 or unique_ips.items.len < 2) {
-        try addCheck(allocator, result, "ns_redundancy", .warn, "insufficient redundancy ({d} NS name(s), {d} unique IP(s); recommend >= 2)", .{ result.parent_ns.items.len, unique_ips.items.len });
-    } else {
-        try addCheck(allocator, result, "ns_redundancy", .pass, "{d} NS names across {d} unique IP addresses", .{ result.parent_ns.items.len, unique_ips.items.len });
-    }
-
-    // 4. Parent vs Child NS consistency.
-    var missing_in_child: usize = 0;
-    var extra_in_child: usize = 0;
-    var any_child_ns = false;
-    for (result.probes.items) |probe| {
-        if (!probe.reachable or !probe.aa or probe.rcode != 0) continue;
-        any_child_ns = true;
-        for (result.parent_ns.items) |pns| {
-            if (!containsCaseInsensitive(probe.child_ns.items, pns)) {
-                missing_in_child += 1;
-            }
-        }
-        for (probe.child_ns.items) |cns| {
-            if (!containsCaseInsensitive(result.parent_ns.items, cns)) {
-                extra_in_child += 1;
-            }
-        }
-    }
-    if (!any_child_ns) {
-        try addCheck(allocator, result, "ns_consistency", .fail, "could not retrieve authoritative child NS records", .{});
-    } else if (missing_in_child != 0) {
-        try addCheck(allocator, result, "ns_consistency", .fail, "parent delegated NS missing from child authoritative NS set ({d} mismatch(es))", .{missing_in_child});
-    } else if (extra_in_child != 0) {
-        try addCheck(allocator, result, "ns_consistency", .warn, "child authoritative NS set contains extra NS not delegated by parent ({d} extra)", .{extra_in_child});
-    } else {
-        try addCheck(allocator, result, "ns_consistency", .pass, "parent and child NS sets match", .{});
-    }
-
-    // 5. Glue consistency for in-bailiwick NS.
-    var missing_glue: usize = 0;
-    var glue_mismatch: usize = 0;
-    var in_bailiwick_count: usize = 0;
-    for (result.parent_ns.items) |pns| {
-        if (!iterative.isSubdomainOf(pns, result.zone)) continue;
-        in_bailiwick_count += 1;
-        var has_glue = false;
-        for (result.parent_glue.items) |g| {
-            if (std.ascii.eqlIgnoreCase(g.ns_name, pns)) {
-                has_glue = true;
-                break;
-            }
-        }
-        if (!has_glue) missing_glue += 1;
-    }
-    for (result.probes.items) |probe| {
-        if (probe.authoritative_glue_ips.items.len == 0) continue;
-        for (result.parent_glue.items) |g| {
-            if (!std.ascii.eqlIgnoreCase(g.ns_name, probe.ns_name)) continue;
-            if (result.address_family == .ipv4 and g.family != 4) continue;
-            if (result.address_family == .ipv6 and g.family != 6) continue;
-            if (!containsSlice(probe.authoritative_glue_ips.items, g.ip)) {
-                glue_mismatch += 1;
-            }
-        }
-    }
-    if (in_bailiwick_count > 0) {
-        if (missing_glue != 0 or glue_mismatch != 0) {
-            try addCheck(allocator, result, "glue_consistency", .fail, "in-bailiwick glue error ({d} missing, {d} mismatching authoritative A/AAAA)", .{ missing_glue, glue_mismatch });
-        } else {
-            try addCheck(allocator, result, "glue_consistency", .pass, "parent glue matches child authoritative records for {d} in-bailiwick NS", .{in_bailiwick_count});
-        }
-    }
-
-    // 6. SOA serial consistency.
-    var expected_serial: ?u32 = null;
-    var serial_mismatch = false;
-    var missing_soa: usize = 0;
-    for (result.probes.items) |probe| {
-        if (!probe.reachable or !probe.aa or probe.rcode != 0) continue;
-        if (probe.soa_serial) |serial| {
-            if (expected_serial) |exp| {
-                if (serial != exp) serial_mismatch = true;
-            } else {
-                expected_serial = serial;
-            }
-        } else {
-            missing_soa += 1;
-        }
-    }
-    if (expected_serial == null and missing_soa == 0) {
-        try addCheck(allocator, result, "soa_consistency", .fail, "could not retrieve SOA from any authoritative NS endpoint", .{});
-    } else if (missing_soa != 0) {
-        try addCheck(allocator, result, "soa_consistency", .fail, "missing SOA response on {d} authoritative NS endpoint(s)", .{missing_soa});
-    } else if (serial_mismatch) {
-        try addCheck(allocator, result, "soa_consistency", .warn, "SOA serial numbers differ across authoritative NS endpoints", .{});
-    } else {
-        try addCheck(allocator, result, "soa_consistency", .pass, "all authoritative NS agree on SOA serial {d}", .{expected_serial.?});
-    }
-
-    // 7. TCP connectivity check.
-    if (result.check_tcp) {
-        var tcp_fail: usize = 0;
-        var tcp_tested: usize = 0;
-        for (result.probes.items) |probe| {
-            if (probe.tcp_ok) |ok| {
-                tcp_tested += 1;
-                if (!ok) tcp_fail += 1;
-            }
-        }
-        if (tcp_tested == 0) {
-            try addCheck(allocator, result, "tcp_connectivity", .fail, "TCP SOA probe unavailable (no reachable NS endpoints)", .{});
-        } else if (tcp_fail != 0) {
-            try addCheck(allocator, result, "tcp_connectivity", .fail, "TCP SOA probe failed on {d}/{d} endpoint(s)", .{ tcp_fail, tcp_tested });
-        } else {
-            try addCheck(allocator, result, "tcp_connectivity", .pass, "TCP SOA succeeded with AA=1 on all {d} endpoint(s)", .{tcp_tested});
-        }
-    }
-
-    // 8. EDNS support check.
-    if (result.check_edns) {
-        var edns_bad: usize = 0;
-        var edns_tested: usize = 0;
-        for (result.probes.items) |probe| {
-            if (probe.edns_ok) |ok| {
-                edns_tested += 1;
-                if (!ok) edns_bad += 1;
-            }
-        }
-        if (edns_bad != 0) {
-            try addCheck(allocator, result, "edns_support", .warn, "EDNS0 query returned FORMERR/BADVERS on {d}/{d} endpoint(s)", .{ edns_bad, edns_tested });
-        } else if (edns_tested != 0) {
-            try addCheck(allocator, result, "edns_support", .pass, "EDNS0 accepted by all {d} responding endpoint(s)", .{edns_tested});
-        }
-    }
-
-    finalizeStatus(result);
-}
-
-fn finalizeStatus(result: *CheckResult) void {
-    var status: CheckStatus = .pass;
-    for (result.checks.items) |item| {
-        if (item.status == .fail) {
-            status = .fail;
-            break;
-        }
-        if (item.status == .warn) status = .warn;
-    }
-    result.status = status;
-}
-
-fn addCheck(
+fn queryOnce(
+    io: std.Io,
     allocator: std.mem.Allocator,
-    result: *CheckResult,
-    id: []const u8,
-    status: CheckStatus,
-    comptime fmt: []const u8,
-    args: anytype,
-) !void {
-    const msg = try std.fmt.allocPrint(allocator, fmt, args);
-    errdefer allocator.free(msg);
-    try result.checks.append(allocator, .{ .id = id, .status = status, .message = msg });
+    opts: *const Options,
+    server: Server,
+    protocol: Protocol,
+    edns: bool,
+    name: []const u8,
+    qtype: u16,
+    budget: *execute.Budget,
+) !execute.Result {
+    var local = try iterative.singleServerOptions(allocator, opts, server);
+    defer iterative.freeLocalServers(allocator, &local);
+    local.protocol = protocol;
+    local.edns = edns;
+    local.dnssec_ok = false;
+    local.name = name;
+    local.qtype = qtype;
+    local.qclass = 1;
+    local.owned_name = false;
+
+    const packet = try request.build(allocator, &local);
+    defer allocator.free(packet);
+    return execute.queryServerWithBudget(io, allocator, &local, packet, 0, budget);
+}
+
+fn qtypesForFamily(family: AddressFamily) []const u16 {
+    return switch (family) {
+        .ipv4 => &.{1},
+        .ipv6 => &.{28},
+        .any => &.{ 1, 28 },
+    };
+}
+
+fn elapsedMs(io: std.Io, started: std.Io.Clock.Timestamp) u64 {
+    return @intCast(@max(0, started.durationTo(std.Io.Clock.Timestamp.now(io, .awake)).raw.toMilliseconds()));
 }
 
 fn normalizeZoneName(allocator: std.mem.Allocator, raw: []const u8) ![]u8 {

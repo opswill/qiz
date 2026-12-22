@@ -40,11 +40,11 @@ pub const BIO_new = base.BIO_new;
 pub const BIO_free = base.BIO_free;
 pub const BIO_mem_contents = base.BIO_mem_contents;
 
+// Redeclared against c_quic's distinct nominal SSL/SSL_CTX opaque types required by ngtcp2_crypto_boringssl.
 pub extern fn TLS_client_method() ?*const SSL_METHOD;
 pub extern fn SSL_CTX_new(method: ?*const SSL_METHOD) ?*SSL_CTX;
 pub extern fn SSL_CTX_free(ctx: ?*SSL_CTX) void;
 pub extern fn SSL_CTX_set_verify(ctx: ?*SSL_CTX, mode: c_int, callback: ?*anyopaque) void;
-pub extern fn SSL_CTX_set_default_verify_paths(ctx: ?*SSL_CTX) c_int;
 pub extern fn SSL_CTX_load_verify_locations(ctx: ?*SSL_CTX, ca_file: ?[*:0]const u8, ca_path: ?[*:0]const u8) c_int;
 pub extern fn SSL_new(ctx: ?*SSL_CTX) ?*SSL;
 pub extern fn SSL_free(ssl: ?*SSL) void;

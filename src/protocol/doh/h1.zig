@@ -30,7 +30,9 @@ pub const Connection = struct {
     pub fn query(self: *Connection, allocator: std.mem.Allocator, opts: *const Options, server: Server, packet: []const u8) ![]u8 {
         const deadline = net.Deadline.init(opts.timeout_ms);
         try self.connectDeadline(allocator, opts, server, deadline);
-        return requestConnected(allocator, opts, server, packet, self, true, deadline);
+        // Tear down the pooled TLS stream on any I/O or protocol error so the next query reconnects cleanly.
+        errdefer self.deinit();
+        return requestConnected(allocator, opts, server, packet, self, deadline);
     }
 
     pub fn connect(self: *Connection, allocator: std.mem.Allocator, opts: *const Options, server: Server) !void {
@@ -136,17 +138,16 @@ fn requestConnected(
     server: Server,
     packet: []const u8,
     conn: *Connection,
-    keep_alive: bool,
     deadline: net.Deadline,
 ) ![]u8 {
     const fd = conn.fd.?;
     const ssl = conn.ssl.?;
-    try writeRequest(allocator, opts, server, conn.authority.?, packet, fd, ssl, keep_alive, deadline);
+    try writeRequest(allocator, opts, server, conn.authority.?, packet, fd, ssl, true, deadline);
     var res = try http1.readResponse(conn.allocator, allocator, fd, ssl, &conn.raw_response, .{
         .max_body_len = max_dns_message_len,
     }, deadline);
     errdefer res.deinit(allocator);
-    if (res.close_after or !keep_alive) conn.deinit();
+    if (res.close_after) conn.deinit();
     if (res.status != 200) return error.HttpStatus;
     const body = res.body;
     res.body = &.{};

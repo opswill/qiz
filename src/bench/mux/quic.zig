@@ -63,6 +63,7 @@ pub fn run(
     const window_size: ?usize = if (chunk_size > batch_size) batch_size else null;
     const duration_ms = bench_schedule.durationMs(opts, stats == null);
     const total_tokens: ?u64 = if (duration_ms == null) bench_schedule.queryCount(opts, stats == null) else null;
+    if (total_tokens) |t| if (t == 0) return std.Io.Clock.Timestamp.now(io, .awake);
 
     // Eligibility guarantees a single static template packet (DoH2/DoH3/DoQ fixed ID=0).
     var tmp_prng = std.Random.DefaultPrng.init(0);
@@ -178,7 +179,6 @@ fn queryBatch(
         .token = start_token,
         .server_index = 0,
         .worker_index = ctx.worker_index,
-        .dedicated_connection = true,
     };
 
     const responses = ctx.transport.queryManyPackets(ctx.io, allocator, 0, ctx.worker_index, true, packets, ctx.window_size, &stream_ns) catch |err| {

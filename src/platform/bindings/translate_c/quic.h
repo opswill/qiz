@@ -1,3 +1,4 @@
+// Umbrella C header for translating ngtcp2 and nghttp3 bindings via Zig translate-c.
 #pragma once
 
 #include "ws2def_compat.h"
