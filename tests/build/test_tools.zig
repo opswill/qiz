@@ -237,32 +237,35 @@ test "dependency resolve updates the lock atomically and fetch ignores moving re
     }
 
     try env.put("GIT_ALLOW_PROTOCOL", "file");
-    for ([_][]const u8{ "QIZ_BORINGSSL_REF", "QIZ_NGHTTP3_REF", "QIZ_NGTCP2_REF" }) |key| try env.put(key, stable);
-    _ = try fixtureGit(allocator, &env, repo, &.{ "submodule", "add", "--quiet", "--", repo, "sub module" });
-    _ = try fixtureGit(allocator, &env, repo, &.{ "commit", "--quiet", "-m", "add submodule" });
+    for ([_][]const u8{ "QIZ_BORINGSSL_REF", "QIZ_NGHTTP2_REF", "QIZ_NGTCP2_REF" }) |key| try env.put(key, stable);
+    _ = try fixtureGit(allocator, &env, repo, &.{ "submodule", "add", "--quiet", "--", repo, "lib/sfparse" });
+    _ = try fixtureGit(allocator, &env, repo, &.{ "submodule", "add", "--quiet", "--", repo, "tests/munit" });
+    _ = try fixtureGit(allocator, &env, repo, &.{ "commit", "--quiet", "-m", "add submodules" });
     const old = try fixtureGit(allocator, &env, repo, &.{ "rev-parse", "HEAD" });
-    try env.put("QIZ_NGHTTP2_REF", old);
+    try env.put("QIZ_NGHTTP3_REF", old);
     _ = try host.output(allocator, io, .{ .argv = resolve_args, .cwd = cwd, .environ_map = &env });
     try std.testing.expectEqualStrings(try allocator.print(
-        "boringssl {0s}\nnghttp2 {1s}\nnghttp3 {0s}\nngtcp2 {0s}\n",
+        "boringssl {0s}\nnghttp2 {0s}\nnghttp3 {1s}\nngtcp2 {0s}\n",
         .{ stable, old },
     ), try tmp.dir.readFileAlloc(io, lock, allocator, .limited(4096)));
     _ = try host.output(allocator, io, .{ .argv = fetch_args, .cwd = cwd, .environ_map = &env });
+    // Non-required submodules (tests/munit) must remain uninitialized.
+    try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, "deps/src/nghttp3/tests/munit/source.txt", .{}));
 
-    const mirror_child = try std.Io.Dir.path.join(allocator, &.{ repo, "sub module" });
+    const mirror_child = try std.Io.Dir.path.join(allocator, &.{ repo, "lib/sfparse" });
     _ = try fixtureGit(allocator, &env, mirror_child, &.{ "checkout", "--quiet", "--detach", stable });
     _ = try fixtureGit(allocator, &env, repo, &.{ "commit", "--quiet", "-am", "update submodule" });
     const updated = try fixtureGit(allocator, &env, repo, &.{ "rev-parse", "HEAD" });
-    try env.put("QIZ_NGHTTP2_REF", updated);
+    try env.put("QIZ_NGHTTP3_REF", updated);
     _ = try host.output(allocator, io, .{ .argv = resolve_args, .cwd = cwd, .environ_map = &env });
 
-    const checkout = try std.Io.Dir.path.join(allocator, &.{ root, "deps/src/nghttp2" });
-    const child = try std.Io.Dir.path.join(allocator, &.{ checkout, "sub module" });
+    const checkout = try std.Io.Dir.path.join(allocator, &.{ root, "deps/src/nghttp3" });
+    const child = try std.Io.Dir.path.join(allocator, &.{ checkout, "lib/sfparse" });
     _ = try fixtureGit(allocator, &env, checkout, &.{ "fetch", "--quiet", "origin", updated });
     _ = try fixtureGit(allocator, &env, checkout, &.{ "checkout", "--quiet", "--detach", updated });
     try std.testing.expect(!std.mem.eql(u8, stable, try fixtureGit(allocator, &env, child, &.{ "rev-parse", "HEAD" })));
 
-    const child_file = "deps/src/nghttp2/sub module/source.txt";
+    const child_file = "deps/src/nghttp3/lib/sfparse/source.txt";
     try tmp.dir.writeFile(io, .{ .sub_path = child_file, .data = "local submodule edit\n" });
     const dirty_child = try host.capture(allocator, io, .{ .argv = fetch_args, .cwd = cwd, .environ_map = &env });
     try std.testing.expect(!host.succeeded(dirty_child.term));

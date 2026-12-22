@@ -20,7 +20,9 @@ const Source = struct {
     env: []const u8,
     default_tag_pattern: []const u8,
     fallback_head: bool,
-    needs_submodules: bool,
+    // Explicit submodules required for ENABLE_LIB_ONLY=ON builds; avoids fetching
+    // unrelated test/app submodules (e.g., nghttp2's mruby/prism) and their symlinks.
+    submodules: []const []const u8,
 };
 
 const sources = [_]Source{
@@ -30,7 +32,7 @@ const sources = [_]Source{
         .env = "BORINGSSL",
         .default_tag_pattern = "0.*",
         .fallback_head = true,
-        .needs_submodules = false,
+        .submodules = &.{},
     },
     .{
         .name = "nghttp2",
@@ -38,7 +40,7 @@ const sources = [_]Source{
         .env = "NGHTTP2",
         .default_tag_pattern = "v*",
         .fallback_head = false,
-        .needs_submodules = true,
+        .submodules = &.{},
     },
     .{
         .name = "nghttp3",
@@ -46,7 +48,7 @@ const sources = [_]Source{
         .env = "NGHTTP3",
         .default_tag_pattern = "v*",
         .fallback_head = false,
-        .needs_submodules = true,
+        .submodules = &.{"lib/sfparse"},
     },
     .{
         .name = "ngtcp2",
@@ -54,7 +56,7 @@ const sources = [_]Source{
         .env = "NGTCP2",
         .default_tag_pattern = "v*",
         .fallback_head = false,
-        .needs_submodules = true,
+        .submodules = &.{},
     },
 };
 
@@ -375,15 +377,18 @@ fn fetch(init: std.process.Init, lock_path: []const u8) !void {
         });
         try ensureLockedHead(init, dir, &commit);
 
-        if (source.needs_submodules and try exists(io, try allocator.print("{s}/.gitmodules", .{dir}))) {
-            try host.run(io, .{
-                .argv = &.{ "git", "-C", dir, "submodule", "sync", "--quiet", "--recursive" },
-                .environ_map = init.environ_map,
+        if (source.submodules.len != 0 and try exists(io, try allocator.print("{s}/.gitmodules", .{dir}))) {
+            const sync_argv = try std.mem.concat(allocator, []const u8, &.{
+                &.{ "git", "-C", dir, "submodule", "sync", "--quiet", "--" },
+                source.submodules,
             });
-            try host.run(io, .{
-                .argv = &.{ "git", "-C", dir, "submodule", "update", "--quiet", "--init", "--checkout", "--recursive", "--depth", "1" },
-                .environ_map = init.environ_map,
+            try host.run(io, .{ .argv = sync_argv, .environ_map = init.environ_map });
+
+            const update_argv = try std.mem.concat(allocator, []const u8, &.{
+                &.{ "git", "-C", dir, "submodule", "update", "--quiet", "--init", "--checkout", "--depth", "1", "--" },
+                source.submodules,
             });
+            try host.run(io, .{ .argv = update_argv, .environ_map = init.environ_map });
         }
     }
 }
@@ -564,9 +569,13 @@ fn build(init: std.process.Init, args: []const []const u8) !void {
         }
         try ensureLockedHead(init, src_dir, &commit);
         try ensureCleanSource(init, src_dir, false);
-        if (source.needs_submodules) {
+        if (source.submodules.len != 0) {
+            const status_argv = try std.mem.concat(allocator, []const u8, &.{
+                &.{ "git", "-C", src_dir, "submodule", "status", "--" },
+                source.submodules,
+            });
             const status = try host.output(allocator, io, .{
-                .argv = &.{ "git", "-C", src_dir, "submodule", "status", "--recursive" },
+                .argv = status_argv,
                 .environ_map = init.environ_map,
             });
             var lines = std.mem.tokenizeAny(u8, status, "\r\n");
