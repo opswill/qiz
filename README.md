@@ -7,7 +7,7 @@
 一个基于 Zig 构建的高性能、跨平台、多协议 DNS 工具集，支持本地 DNSSEC 验证、链路诊断与基准压测。
 
 <p>
-  <code>Query</code> · <code>Verify</code> · <code>Trace</code> · <code>Whois</code> · <code>Bench</code>
+  <code>Query</code> · <code>Diff</code> · <code>Check</code> · <code>Verify</code> · <code>Trace</code> · <code>Whois</code> · <code>Bench</code>
   <br />
   <code>UDP</code> · <code>TCP</code> · <code>DoT</code> · <code>DoH/1–3</code> · <code>DoQ</code>
 </p>
@@ -43,6 +43,8 @@
 qiz [@server] <name> [type] [class] [options]        # 默认 DNS 查询
 qiz [@server] -r <ip> [options]                      # PTR 反向查询
 qiz [@server] --file <path> [options]                # 批量查询
+qiz diff @s1 @s2 <name> [type] [class] [options]     # 多 Server 响应差异对比
+qiz check <zone> [options]                           # 域委派与权威 NS 健康检查
 qiz verify [@server] <name> [type] [class] [options] # 本地 DNSSEC 验证
 qiz trace <name> [type] [class] [options]            # 迭代追踪
 qiz whois <ip|cidr|asn|domain> [options]             # RDAP 注册信息查询
@@ -61,7 +63,9 @@ qiz @https://dns.google/dns-query example.com A --http2
 qiz @https://dns.adguard-dns.com/dns-query example.com A --http3
 qiz @quic://dns.adguard-dns.com example.com A --tls-server-name dns.adguard-dns.com
 
-# DNSSEC 验证、迭代追踪、RDAP 与压测
+# 差异对比、委派体检、DNSSEC 验证、迭代追踪、RDAP 与压测
+qiz diff @1.1.1.1 @8.8.8.8 example.com A
+qiz check example.com
 qiz verify @1.1.1.1 example.com A
 qiz verify --iterative example.com A -v
 qiz trace example.com A
@@ -71,8 +75,8 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 
 > [!NOTE]
 > - 未指定 server 时，UDP/TCP 自动使用系统 resolver；DoT、DoH、DoQ 必须显式指定 server。
-> - `qiz -h` 显示 query 帮助；`verify`、`trace`、`whois`、`bench` 各自通过 `-h` 查看专属参数；`-V`/`--version` 仅顶层 `qiz` 支持。
-> - `verify`、`trace`、`whois`、`bench` 作为首参数时视为子命令；查询这些字面域名时加尾点（如 `qiz trace. A`）。
+> - `qiz -h` 显示 query 帮助；`diff`、`check`、`verify`、`trace`、`whois`、`bench` 各自通过 `-h` 查看专属参数；`-V`/`--version` 仅顶层 `qiz` 支持。
+> - `diff`、`check`、`verify`、`trace`、`whois`、`bench` 作为首参数时视为子命令；查询这些字面域名时加尾点（如 `qiz trace. A`）。
 
 ---
 
@@ -190,7 +194,7 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 |---|---|
 | `--doh-path <path>` | DoH 路径，必须以 `/` 开头，默认 `/dns-query` |
 | `--doh-method <post\|get>` | DoH 请求方法，默认 `post` |
-| `--doh-header <name:value>` | 自定义 DoH HTTP 请求头（可重复，支持 DoH1/DoH2/DoH3 及 `bench`）；拒绝 `Host`、`Content-Length`、`Content-Type`、`Accept` 及 hop-by-hop 保留头 |
+| `--doh-header <name:value>` | 自定义 DoH HTTP 请求头（可重复，支持 DoH1/DoH2/DoH3，适用于 `query`、`diff`、`verify` 与 `bench`）；拒绝 `Host`、`Content-Length`、`Content-Type`、`Accept` 及 hop-by-hop 保留头 |
 | `--http-version <1.1\|2\|3>` | 显式指定 DoH HTTP 版本（`1` 等价于 `1.1`） |
 | `--http1`, `--http2`, `--http3` | DoH HTTP/1.1、HTTP/2、HTTP/3 快捷参数 |
 | `--tls-server-name <name>` | 指定 TLS SNI 与证书校验名 |
@@ -252,14 +256,15 @@ qiz diff @1.1.1.1 @8.8.8.8 example.com A --compare answer,flags --ttl-tolerance 
 | 参数 | 说明 |
 |---|---|
 | `@server`, `--server <server>` | 待对比的 DNS server（至少 2 个，支持 `udp://`/`tcp://`/`tls://`/`https://`/`quic://`） |
-| `--compare <section>` | 比对维度：`answer`、`authority`、`additional`、`flags`、`ttl`、`all`（可重复或逗号分隔，默认 `answer`） |
+| `--compare <section>` | 比对维度：`answer`、`authority`、`additional`、`flags`、`ttl`、`all`（`all` 等价于前四项，不含 `ttl`；可重复或逗号分隔，默认 `answer`） |
 | `--ttl-tolerance <seconds>` | 允许的 TTL 最大偏差秒数（隐式开启 `ttl` 比对） |
 
+- 支持 `-r/--reverse`、`-v/--verbose`、`--json` 及全局传输/TLS/DoH/DNS/EDNS 参数；拒绝 `--file`、多 `-t/--type`、`--short`、`--search`/`--ndots` 与 `-V`。
 - 退出码：`0` = 所有 server 均响应且在选定维度下完全一致；`1` = 存在差异或任一 server 查询失败；`2` = 参数错误。
 
 ### `qiz check` — 域委派与权威 NS 健康检查
 
-从根服务器（或 `--parent`）定位目标域的父区委派（NS + Glue），并对全部权威 NS 的每个 IP（IPv4/IPv6）执行连通性、权威性（`AA=1`）、Parent/Child NS 一致性、in-bailiwick Glue 一致性、SOA Serial 一致性、TCP 与 EDNS0 探测。
+从根服务器（或 `--parent`）定位目标域的父区委派（NS + Glue），并对全部权威 NS 的每个 IP（IPv4/IPv6）执行连通性、权威性（`AA=1`）、冗余度、Parent/Child NS 一致性、in-bailiwick Glue 一致性、SOA Serial 一致性、TCP 与 EDNS0 探测。
 
 ```sh
 qiz check example.com
@@ -314,7 +319,7 @@ qiz verify @1.1.1.1 example.com A --verify-time 2026-12-09T00:00:00Z --max-queri
 
 ### `qiz trace` — 迭代追踪
 
-独立的 UDP/TCP 迭代查询，默认从内置 root hints 起步，可用 `--root <ip|host>[:port]`（可重复）指定自定义起始服务器。固定发送 `RD=0`，EDNS 开启时固定 `DO=1`，展示 DNSSEC 记录但不做本地密码学验签。
+独立的 UDP/TCP 迭代查询，默认从内置 root hints 起步，可用 `-R, --root <ip|host>[:port]`（可重复）指定自定义起始服务器。固定发送 `RD=0`，EDNS 开启时固定 `DO=1`，展示 DNSSEC 记录但不做本地密码学验签。
 
 ```sh
 qiz trace example.com A
@@ -358,11 +363,11 @@ qiz bench @quic://dns.adguard-dns.com example.com A --connections 4 --concurrenc
 
 | 参数 | 说明 |
 |---|---|
-| `-c, --count <n>` | 每个 server 的目标查询数，默认 `1000`（与 `--duration` 互斥） |
+| `-c, --count <n>` | 目标查询数，默认 `1000`（与 `--duration` 互斥） |
 | `-d, --duration <n>[ms\|s\|m\|h]` | 按时长压测（如 `30s`、`5m`） |
 | `-C, --concurrency <n>` | 最大在飞查询数，默认 `1` |
 | `--rate <qps>` | 全局启动限速 |
-| `--connections <n>` | 每个 server/protocol 的连接或会话池大小（UDP + `--proxy` 下不支持） |
+| `--connections <n>` | 协议连接或会话池大小（UDP + `--proxy` 下不支持） |
 | `--warmup <n\|duration>` | 预热查询数或时长，不计入统计 |
 | `-f, --file <path>` | 从文件或 `-`（stdin）读取查询集（上限 1 MiB；与位置 `name`、`--class` 互斥；可重复或逗号分隔 `--type` 供未写类型的文件行使用） |
 | `--file-mode <cycle\|random>` | 文件遍历模式，默认 `cycle` |

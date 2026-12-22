@@ -7,7 +7,7 @@
 A fast, cross-platform, multi-protocol DNS toolkit with local DNSSEC validation, diagnostics, and benchmarking. Built with Zig.
 
 <p>
-  <code>Query</code> · <code>Verify</code> · <code>Trace</code> · <code>Whois</code> · <code>Bench</code>
+  <code>Query</code> · <code>Diff</code> · <code>Check</code> · <code>Verify</code> · <code>Trace</code> · <code>Whois</code> · <code>Bench</code>
   <br />
   <code>UDP</code> · <code>TCP</code> · <code>DoT</code> · <code>DoH/1–3</code> · <code>DoQ</code>
 </p>
@@ -43,6 +43,8 @@ A fast, cross-platform, multi-protocol DNS toolkit with local DNSSEC validation,
 qiz [@server] <name> [type] [class] [options]        # Default DNS query
 qiz [@server] -r <ip> [options]                      # Reverse PTR lookup
 qiz [@server] --file <path> [options]                # Batch query from file
+qiz diff @s1 @s2 <name> [type] [class] [options]     # Multi-server response diff
+qiz check <zone> [options]                           # Delegation & authoritative NS check
 qiz verify [@server] <name> [type] [class] [options] # Local DNSSEC validation
 qiz trace <name> [type] [class] [options]            # Iterative DNS trace
 qiz whois <ip|cidr|asn|domain> [options]             # RDAP registration lookup
@@ -61,7 +63,9 @@ qiz @https://dns.google/dns-query example.com A --http2
 qiz @https://dns.adguard-dns.com/dns-query example.com A --http3
 qiz @quic://dns.adguard-dns.com example.com A --tls-server-name dns.adguard-dns.com
 
-# DNSSEC validation, iterative trace, RDAP, and benchmarking
+# Response diff, delegation check, DNSSEC validation, trace, RDAP, and benchmarking
+qiz diff @1.1.1.1 @8.8.8.8 example.com A
+qiz check example.com
 qiz verify @1.1.1.1 example.com A
 qiz verify --iterative example.com A -v
 qiz trace example.com A
@@ -71,8 +75,8 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 
 > [!NOTE]
 > - When no server is given, UDP and TCP use the system resolver; DoT, DoH, and DoQ require an explicit server.
-> - `qiz -h` shows query help; `verify`, `trace`, `whois`, and `bench` each have their own `-h` help. `-V`/`--version` is supported only on the top-level `qiz` command.
-> - `verify`, `trace`, `whois`, and `bench` are parsed as subcommands when given as the first argument; use a trailing dot to query those literal names (e.g., `qiz trace. A`).
+> - `qiz -h` shows query help; `diff`, `check`, `verify`, `trace`, `whois`, and `bench` each have their own `-h` help. `-V`/`--version` is supported only on the top-level `qiz` command.
+> - `diff`, `check`, `verify`, `trace`, `whois`, and `bench` are parsed as subcommands when given as the first argument; use a trailing dot to query those literal names (e.g., `qiz trace. A`).
 
 ---
 
@@ -190,7 +194,7 @@ Class names that are not built in require `CLASS<n>` or a number. For example, s
 |---|---|
 | `--doh-path <path>` | DoH endpoint path (must start with `/`), default `/dns-query` |
 | `--doh-method <post\|get>` | DoH HTTP method, default `post` |
-| `--doh-header <name:value>` | Custom DoH HTTP header (repeatable; supported by DoH1/DoH2/DoH3 and `bench`); rejects `Host`, `Content-Length`, `Content-Type`, `Accept`, and hop-by-hop headers |
+| `--doh-header <name:value>` | Custom DoH HTTP header (repeatable; supported by DoH1/DoH2/DoH3 across `query`, `diff`, `verify`, and `bench`); rejects `Host`, `Content-Length`, `Content-Type`, `Accept`, and hop-by-hop headers |
 | `--http-version <1.1\|2\|3>` | Explicitly select DoH HTTP version (`1` is accepted for `1.1`) |
 | `--http1`, `--http2`, `--http3` | DoH HTTP/1.1, HTTP/2, and HTTP/3 shortcuts |
 | `--tls-server-name <name>` | Override TLS SNI and certificate verification name |
@@ -252,14 +256,15 @@ qiz diff @1.1.1.1 @8.8.8.8 example.com A --compare answer,flags --ttl-tolerance 
 | Option | Description |
 |---|---|
 | `@server`, `--server <server>` | DNS servers to compare (at least 2 required; supports `udp://`, `tcp://`, `tls://`, `https://`, `quic://`) |
-| `--compare <section>` | Comparison scope: `answer`, `authority`, `additional`, `flags`, `ttl`, or `all` (repeatable or comma-separated; default `answer`) |
+| `--compare <section>` | Comparison scope: `answer`, `authority`, `additional`, `flags`, `ttl`, or `all` (`all` covers the first four, excluding `ttl`; repeatable or comma-separated; default `answer`) |
 | `--ttl-tolerance <seconds>` | Maximum allowed TTL spread in seconds (implies `ttl` comparison) |
 
+- Supports `-r/--reverse`, `-v/--verbose`, `--json`, and global transport/TLS/DoH/DNS/EDNS options; rejects `--file`, multiple `-t/--type`, `--short`, `--search`/`--ndots`, and `-V`.
 - Exit codes: `0` = all servers responded and matched; `1` = responses differed or any server failed; `2` = invalid arguments.
 
 ### `qiz check` — Delegation & Authoritative NS Health Check
 
-Discovers parent delegation (NS + glue) from root hints (or `--parent`) and probes every IP (IPv4/IPv6) of every delegated authoritative NS for reachability, `AA=1` authority, Parent vs Child NS match, in-bailiwick glue consistency, SOA serial agreement, TCP connectivity, and EDNS0 support.
+Discovers parent delegation (NS + glue) from root hints (or `--parent`) and probes every IP (IPv4/IPv6) of every delegated authoritative NS for reachability, `AA=1` authority, redundancy, Parent vs Child NS match, in-bailiwick glue consistency, SOA serial agreement, TCP connectivity, and EDNS0 support.
 
 ```sh
 qiz check example.com
@@ -314,7 +319,7 @@ qiz verify @1.1.1.1 example.com A --verify-time 2026-12-09T00:00:00Z --max-queri
 
 ### `qiz trace` — Iterative Trace
 
-Standalone iterative UDP/TCP trace starting from built-in root hints or repeatable `--root <ip|host>[:port]` servers. Always sends `RD=0`, and `DO=1` when EDNS is enabled; displays DNSSEC records without performing local cryptographic validation.
+Standalone iterative UDP/TCP trace starting from built-in root hints or repeatable `-R, --root <ip|host>[:port]` servers. Always sends `RD=0`, and `DO=1` when EDNS is enabled; displays DNSSEC records without performing local cryptographic validation.
 
 ```sh
 qiz trace example.com A
@@ -358,11 +363,11 @@ qiz bench @quic://dns.adguard-dns.com example.com A --connections 4 --concurrenc
 
 | Option | Description |
 |---|---|
-| `-c, --count <n>` | Target query count per server, default `1000` (mutually exclusive with `--duration`) |
+| `-c, --count <n>` | Target query count, default `1000` (mutually exclusive with `--duration`) |
 | `-d, --duration <n>[ms\|s\|m\|h]` | Time-limited run (e.g., `30s`, `5m`) |
 | `-C, --concurrency <n>` | Maximum in-flight queries, default `1` |
 | `--rate <qps>` | Global dispatch rate limit |
-| `--connections <n>` | Connection/session pool size per server/protocol (not supported with UDP + `--proxy`) |
+| `--connections <n>` | Protocol connection/session pool size (not supported with UDP + `--proxy`) |
 | `--warmup <n\|duration>` | Warmup count or duration excluded from statistics |
 | `-f, --file <path>` | Query dataset file or `-` for stdin (1 MiB limit; excludes positional `name` and `--class`; repeatable or comma-separated `--type` supplies types for untyped lines) |
 | `--file-mode <cycle\|random>` | File traversal mode, default `cycle` |
