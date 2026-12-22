@@ -125,8 +125,8 @@ pub fn verifySignature(
         .rsasha1, .rsasha1_nsec3_sha1 => verifyRsa(.sha1, public_key, message, signature),
         .rsasha256 => verifyRsa(.sha256, public_key, message, signature),
         .rsasha512 => verifyRsa(.sha512, public_key, message, signature),
-        .ecdsap256sha256 => verifyEcdsaP256(public_key, message, signature),
-        .ecdsap384sha384 => verifyEcdsaP384(public_key, message, signature),
+        .ecdsap256sha256 => verifyEcdsa(std.crypto.sign.ecdsa.EcdsaP256Sha256, 64, public_key, message, signature),
+        .ecdsap384sha384 => verifyEcdsa(std.crypto.sign.ecdsa.EcdsaP384Sha384, 96, public_key, message, signature),
         .ed25519 => verifyEd25519(public_key, message, signature),
     };
 }
@@ -136,7 +136,6 @@ const RsaHash = enum { sha1, sha256, sha512 };
 const RsaComponents = struct {
     exponent: []const u8,
     modulus: []const u8,
-    modulus_bits: usize,
 };
 
 fn parseRsaPublicKey(public_key: []const u8) ?RsaComponents {
@@ -165,7 +164,6 @@ fn parseRsaPublicKey(public_key: []const u8) ?RsaComponents {
     return .{
         .exponent = raw_exp,
         .modulus = raw_mod,
-        .modulus_bits = mod_bits,
     };
 }
 
@@ -225,23 +223,9 @@ fn verifyRsa(hash_kind: RsaHash, public_key: []const u8, message: []const u8, si
     return .invalid;
 }
 
-fn verifyEcdsaP256(public_key: []const u8, message: []const u8, signature: []const u8) VerifyResult {
-    const Ecdsa = std.crypto.sign.ecdsa.EcdsaP256Sha256;
-    if (public_key.len != 64) return .invalid_key;
-    var sec1: [65]u8 = undefined;
-    sec1[0] = 0x04;
-    @memcpy(sec1[1..], public_key);
-    const pk = Ecdsa.PublicKey.fromSec1(&sec1) catch return .invalid_key;
-    if (signature.len != Ecdsa.Signature.encoded_length) return .invalid;
-    const sig = Ecdsa.Signature.fromBytes(signature[0..Ecdsa.Signature.encoded_length].*);
-    sig.verify(message, pk) catch return .invalid;
-    return .valid;
-}
-
-fn verifyEcdsaP384(public_key: []const u8, message: []const u8, signature: []const u8) VerifyResult {
-    const Ecdsa = std.crypto.sign.ecdsa.EcdsaP384Sha384;
-    if (public_key.len != 96) return .invalid_key;
-    var sec1: [97]u8 = undefined;
+fn verifyEcdsa(comptime Ecdsa: type, comptime raw_key_len: usize, public_key: []const u8, message: []const u8, signature: []const u8) VerifyResult {
+    if (public_key.len != raw_key_len) return .invalid_key;
+    var sec1: [1 + raw_key_len]u8 = undefined;
     sec1[0] = 0x04;
     @memcpy(sec1[1..], public_key);
     const pk = Ecdsa.PublicKey.fromSec1(&sec1) catch return .invalid_key;

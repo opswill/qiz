@@ -330,13 +330,6 @@ pub fn queryDoh3WithPeer(allocator: std.mem.Allocator, opts: *const Options, ser
     errdefer if (peer_ip) |ip| allocator.free(ip);
 
     conn.client.capture_h3_headers = opts.verbose;
-    conn.clearLastElapsed();
-    if (conn.client.poisoned or conn.client.draining) return error.ConnectionClosed;
-    conn.clearStreams();
-    errdefer {
-        conn.client.poisoned = true;
-        conn.clearStreams();
-    }
     conn.client.h3_get = opts.doh_method == .get;
     const packets = [_][]const u8{packet};
     try initH3Streams(conn.client, opts, server, &packets);
@@ -566,9 +559,14 @@ fn queryManyWindowed(conn: *Connection, allocator: std.mem.Allocator, opts: *con
         if (completed == packets.len) break;
         if (client.draining) return error.ConnectionClosed;
 
+        const timeout_ns = @as(u64, opts.timeout_ms) * std.time.ns_per_ms;
         var deadline: u64 = std.math.maxInt(u64);
         for (client.streams) |stream| {
-            if (!stream.collected) deadline = @min(deadline, stream.start_ns +| @as(u64, opts.timeout_ms) * std.time.ns_per_ms);
+            if (!stream.collected) {
+                deadline = @min(deadline, stream.start_ns +| timeout_ns);
+            } else if (client.mode == .h3 and next_index < packets.len and !stream.transport_closed) {
+                deadline = @min(deadline, stream.end_ns +| timeout_ns);
+            }
         }
         if (Client.timestamp() >= deadline) return error.Timeout;
         try quic_io.writePackets(Client, client);

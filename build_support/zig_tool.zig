@@ -4,6 +4,7 @@ const std = @import("std");
 pub fn main(init: std.process.Init) !void {
     const allocator = init.arena.allocator();
     const args = try init.minimal.args.toSlice(allocator);
+    if (args.len == 0) return error.UnknownTool;
     const stem = std.Io.Dir.path.stem(args[0]);
     const tool = if (std.ascii.eqlIgnoreCase(stem, "zigcc"))
         "cc"
@@ -41,5 +42,5 @@ pub fn main(init: std.process.Init) !void {
     var child = try std.process.spawn(init.io, .{ .argv = argv.items });
     defer child.kill(init.io);
     const term = try child.wait(init.io);
-    std.process.exit(if (term == .exited) @intCast(@min(term.exited, 255)) else 1);
+    std.process.exit(if (term == .exited) term.exited else 1);
 }

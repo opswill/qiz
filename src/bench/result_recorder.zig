@@ -39,13 +39,9 @@ pub fn recordQueryResult(
         bench_stats.recordSuccess(s, rcode, validated.header.ancount, result.ns, bytes, result.retries);
         if (progress) |p| p.recordSuccess();
         if (jsonl) |w| {
-            if (jsonl_mutex) |mutex| {
-                try mutex.lock(io);
-                defer mutex.unlock(io);
-                try bench_stats.writeJsonlSuccess(w, &job.local, result.server_index, result.protocol, job.token, rcode, result.ns, bytes, result.retries);
-            } else {
-                try bench_stats.writeJsonlSuccess(w, &job.local, result.server_index, result.protocol, job.token, rcode, result.ns, bytes, result.retries);
-            }
+            if (jsonl_mutex) |mutex| try mutex.lock(io);
+            defer if (jsonl_mutex) |mutex| mutex.unlock(io);
+            try bench_stats.writeJsonlSuccess(w, &job.local, result.server_index, result.protocol, job.token, rcode, result.ns, bytes, result.retries);
         }
     }
     return true;
@@ -66,12 +62,8 @@ fn recordFailure(
     bench_stats.recordFailure(s, err);
     if (progress) |p| p.recordFailure();
     if (jsonl) |w| {
-        if (jsonl_mutex) |mutex| {
-            try mutex.lock(io);
-            defer mutex.unlock(io);
-            try bench_stats.writeJsonlFailure(w, &job.local, job.server_index, job.token, result.ns, err);
-        } else {
-            try bench_stats.writeJsonlFailure(w, &job.local, job.server_index, job.token, result.ns, err);
-        }
+        if (jsonl_mutex) |mutex| try mutex.lock(io);
+        defer if (jsonl_mutex) |mutex| mutex.unlock(io);
+        try bench_stats.writeJsonlFailure(w, &job.local, job.server_index, job.token, result.ns, err);
     }
 }

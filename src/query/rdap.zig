@@ -78,36 +78,14 @@ pub fn lookupWithFailure(io: std.Io, allocator: std.mem.Allocator, opts: *const 
         }
     }
 
-    if (opts.rdap_base) |base| {
-        const bootstrap: Bootstrap = .{ .name = "RDAP base", .base = base };
-        const first_url = try buildUrl(allocator, bootstrap.base, target);
-        defer allocator.free(first_url);
-        const deadline = net.Deadline.init(opts.timeout_ms);
-        const outcome = try fetchFollow(allocator, opts, bootstrap, first_url, &attempts, deadline);
-        switch (outcome) {
-            .done => |done| {
-                const elapsed_ms: u64 = @intCast(@max(0, started.durationTo(std.Io.Clock.Timestamp.now(io, .awake)).raw.toMilliseconds()));
-                return .{
-                    .target = target,
-                    .service = bootstrap.name,
-                    .final_url = done.final_url,
-                    .status = done.status,
-                    .body = done.body,
-                    .elapsed_ms = elapsed_ms,
-                    .attempts = attempts,
-                };
-            },
-            .not_found => return error.RdapNotFound,
-            .http_status => return error.RdapHttpStatus,
-            .too_many_redirects => return error.TooManyRedirects,
-        }
-    }
+    const custom = [_]Bootstrap{.{ .name = "RDAP base", .base = opts.rdap_base orelse "" }};
+    const targets: []const Bootstrap = if (opts.rdap_base != null) &custom else &bootstraps;
 
     var last_err: ?anyerror = null;
     var saw_404 = false;
     var saw_http_status = false;
     var saw_too_many_redirects = false;
-    for (bootstraps) |bootstrap| {
+    for (targets) |bootstrap| {
         const first_url = try buildUrl(allocator, bootstrap.base, target);
         defer allocator.free(first_url);
         const deadline = net.Deadline.init(opts.timeout_ms);

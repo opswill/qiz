@@ -157,7 +157,7 @@ fn printFields(
     }
     if (protocol == .doh) {
         try w.writeAll(",\"http\":{\"version\":");
-        try dns_text.writeJsonString(w, httpVersionName(http_version));
+        try dns_text.writeJsonString(w, dns_text.httpVersionName(http_version));
         try w.writeAll(",\"method\":");
         try dns_text.writeJsonString(w, @tagName(opts.doh_method));
         try w.writeAll(",\"path\":");
@@ -426,13 +426,5 @@ fn ednsOptionName(code: dns.edns.OptionCode) []const u8 {
         .PADDING => "padding",
         .REPORT_CHANNEL => "report_channel",
         else => "unknown",
-    };
-}
-
-fn httpVersionName(version: HttpVersion) []const u8 {
-    return switch (version) {
-        .http1 => "1.1",
-        .http2 => "2",
-        .http3 => "3",
     };
 }

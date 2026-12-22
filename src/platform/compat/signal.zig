@@ -32,6 +32,7 @@ pub const InterruptGuard = struct {
                 guard.installed = true;
             }
         } else if (comptime is_posix) {
+            // SA.RESETHAND gives two-stage Ctrl+C: first interrupt requests graceful stop, second terminates immediately.
             const act: std.posix.Sigaction = .{
                 .handler = .{ .handler = posixHandler },
                 .mask = std.posix.sigemptyset(),

@@ -407,6 +407,7 @@ const WsaPollPoller = struct {
             const n = (net_windows.recvNonblocking(self.wake_recv, &buf) catch break) orelse break;
             if (n == 0) break;
         }
+        // Clear wake_pending only after draining the loopback socket so a concurrent wake() is not lost.
         self.wake_pending.store(false, .release);
     }
 };

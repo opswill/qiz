@@ -183,13 +183,8 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                     trace_started,
                 );
             }
-            try trace_output.printHop(stdout, opts.color_enabled, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
-            try trace_output.printResult(stdout, opts.color_enabled, full_rcode, if (authoritative_nxdomain) "authoritative (AA)" else "stopped", null);
-            if (opts.verbose) {
-                try printHopVerbose(stdout, allocator, &display, &active_hop);
-            } else {
-                try response_output.printTraceRecords(stdout, allocator, &display, active_hop.response, full_rcode == 3);
-            }
+            try printHopHeader(stdout, opts, step + 1, current_zone, &active_hop, full_rcode, if (authoritative_nxdomain) "authoritative (AA)" else "stopped", null);
+            try printHopBody(stdout, allocator, opts, &display, &active_hop, full_rcode == 3);
             if (authoritative_nxdomain) {
                 try trace_output.printComplete(stdout, opts.color_enabled, query_count, "authoritative NXDOMAIN");
                 return true;
@@ -223,13 +218,8 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                             trace_started,
                         );
                     }
-                    try trace_output.printHop(stdout, opts.color_enabled, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
-                    try trace_output.printResult(stdout, opts.color_enabled, full_rcode, "authoritative answer (AA)", null);
-                    if (opts.verbose) {
-                        try printHopVerbose(stdout, allocator, &display, &active_hop);
-                    } else {
-                        try response_output.printTraceRecords(stdout, allocator, &display, active_hop.response, false);
-                    }
+                    try printHopHeader(stdout, opts, step + 1, current_zone, &active_hop, full_rcode, "authoritative answer (AA)", null);
+                    try printHopBody(stdout, allocator, opts, &display, &active_hop, false);
                     try trace_output.printStopped(stdout, opts.color_enabled, false, "CNAME loop or redirect limit reached");
                     return false;
                 }
@@ -238,14 +228,9 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                     followed_hop.cname_followed = target;
                     try json_rec.appendHop(opts, &display, followed_hop);
                 } else {
-                    try trace_output.printHop(stdout, opts.color_enabled, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
-                    try trace_output.printResult(stdout, opts.color_enabled, full_rcode, "authoritative answer (AA)", null);
+                    try printHopHeader(stdout, opts, step + 1, current_zone, &active_hop, full_rcode, "authoritative answer (AA)", null);
                     try trace_output.printCnameFollowed(stdout, allocator, &display, target);
-                    if (opts.verbose) {
-                        try printHopVerbose(stdout, allocator, &display, &active_hop);
-                    } else {
-                        try response_output.printTraceRecords(stdout, allocator, &display, active_hop.response, false);
-                    }
+                    try printHopBody(stdout, allocator, opts, &display, &active_hop, false);
                 }
                 try restartTraceForCname(allocator, opts, target, &servers, &current_zone, &current_name, &visited_cnames);
                 continue;
@@ -268,17 +253,12 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                 );
             }
 
-            try trace_output.printHop(stdout, opts.color_enabled, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
             const state = if (header.ancount == 0) "authoritative NODATA (AA)" else "authoritative answer (AA)";
-            try trace_output.printResult(stdout, opts.color_enabled, full_rcode, state, null);
+            try printHopHeader(stdout, opts, step + 1, current_zone, &active_hop, full_rcode, state, null);
             if (cname_target) |target| {
                 try trace_output.printCnameNotFollowed(stdout, allocator, &display, target);
             }
-            if (opts.verbose) {
-                try printHopVerbose(stdout, allocator, &display, &active_hop);
-            } else {
-                try response_output.printTraceRecords(stdout, allocator, &display, active_hop.response, header.ancount == 0);
-            }
+            try printHopBody(stdout, allocator, opts, &display, &active_hop, header.ancount == 0);
             try trace_output.printComplete(stdout, opts.color_enabled, query_count, "authoritative response");
             return true;
         }
@@ -317,13 +297,8 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                             trace_started,
                         );
                     }
-                    try trace_output.printHop(stdout, opts.color_enabled, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
-                    try trace_output.printResult(stdout, opts.color_enabled, full_rcode, "non-authoritative CNAME referral", referral.owner);
-                    if (opts.verbose) {
-                        try printHopVerbose(stdout, allocator, &display, &active_hop);
-                    } else {
-                        try response_output.printTraceRecords(stdout, allocator, &display, active_hop.response, false);
-                    }
+                    try printHopHeader(stdout, opts, step + 1, current_zone, &active_hop, full_rcode, "non-authoritative CNAME referral", referral.owner);
+                    try printHopBody(stdout, allocator, opts, &display, &active_hop, false);
                     try trace_output.printStopped(stdout, opts.color_enabled, false, "CNAME loop or redirect limit reached");
                     return false;
                 }
@@ -332,14 +307,9 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                     followed_hop.cname_followed = target;
                     try json_rec.appendHop(opts, &display, followed_hop);
                 } else {
-                    try trace_output.printHop(stdout, opts.color_enabled, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
-                    try trace_output.printResult(stdout, opts.color_enabled, full_rcode, "non-authoritative CNAME referral", referral.owner);
+                    try printHopHeader(stdout, opts, step + 1, current_zone, &active_hop, full_rcode, "non-authoritative CNAME referral", referral.owner);
                     try trace_output.printCnameFollowed(stdout, allocator, &display, target);
-                    if (opts.verbose) {
-                        try printHopVerbose(stdout, allocator, &display, &active_hop);
-                    } else {
-                        try response_output.printTraceRecords(stdout, allocator, &display, active_hop.response, false);
-                    }
+                    try printHopBody(stdout, allocator, opts, &display, &active_hop, false);
                 }
                 try restartTraceForCname(allocator, opts, target, &servers, &current_zone, &current_name, &visited_cnames);
                 continue;
@@ -367,22 +337,17 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                 );
             }
 
-            try trace_output.printHop(stdout, opts.color_enabled, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
             if (is_cname_referral) {
-                try trace_output.printResult(stdout, opts.color_enabled, full_rcode, "non-authoritative CNAME referral", referral.owner);
+                try printHopHeader(stdout, opts, step + 1, current_zone, &active_hop, full_rcode, "non-authoritative CNAME referral", referral.owner);
                 try trace_output.printCnameNotFollowed(stdout, allocator, &display, cname_target.?);
             } else {
-                try trace_output.printResult(stdout, opts.color_enabled, full_rcode, "non-authoritative answer", null);
+                try printHopHeader(stdout, opts, step + 1, current_zone, &active_hop, full_rcode, "non-authoritative answer", null);
                 try trace_output.printWarning(stdout, opts.color_enabled, "non-authoritative response from delegated server");
                 if (cname_target) |target| {
                     try trace_output.printCnameNotFollowed(stdout, allocator, &display, target);
                 }
             }
-            if (opts.verbose) {
-                try printHopVerbose(stdout, allocator, &display, &active_hop);
-            } else {
-                try response_output.printTraceRecords(stdout, allocator, &display, active_hop.response, false);
-            }
+            try printHopBody(stdout, allocator, opts, &display, &active_hop, false);
             if (is_cname_referral) {
                 try trace_output.printStopped(stdout, opts.color_enabled, false, "non-authoritative CNAME referral (target not followed)");
             } else {
@@ -415,8 +380,7 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                         trace_started,
                     );
                 }
-                try trace_output.printHop(stdout, opts.color_enabled, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
-                try trace_output.printResult(stdout, opts.color_enabled, full_rcode, "referral", owner);
+                try printHopHeader(stdout, opts, step + 1, current_zone, &active_hop, full_rcode, "referral", owner);
                 try trace_output.printDelegation(stdout, opts.color_enabled, referral.ns_names.items.len, referral.servers.items.len, null);
                 if (opts.verbose) try printHopVerbose(stdout, allocator, &display, &active_hop);
                 try trace_output.printStopped(stdout, opts.color_enabled, false, "referral did not make delegation progress");
@@ -452,8 +416,7 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                         trace_started,
                     );
                 }
-                try trace_output.printHop(stdout, opts.color_enabled, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
-                try trace_output.printResult(stdout, opts.color_enabled, full_rcode, "referral", referral.owner);
+                try printHopHeader(stdout, opts, step + 1, current_zone, &active_hop, full_rcode, "referral", referral.owner);
                 try trace_output.printDelegation(stdout, opts.color_enabled, 0, 0, null);
                 if (opts.verbose) try printHopVerbose(stdout, allocator, &display, &active_hop);
                 try trace_output.printStopped(stdout, opts.color_enabled, false, "referral contained no usable glue addresses");
@@ -484,8 +447,7 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                         trace_started,
                     );
                 }
-                try trace_output.printHop(stdout, opts.color_enabled, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
-                try trace_output.printResult(stdout, opts.color_enabled, full_rcode, "referral", referral.owner);
+                try printHopHeader(stdout, opts, step + 1, current_zone, &active_hop, full_rcode, "referral", referral.owner);
                 try trace_output.printDelegation(stdout, opts.color_enabled, referral.ns_names.items.len, 0, null);
                 if (opts.verbose) try printHopVerbose(stdout, allocator, &display, &active_hop);
                 if (query_count >= opts.max_queries) {
@@ -518,8 +480,7 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                 },
             ));
         } else {
-            try trace_output.printHop(stdout, opts.color_enabled, opts.protocol, active_hop.protocol, step + 1, current_zone, active_hop.host, active_hop.name, active_hop.port, active_hop.elapsed_ms, active_hop.response.len);
-            try trace_output.printResult(stdout, opts.color_enabled, full_rcode, "referral", referral.owner);
+            try printHopHeader(stdout, opts, step + 1, current_zone, &active_hop, full_rcode, "referral", referral.owner);
             try trace_output.printDelegation(stdout, opts.color_enabled, referral.ns_names.items.len, next.items.len, selected);
             if (resolved_via_system) try trace_output.printNote(stdout, opts.color_enabled, "NS addresses resolved through the system resolver (RD=1)");
             if (opts.verbose) try printHopVerbose(stdout, allocator, &display, &active_hop);
@@ -589,6 +550,35 @@ fn makeHopRecord(
         .cname_not_followed = cname_not_followed,
         .delegation = delegation,
     };
+}
+
+fn printHopHeader(
+    stdout: *std.Io.Writer,
+    opts: *const Options,
+    step: u32,
+    zone: []const u8,
+    hop: *const HopResponse,
+    full_rcode: u16,
+    state: []const u8,
+    referral_owner: ?[]const u8,
+) !void {
+    try trace_output.printHop(stdout, opts.color_enabled, opts.protocol, hop.protocol, step, zone, hop.host, hop.name, hop.port, hop.elapsed_ms, hop.response.len);
+    try trace_output.printResult(stdout, opts.color_enabled, full_rcode, state, referral_owner);
+}
+
+fn printHopBody(
+    stdout: *std.Io.Writer,
+    allocator: std.mem.Allocator,
+    opts: *const Options,
+    display: *const Options,
+    hop: *const HopResponse,
+    show_authority_soa: bool,
+) !void {
+    if (opts.verbose) {
+        try printHopVerbose(stdout, allocator, display, hop);
+    } else {
+        try response_output.printTraceRecords(stdout, allocator, display, hop.response, show_authority_soa);
+    }
 }
 
 fn printHopVerbose(

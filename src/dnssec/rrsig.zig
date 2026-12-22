@@ -94,6 +94,19 @@ pub fn verifyRrset(
             continue;
         }
 
+        // Skip building and sorting signed data when no permitted DNSKEY matches this RRSIG.
+        var has_matching_key = false;
+        for (dnskeys, 0..) |key, key_idx| {
+            if (allowed_key_mask) |mask| {
+                if (key_idx >= mask.len or !mask[key_idx]) continue;
+            }
+            if (key.isUsableZoneKey() and key.key_tag == sig.key_tag and key.algorithm == sig.algorithm) {
+                has_matching_key = true;
+                break;
+            }
+        }
+        if (!has_matching_key) continue;
+
         var prefix_buf: [18 + canonical.max_wire_name_len]u8 = undefined;
         const prefix = sig.writeCanonicalPrefix(&prefix_buf);
         const signed_data = canonical.buildRrsigSignedData(

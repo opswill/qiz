@@ -35,7 +35,7 @@ pub fn hasStrongerSupportedDigest(ds_set: []const records.Ds) bool {
 /// Verifies whether any usable DNSKEY in `dnskeys` matches an acceptable DS record
 /// in `ds_set` for `zone_wire_lower`.
 ///
-/// Also writes indices of ALL matched DNSKEYs into `matched_key_indices` (if provided)
+/// Also marks ALL matched DNSKEYs in `matched_mask` (if provided)
 /// so the caller can require the DNSKEY RRset's RRSIG to be verified by an authenticated key.
 pub fn matchDsToDnskeys(
     zone_wire_lower: []const u8,

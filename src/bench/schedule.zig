@@ -15,7 +15,7 @@ pub fn activeServerCount(opts: *const Options) usize {
     return if (opts.servers.items.len == 0) 0 else 1;
 }
 
-pub fn totalCount(opts: *const Options, warmup: bool) !?u32 {
+pub fn totalCount(opts: *const Options, warmup: bool) ?u32 {
     if (durationMs(opts, warmup) != null) return null;
     if (activeServerCount(opts) == 0) return 0;
     return queryCount(opts, warmup);

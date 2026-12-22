@@ -326,7 +326,7 @@ fn connectPosix(fd: Socket, addr: *posix.sockaddr, addr_len: posix.socklen_t, de
         const rc = posix.system.connect(fd, addr, addr_len);
         const err = posix.errno(rc);
         switch (err) {
-            .SUCCESS => return,
+            .SUCCESS, .ISCONN => return,
             .INTR => continue,
             .INPROGRESS, .ALREADY, .AGAIN => break,
             else => return mapPosixConnectErrno(err),

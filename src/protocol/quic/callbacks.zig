@@ -142,7 +142,9 @@ pub fn make(comptime Client: type) type {
             _ = offset;
             _ = stream_user_data;
             const client: *Client = @ptrCast(@alignCast(user_data.?));
-            if (client.mode == .h3 and client.h3 != null) return c.nghttp3_conn_add_ack_offset(client.h3, stream_id, datalen);
+            if (client.mode == .h3 and client.h3 != null) {
+                if (c.nghttp3_conn_add_ack_offset(client.h3, stream_id, datalen) != 0) return c.NGTCP2_ERR_CALLBACK_FAILURE;
+            }
             return 0;
         }
 
@@ -150,7 +152,11 @@ pub fn make(comptime Client: type) type {
             _ = conn;
             _ = max_data;
             const client: *Client = @ptrCast(@alignCast(user_data.?));
-            if (client.mode == .h3 and client.h3 != null) return c.nghttp3_conn_unblock_stream(client.h3, stream_id);
+            if (client.mode == .h3 and client.h3 != null) {
+                const rv = c.nghttp3_conn_unblock_stream(client.h3, stream_id);
+                if (rv != 0 and rv != c.NGHTTP3_ERR_STREAM_NOT_FOUND) return c.NGTCP2_ERR_CALLBACK_FAILURE;
+                return 0;
+            }
             const stream: ?*Stream = if (stream_user_data) |ptr| @ptrCast(@alignCast(ptr)) else client.findStream(stream_id);
             if (stream) |s| {
                 s.write_blocked = false;

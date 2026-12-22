@@ -25,7 +25,6 @@ pub const Job = struct {
     token: u64,
     server_index: usize,
     worker_index: ?usize = null,
-    dedicated_connection: bool = false,
 
     pub fn deinit(self: *Job, allocator: std.mem.Allocator) void {
         if (self.owned_name) |name| allocator.free(name);

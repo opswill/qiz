@@ -15,8 +15,6 @@ pub const ParsedRecord = struct {
     class: u16,
     ttl: u32,
     canonical_rdata: []u8,
-    raw_rdata: []const u8,
-    rdata_offset: usize,
 
     pub fn deinit(self: *ParsedRecord, allocator: std.mem.Allocator) void {
         allocator.free(self.canonical_rdata);
@@ -228,7 +226,12 @@ pub fn collectVerifiedDenialRecords(
             sig_limit,
         );
         switch (outcome) {
-            .valid => {
+            .valid => |vsig| {
+                // RFC 4035 / RFC 5155: NSEC and NSEC3 records are never wildcard-synthesized.
+                if (vsig.is_wildcard) {
+                    if (out.first_sig_failure == null) out.first_sig_failure = .signature_invalid;
+                    continue;
+                }
                 if (rr.rtype == 47) {
                     for (rdatas.items) |rd| {
                         const parsed = records.Nsec.parseUncompressed(rd) catch continue;
@@ -270,8 +273,6 @@ fn parseSection(
             .class = raw.class,
             .ttl = raw.ttl,
             .canonical_rdata = canon_rdata,
-            .raw_rdata = raw.rdata,
-            .rdata_offset = raw.rdata_offset,
         });
     }
 }

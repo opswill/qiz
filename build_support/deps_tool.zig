@@ -642,7 +642,7 @@ fn build(init: std.process.Init, args: []const []const u8) !void {
         });
         if (sysroot.len != 0) {
             try configure.append(allocator, try allocator.print("-DCMAKE_SYSROOT={s}", .{sysroot}));
-            if (std.mem.find(u8, triple, "macos") != null) {
+            if (std.mem.endsWith(u8, triple, "-macos")) {
                 try configure.append(allocator, try allocator.print("-DCMAKE_OSX_SYSROOT={s}", .{sysroot}));
             }
         } else {

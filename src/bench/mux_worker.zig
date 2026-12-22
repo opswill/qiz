@@ -109,8 +109,8 @@ pub const Base = struct {
         const elapsed = recv_now -| start_ns;
         self.releaseSlot(slots, free, free_len, outstanding, slot_index);
 
-        const validated = dns.response_validation.validateAndParse(response, self.template) catch {
-            self.recordFailure(server_index, error.InvalidDnsResponse, elapsed, token);
+        const validated = dns.response_validation.validateAndParse(response, self.template) catch |err| {
+            self.recordFailure(server_index, err, elapsed, token);
             return;
         };
         if (protocol == .udp and self.opts.tcp_fallback and validated.header.tc == 1) {
@@ -120,6 +120,8 @@ pub const Base = struct {
         self.recordSuccess(server_index, protocol, validated.fullRcode(), validated.header.ancount, elapsed, response.len, token);
     }
 
+    // TC=1 TCP fallback runs synchronously on the mux worker thread; TC=1 is rare so this avoids
+    // a separate async TCP state machine at the cost of briefly pausing sibling sockets during fallback.
     fn handleUdpTcpFallback(self: *Base, server_index: usize, id: u16, token: u64, start_ns: u64) void {
         const alloc = std.heap.smp_allocator;
         const server = self.opts.servers.items[server_index];
@@ -146,8 +148,8 @@ pub const Base = struct {
             self.recordFailure(server_index, error.TransactionIdMismatch, total_elapsed, token);
             return;
         }
-        const validated = dns.response_validation.validateAndParse(tcp_resp, query) catch {
-            self.recordFailure(server_index, error.InvalidDnsResponse, total_elapsed, token);
+        const validated = dns.response_validation.validateAndParse(tcp_resp, query) catch |err| {
+            self.recordFailure(server_index, err, total_elapsed, token);
             return;
         };
         self.recordSuccess(server_index, .tcp, validated.fullRcode(), validated.header.ancount, total_elapsed, tcp_resp.len, token);

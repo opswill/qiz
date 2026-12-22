@@ -61,7 +61,7 @@ pub fn waitForProgress(comptime Client: type, client: *Client, deadline: u64) !v
     const expiry = c.ngtcp2_conn_get_expiry2(client.conn);
     if (expiry > now) {
         const wake_ns = @min(expiry, deadline);
-        const wait_ms: u32 = @intCast(@min((wake_ns - now + std.time.ns_per_ms - 1) / std.time.ns_per_ms, std.math.maxInt(u32)));
+        const wait_ms: u32 = @intCast(@min(((wake_ns - now) +| (std.time.ns_per_ms - 1)) / std.time.ns_per_ms, std.math.maxInt(u32)));
         // Include write readiness when kernel send buffers are saturated so TX resumes without waiting for PTO.
         net.waitReady(client.udp.?.peer.fd, true, client.tx_blocked, wait_ms) catch |err| switch (err) {
             error.Timeout => {},
@@ -70,7 +70,11 @@ pub fn waitForProgress(comptime Client: type, client: *Client, deadline: u64) !v
     }
     const after = Client.timestamp();
     if (after >= deadline) return error.Timeout;
-    if (after >= expiry and c.ngtcp2_conn_handle_expiry(client.conn, after) != 0) return error.QuicProtocolError;
+    if (after >= expiry) {
+        const rv = c.ngtcp2_conn_handle_expiry(client.conn, after);
+        if (rv == c.NGTCP2_ERR_IDLE_CLOSE) return error.ConnectionClosed;
+        if (rv != 0) return error.QuicProtocolError;
+    }
 }
 
 pub fn readPackets(comptime Client: type, client: *Client) !bool {

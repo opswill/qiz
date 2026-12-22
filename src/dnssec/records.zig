@@ -1,6 +1,5 @@
 // Structured DNSSEC RR parsers (DNSKEY, DS, RRSIG, NSEC, NSEC3), KeyTag, type bitmaps, and RFC 1982 time.
 const std = @import("std");
-const dns = @import("../dns/wire.zig");
 const canonical = @import("canonical.zig");
 
 pub const dnskey_flag_zone_key: u16 = 0x0100;
@@ -65,31 +64,6 @@ pub const Rrsig = struct {
     signer_name: canonical.WireName,
     signature: []const u8,
 
-    /// Parses an RRSIG from a wire packet at `[rdata_offset .. rdata_offset + rdata_len]`.
-    pub fn parseInPacket(packet: []const u8, rdata_offset: usize, rdata_len: usize) !Rrsig {
-        if (rdata_offset > packet.len or rdata_len > packet.len - rdata_offset) return error.PacketTooShort;
-        if (rdata_len < 19) return error.InvalidRrsig;
-        const end = rdata_offset + rdata_len;
-        const rdata = packet[rdata_offset..end];
-
-        var pos = rdata_offset + 18;
-        const min_offset: usize = if (packet.len >= 12) 12 else 0;
-        const signer = try canonical.WireName.decodeLower(packet, &pos, min_offset);
-        if (pos >= end) return error.InvalidRrsig;
-
-        return .{
-            .type_covered = std.mem.readInt(u16, rdata[0..2], .big),
-            .algorithm = rdata[2],
-            .labels = rdata[3],
-            .original_ttl = std.mem.readInt(u32, rdata[4..8], .big),
-            .expiration = std.mem.readInt(u32, rdata[8..12], .big),
-            .inception = std.mem.readInt(u32, rdata[12..16], .big),
-            .key_tag = std.mem.readInt(u16, rdata[16..18], .big),
-            .signer_name = signer,
-            .signature = packet[pos..end],
-        };
-    }
-
     /// Parses an already-canonicalized uncompressed RRSIG RDATA slice (rejects compression pointers).
     pub fn parseUncompressed(rdata: []const u8) !Rrsig {
         if (rdata.len < 19) return error.InvalidRrsig;
@@ -127,22 +101,6 @@ pub const Rrsig = struct {
 pub const Nsec = struct {
     next_domain_name: canonical.WireName,
     type_bitmaps: []const u8,
-
-    pub fn parseInPacket(packet: []const u8, rdata_offset: usize, rdata_len: usize) !Nsec {
-        if (rdata_offset > packet.len or rdata_len > packet.len - rdata_offset) return error.PacketTooShort;
-        const end = rdata_offset + rdata_len;
-        var pos = rdata_offset;
-        // RFC 4034 §4.1.1: NSEC Next Domain Name MUST NOT be compressed, so decode raw wire labels.
-        const raw_next = try dns.decodeRawName(packet, &pos, if (packet.len >= 12) 12 else 0);
-        if (pos > end) return error.InvalidNsec;
-        const next_lower = try canonical.WireName.fromRawLower(raw_next.slice());
-        const bitmaps = packet[pos..end];
-        if (!isValidTypeBitmaps(bitmaps)) return error.InvalidNsec;
-        return .{
-            .next_domain_name = next_lower,
-            .type_bitmaps = bitmaps,
-        };
-    }
 
     /// Parses an uncompressed NSEC RDATA slice (RFC 4034 §4.1.1 forbids compression).
     pub fn parseUncompressed(rdata: []const u8) !Nsec {
@@ -358,7 +316,8 @@ pub fn decodeBase32Hex(input: []const u8, out: []u8) ![]const u8 {
             out_len += 1;
         }
     }
-    // Non-zero trailing padding bits are invalid.
+    // RFC 4648 §7: invalid unpadded lengths leave >= 5 trailing bits; remaining padding bits must be zero.
+    if (bits >= 5) return error.InvalidBase32Hex;
     if (bits > 0) {
         const mask: u32 = (@as(u32, 1) << bits) - 1;
         if ((buffer & mask) != 0) return error.InvalidBase32Hex;

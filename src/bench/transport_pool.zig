@@ -121,14 +121,13 @@ pub const Transport = struct {
         self.allocator.free(self.ascii_servers);
     }
 
-    pub fn preconnect(self: *Transport, io: std.Io, allocator: std.mem.Allocator) !void {
-        _ = io;
-        _ = allocator;
+    pub fn preconnect(self: *Transport) !void {
         if (self.slots.len == 0) return;
         const count = serverCount(self.opts);
         for (0..count) |server_index| {
             for (0..self.connection_count) |connection_index| {
                 const slot = &self.slots[server_index * self.connection_count + connection_index];
+                // Stop on non-OOM failure and leave remaining slots empty so measured runs surface real errors.
                 self.preconnectSlot(server_index, slot) catch |err| switch (err) {
                     error.OutOfMemory => return err,
                     else => {
@@ -142,12 +141,12 @@ pub const Transport = struct {
 
     /// Reopens pooled mux sockets after warmup so Windows IOCP handles and
     /// closed/dirty TCP/DoT streams start cleanly in the measured phase.
-    pub fn resetForMeasuredRun(self: *Transport, io: std.Io, allocator: std.mem.Allocator) !void {
+    pub fn resetForMeasuredRun(self: *Transport) !void {
         if (self.slots.len == 0) return;
         const needs_reset = pool_policy.udpIocpMultiplexingEligible(self.opts) or pool_policy.tcpMultiplexingEligible(self.opts);
         if (!needs_reset) return;
         for (self.slots) |*slot| self.close(slot);
-        try self.preconnect(io, allocator);
+        try self.preconnect();
     }
 
     pub fn prepare(self: *Transport, io: std.Io, allocator: std.mem.Allocator) !void {
@@ -311,7 +310,7 @@ pub const Transport = struct {
         out_protocol.* = .udp;
         const server = self.serverAt(job.server_index);
         const response = blk: {
-            const lease = try self.acquire(io, job.server_index, job.worker_index, job.dedicated_connection);
+            const lease = try self.acquire(io, job.server_index, job.worker_index, false);
             defer self.release(io, lease);
             const slot = lease.slot;
 
@@ -337,7 +336,7 @@ pub const Transport = struct {
     }
 
     pub fn queryTcp(self: *Transport, io: std.Io, allocator: std.mem.Allocator, job: *const bench_job.Job) ![]u8 {
-        const lease = try self.acquire(io, job.server_index, job.worker_index, job.dedicated_connection);
+        const lease = try self.acquire(io, job.server_index, job.worker_index, false);
         defer self.release(io, lease);
         const slot = lease.slot;
 
@@ -353,7 +352,7 @@ pub const Transport = struct {
     }
 
     pub fn queryDot(self: *Transport, io: std.Io, allocator: std.mem.Allocator, job: *const bench_job.Job) ![]u8 {
-        const lease = try self.acquire(io, job.server_index, job.worker_index, job.dedicated_connection);
+        const lease = try self.acquire(io, job.server_index, job.worker_index, false);
         defer self.release(io, lease);
         const slot = lease.slot;
 
@@ -369,7 +368,7 @@ pub const Transport = struct {
     }
 
     pub fn queryDoh(self: *Transport, io: std.Io, allocator: std.mem.Allocator, job: *const bench_job.Job) ![]u8 {
-        const lease = try self.acquire(io, job.server_index, job.worker_index, job.dedicated_connection);
+        const lease = try self.acquire(io, job.server_index, job.worker_index, false);
         defer self.release(io, lease);
         const slot = lease.slot;
         const ascii_server = self.serverAt(job.server_index);
@@ -402,7 +401,7 @@ pub const Transport = struct {
     pub fn queryDoq(self: *Transport, io: std.Io, allocator: std.mem.Allocator, job: *const bench_job.Job) ![]u8 {
         const ascii_server = self.serverAt(job.server_index);
         if (self.slots.len != 0) {
-            const lease = try self.acquire(io, job.server_index, job.worker_index, job.dedicated_connection);
+            const lease = try self.acquire(io, job.server_index, job.worker_index, false);
             defer self.release(io, lease);
             const slot = lease.slot;
             if (slot.conn == .none) {
@@ -561,7 +560,7 @@ pub const Transport = struct {
             owned.* = false;
             return self.packet_cache.?;
         }
-        return clonePacket(allocator, self.packet_cache.?, local_opts.protocol, txid_counter);
+        return clonePacket(allocator, self.packet_cache.?, txid_counter);
     }
 };
 
@@ -574,12 +573,10 @@ fn serverCount(opts: *const Options) usize {
     return if (opts.servers.items.len == 0) 0 else 1;
 }
 
-fn clonePacket(allocator: std.mem.Allocator, template: []const u8, protocol: Protocol, txid_counter: *u16) ![]u8 {
+fn clonePacket(allocator: std.mem.Allocator, template: []const u8, txid_counter: *u16) ![]u8 {
     var packet = try allocator.dupe(u8, template);
-    if (protocol != .doh and protocol != .doq) {
-        const id = nextTxid(txid_counter);
-        packet[0] = @intCast(id >> 8);
-        packet[1] = @intCast(id & 0xFF);
-    }
+    const id = nextTxid(txid_counter);
+    packet[0] = @intCast(id >> 8);
+    packet[1] = @intCast(id & 0xFF);
     return packet;
 }

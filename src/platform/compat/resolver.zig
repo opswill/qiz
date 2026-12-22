@@ -225,7 +225,9 @@ const win = struct {
         oper_status: u32,
     };
 
-    const HKEY_LOCAL_MACHINE: usize = 0x80000002;
+    // Windows SDK defines HKEY_LOCAL_MACHINE as ((HKEY)(ULONG_PTR)((LONG)0x80000002)),
+    // which sign-extends to 0xFFFFFFFF80000002 on 64-bit targets.
+    const HKEY_LOCAL_MACHINE: usize = @bitCast(@as(isize, @as(i32, @bitCast(@as(u32, 0x80000002)))));
     const RRF_RT_REG_SZ: u32 = 0x00000002;
     const ERROR_MORE_DATA: u32 = 234;
 
@@ -248,22 +250,31 @@ const win = struct {
     ) callconv(.winapi) u32;
 };
 
-fn appendWindowsDnsServers(allocator: std.mem.Allocator, family: AddressFamily, out: *std.ArrayList([]u8)) !void {
+fn queryWindowsAdapters(allocator: std.mem.Allocator, win_family: u32) !?[]align(@alignOf(win.AdapterAddresses)) u8 {
     var size: u32 = 15 * 1024;
     var buffer = try allocator.alignedAlloc(u8, .of(win.AdapterAddresses), size);
-    defer allocator.free(buffer);
+    errdefer allocator.free(buffer);
 
     const flags = win.GAA_FLAG_SKIP_UNICAST | win.GAA_FLAG_SKIP_ANYCAST | win.GAA_FLAG_SKIP_MULTICAST | win.GAA_FLAG_SKIP_FRIENDLY_NAME;
     var rc: u32 = win.ERROR_BUFFER_OVERFLOW;
     for (0..3) |_| {
-        rc = win.GetAdaptersAddresses(windowsFamily(family), flags, null, @ptrCast(@alignCast(buffer.ptr)), &size);
+        rc = win.GetAdaptersAddresses(win_family, flags, null, @ptrCast(@alignCast(buffer.ptr)), &size);
         if (rc != win.ERROR_BUFFER_OVERFLOW) break;
         const next_buffer = try allocator.alignedAlloc(u8, .of(win.AdapterAddresses), size);
         allocator.free(buffer);
         buffer = next_buffer;
     }
-    if (rc == win.ERROR_NO_DATA) return;
+    if (rc == win.ERROR_NO_DATA) {
+        allocator.free(buffer);
+        return null;
+    }
     if (rc != win.NO_ERROR) return error.ResolveFailed;
+    return buffer;
+}
+
+fn appendWindowsDnsServers(allocator: std.mem.Allocator, family: AddressFamily, out: *std.ArrayList([]u8)) !void {
+    const buffer = (try queryWindowsAdapters(allocator, windowsFamily(family))) orelse return;
+    defer allocator.free(buffer);
 
     var adapter: ?*win.AdapterAddresses = @ptrCast(@alignCast(buffer.ptr));
     while (adapter) |a| : (adapter = a.next) {
@@ -317,20 +328,11 @@ fn appendWindowsSearchDomains(allocator: std.mem.Allocator, out: *SystemSearchCo
     try appendWindowsRegistrySearchList(allocator, out);
     if (out.domains.items.len != 0) return;
 
-    var size: u32 = 15 * 1024;
-    var buffer = try allocator.alignedAlloc(u8, .of(win.AdapterAddresses), size);
+    const buffer = (queryWindowsAdapters(allocator, win.AF_UNSPEC) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return,
+    }) orelse return;
     defer allocator.free(buffer);
-
-    const flags = win.GAA_FLAG_SKIP_UNICAST | win.GAA_FLAG_SKIP_ANYCAST | win.GAA_FLAG_SKIP_MULTICAST | win.GAA_FLAG_SKIP_FRIENDLY_NAME;
-    var rc: u32 = win.ERROR_BUFFER_OVERFLOW;
-    for (0..3) |_| {
-        rc = win.GetAdaptersAddresses(win.AF_UNSPEC, flags, null, @ptrCast(@alignCast(buffer.ptr)), &size);
-        if (rc != win.ERROR_BUFFER_OVERFLOW) break;
-        const next_buffer = try allocator.alignedAlloc(u8, .of(win.AdapterAddresses), size);
-        allocator.free(buffer);
-        buffer = next_buffer;
-    }
-    if (rc == win.ERROR_NO_DATA or rc != win.NO_ERROR) return;
 
     var adapter: ?*win.AdapterAddresses = @ptrCast(@alignCast(buffer.ptr));
     while (adapter) |a| : (adapter = a.next) {

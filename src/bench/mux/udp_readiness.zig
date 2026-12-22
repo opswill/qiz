@@ -309,6 +309,8 @@ const Worker = struct {
             while (sock.pending_start < sock.pending_end) self.failPending(sock, error.Timeout, now_ns);
             return;
         }
+        // Rewrite TXIDs before sending because send_views is shared across sockets on this worker
+        // and may have been overwritten by another socket while this socket was WouldBlock.
         for (sock.pending_start..sock.pending_end) |index| {
             const slot = &sock.slots[sock.pending_slots[index]];
             std.mem.writeInt(u16, @constCast(self.send_views[index][0..2]), slot.expect_id, .big);

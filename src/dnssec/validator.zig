@@ -287,6 +287,12 @@ const Validator = struct {
                     };
                     defer denial.deinit(self.allocator);
 
+                    if (denial.nsecs.items.len == 0 and denial.nsec3s.items.len == 0) {
+                        if (denial.first_sig_failure) |f| {
+                            return .{ .status = .bogus, .reason = chain_mod.mapVerifyFailure(f) };
+                        }
+                    }
+
                     const wc_proof = proof.proveWildcardExpansion(
                         zstate.zone.slice(),
                         owner.slice(),
@@ -472,20 +478,9 @@ fn needsFollowupQuery(resp: *const packet_mod.ParsedResponse, target: []const u8
 }
 
 fn hasNegativeAuthorityFor(resp: *const packet_mod.ParsedResponse, target: []const u8) bool {
+    if (resp.findAuthoritySignerFor(target) != null) return true;
     for (resp.authorities.items) |*rr| {
-        if (rr.class != 1) continue;
-        if (rr.rtype == 6 and canonical.isSubdomainOf(target, rr.owner.slice())) return true;
-        if (rr.rtype == 47) {
-            if (canonical.isSubdomainOf(target, rr.owner.slice())) return true;
-            if (canonical.parentName(rr.owner.slice())) |p| {
-                if (canonical.isSubdomainOf(target, p)) return true;
-            }
-        }
-        if (rr.rtype == 50) {
-            if (canonical.parentName(rr.owner.slice())) |zone| {
-                if (canonical.isSubdomainOf(target, zone)) return true;
-            }
-        }
+        if (rr.class == 1 and rr.rtype == 6 and canonical.isSubdomainOf(target, rr.owner.slice())) return true;
     }
     return false;
 }

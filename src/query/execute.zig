@@ -167,39 +167,33 @@ fn dohResult(allocator: std.mem.Allocator, opts: *const Options, packet: []const
     while (attempt <= opts.retries) : (attempt += 1) {
         var attempt_opts = opts.*;
         attempt_opts.timeout_ms = try acquireTimeout(opts, budget);
-        if (opts.http_version == .http3) {
-            var qr = quic_client.queryDoh3WithPeer(allocator, &attempt_opts, ascii_server, packet) catch |err| {
-                if (!isRetryable(err)) return err;
-                last_err = err;
-                continue;
-            };
-            var result = resultFromResponse(allocator, packet, qr.response, .doh, server_index, attempt) catch |err| {
-                if (qr.peer_ip) |ip| allocator.free(ip);
-                qr.diagnostics.deinit(allocator);
-                return err;
-            };
-            result.http_version = opts.http_version;
-            result.resolved_ip = qr.peer_ip;
-            result.diagnostics = qr.diagnostics;
-            return result;
-        }
-        var qr, const peer_ip, var diagnostics = if (opts.http_version == .http2) blk: {
-            const q = doh2_compat.queryWithPeer(allocator, &attempt_opts, ascii_server, packet) catch |err| {
-                if (!isRetryable(err)) return err;
-                last_err = err;
-                continue;
-            };
-            break :blk .{ q.response, q.peer_ip, q.diagnostics };
-        } else blk: {
-            const q = doh_compat.queryWithPeer(allocator, &attempt_opts, ascii_server, packet) catch |err| {
-                if (!isRetryable(err)) return err;
-                last_err = err;
-                continue;
-            };
-            break :blk .{ q.response, q.peer_ip, q.diagnostics };
+        const resp, const peer_ip, var diagnostics = switch (opts.http_version) {
+            .http3 => blk: {
+                const q = quic_client.queryDoh3WithPeer(allocator, &attempt_opts, ascii_server, packet) catch |err| {
+                    if (!isRetryable(err)) return err;
+                    last_err = err;
+                    continue;
+                };
+                break :blk .{ q.response, q.peer_ip, q.diagnostics };
+            },
+            .http2 => blk: {
+                const q = doh2_compat.queryWithPeer(allocator, &attempt_opts, ascii_server, packet) catch |err| {
+                    if (!isRetryable(err)) return err;
+                    last_err = err;
+                    continue;
+                };
+                break :blk .{ q.response, q.peer_ip, q.diagnostics };
+            },
+            .http1 => blk: {
+                const q = doh_compat.queryWithPeer(allocator, &attempt_opts, ascii_server, packet) catch |err| {
+                    if (!isRetryable(err)) return err;
+                    last_err = err;
+                    continue;
+                };
+                break :blk .{ q.response, q.peer_ip, q.diagnostics };
+            },
         };
-        _ = &qr;
-        var result = resultFromResponse(allocator, packet, qr, .doh, server_index, attempt) catch |err| {
+        var result = resultFromResponse(allocator, packet, resp, .doh, server_index, attempt) catch |err| {
             if (peer_ip) |ip| allocator.free(ip);
             diagnostics.deinit(allocator);
             return err;

@@ -1,7 +1,6 @@
 // Human-readable (default / verbose) and JSON output formatting for `qiz verify`.
 const std = @import("std");
 const Options = @import("../options.zig").Options;
-const HttpVersion = @import("../options.zig").HttpVersion;
 const types = @import("../dnssec_types.zig");
 const dns_text = @import("dns_text.zig");
 const rr_text = @import("rr_text.zig");
@@ -152,7 +151,7 @@ fn printAnswers(
         @memcpy(rows[i].type_buf[0..tp.len], tp);
         rows[i].type_len = @intCast(tp.len);
 
-        const ttl_slice = formatTtlBuf(&rows[i].ttl_buf, ans.ttl, opts.verbose);
+        const ttl_slice = dns_text.formatTtlBuf(&rows[i].ttl_buf, ans.ttl, opts.verbose);
         rows[i].ttl_len = @intCast(ttl_slice.len);
 
         name_w = @max(name_w, ans.name.len);
@@ -406,7 +405,7 @@ fn printJson(
     if (result.protocol == .doh) {
         const doh_path = if (opts.servers.items.len != 0) opts.servers.items[0].doh_path else opts.doh_path;
         try w.writeAll(",\"http\":{\"version\":");
-        try dns_text.writeJsonString(w, httpVersionName(result.http_version));
+        try dns_text.writeJsonString(w, dns_text.httpVersionName(result.http_version));
         try w.writeAll(",\"method\":");
         try dns_text.writeJsonString(w, @tagName(opts.doh_method));
         try w.writeAll(",\"path\":");
@@ -575,24 +574,4 @@ fn formatAnswerValue(allocator: std.mem.Allocator, opts: *const Options, rtype: 
     };
     const trimmed = std.mem.trim(u8, out.written(), "\r\n");
     return allocator.dupe(u8, trimmed);
-}
-
-fn formatTtlBuf(buf: *[40]u8, ttl: u32, verbose: bool) []const u8 {
-    var w = std.Io.Writer.fixed(buf);
-    if (verbose) {
-        w.print("{d}s (", .{ttl}) catch unreachable;
-        dns_text.writeDuration(&w, ttl) catch unreachable;
-        w.writeByte(')') catch unreachable;
-    } else {
-        dns_text.writeDuration(&w, ttl) catch unreachable;
-    }
-    return buf[0..w.end];
-}
-
-fn httpVersionName(version: HttpVersion) []const u8 {
-    return switch (version) {
-        .http1 => "1.1",
-        .http2 => "2",
-        .http3 => "3",
-    };
 }

@@ -57,14 +57,11 @@ pub fn main(init: std.process.Init) !void {
     try w.print("qiz version: {s}\noptimize: {s}\nstrip: {s}\nlink: {s}\n", .{
         version, optimize, strip, link_mode,
     });
+    const env_sysroot = init.environ_map.get("ZIG_SYSROOT") orelse "";
     if (sysroot.len != 0) {
         try printDirStatus(init.io, w, "sysroot", sysroot);
-    } else if (init.environ_map.get("ZIG_SYSROOT")) |env_sysroot| {
-        if (env_sysroot.len != 0) {
-            try printDirStatus(init.io, w, "sysroot (ZIG_SYSROOT)", env_sysroot);
-        } else {
-            try w.writeAll("sysroot: platform default\n");
-        }
+    } else if (env_sysroot.len != 0) {
+        try printDirStatus(init.io, w, "sysroot (ZIG_SYSROOT)", env_sysroot);
     } else {
         try w.writeAll("sysroot: platform default\n");
     }

@@ -131,13 +131,6 @@ pub fn recordSuccess(stats: *Stats, rcode: u16, answer_count: u16, ns: u128, byt
     stats.latency_buckets[bucket] += 1;
 }
 
-pub fn responseRcode(response: []const u8, header_rcode: u4, arcount: u16) !u16 {
-    // Most responses have no EDNS OPT record; skip the full parse.
-    if (arcount == 0) return header_rcode;
-    const extended_rcode = (try dns.edns.extendedRcodeFromPacket(response)) orelse return header_rcode;
-    return (@as(u16, extended_rcode) << 4) | header_rcode;
-}
-
 pub fn writeJsonlFailure(w: *std.Io.Writer, opts: *const Options, server_index: usize, token: u64, ns: u128, err: anyerror) !void {
     var type_buf: [16]u8 = undefined;
     try w.print("{{\"token\":{d},\"server\":", .{token + 1});
@@ -208,10 +201,6 @@ pub fn writeJson(w: *std.Io.Writer, stats: *const Stats, elapsed_ns: u128) !void
             otherRcodes(stats),
         },
     );
-}
-
-pub fn writeHuman(w: *std.Io.Writer, opts: *const Options, stats: *const Stats, elapsed_ns: u128) !void {
-    return writeHumanWithStatus(w, opts, stats, elapsed_ns, false);
 }
 
 pub fn writeHumanWithStatus(w: *std.Io.Writer, opts: *const Options, stats: *const Stats, elapsed_ns: u128, interrupted: bool) !void {

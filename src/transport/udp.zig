@@ -39,23 +39,6 @@ pub const Connection = struct {
     }
 };
 
-pub fn query(
-    allocator: std.mem.Allocator,
-    host: []const u8,
-    port: u16,
-    packet: []const u8,
-    timeout_ms: u32,
-    address_family: AddressFamily,
-    bind_host: ?[]const u8,
-    bind_port: u16,
-    proxy: ?Proxy,
-    max_response_len: usize,
-) ![]u8 {
-    const result = try queryWithPeer(allocator, host, port, packet, timeout_ms, address_family, bind_host, bind_port, proxy, max_response_len);
-    if (result.peer_ip) |ip| allocator.free(ip);
-    return result.response;
-}
-
 pub fn queryWithPeer(
     allocator: std.mem.Allocator,
     host: []const u8,
@@ -112,7 +95,7 @@ fn queryViaSocks5(
     var request: std.ArrayList(u8) = .empty;
     defer request.deinit(allocator);
     try socks5.appendUdpDomainPacket(allocator, &request, host, port, packet);
-    net.sendDatagramDeadline(relay_fd, request.items, deadline) catch return error.Socks5UdpAssociateFailed;
+    try net.sendDatagramDeadline(relay_fd, request.items, deadline);
 
     const buf = try allocator.alloc(u8, 65535);
     defer allocator.free(buf);

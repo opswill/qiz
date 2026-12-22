@@ -154,12 +154,17 @@ pub fn connectDeadline(allocator: std.mem.Allocator, opts: *const Options, host:
 
     const ssl = ssl: {
         cached_mutex.lockUncancelable(std.Options.debug_io);
+        var locked = true;
+        defer if (locked) cached_mutex.unlock(std.Options.debug_io);
+
         var active_ctx = findCachedCtx(opts, alpn);
         if (active_ctx == null) {
+            locked = false;
             cached_mutex.unlock(std.Options.debug_io);
             const ctx = try Ctx.init(allocator, opts, alpn);
             new_ctx = ctx.ctx;
             cached_mutex.lockUncancelable(std.Options.debug_io);
+            locked = true;
             active_ctx = findCachedCtx(opts, alpn);
             if (active_ctx == null) {
                 try insertCachedCtx(new_ctx.?, opts, alpn);
@@ -167,7 +172,6 @@ pub fn connectDeadline(allocator: std.mem.Allocator, opts: *const Options, host:
                 new_ctx = null;
             }
         }
-        defer cached_mutex.unlock(std.Options.debug_io);
         if (new_ctx) |ctx| {
             bssl.SSL_CTX_free(ctx);
             new_ctx = null;
@@ -217,10 +221,8 @@ pub fn close(ssl: *SSL) void {
 }
 
 pub fn requireSelectedAlpn(ssl: *SSL, expected: []const u8) !void {
-    var data: ?[*]const u8 = null;
-    var len: c_uint = 0;
-    bssl.SSL_get0_alpn_selected(ssl, &data, &len);
-    if (data == null or !std.mem.eql(u8, data.?[0..len], expected)) return error.AlpnNotNegotiated;
+    const selected = getSelectedAlpn(ssl) orelse return error.AlpnNotNegotiated;
+    if (!std.mem.eql(u8, selected, expected)) return error.AlpnNotNegotiated;
 }
 
 pub fn getSelectedAlpn(ssl: *SSL) ?[]const u8 {

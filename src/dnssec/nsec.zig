@@ -36,8 +36,10 @@ pub fn covers(entry: *const NsecEntry, target: []const u8, zone: []const u8) boo
 
     return switch (owner_vs_next) {
         .lt => owner_vs_target == .lt and target_vs_next == .lt,
-        .gt => owner_vs_target == .lt or target_vs_next == .lt,
-        .eq => owner_vs_target != .eq,
+        // RFC 4035 §5.4: a wrap-around NSEC must point back to the zone apex.
+        .gt => canonical.eqlWireName(next, zone) and owner_vs_target == .lt,
+        // Single-name zone: apex NSEC points to itself and covers all strict descendants.
+        .eq => canonical.eqlWireName(owner, zone) and owner_vs_target != .eq,
     };
 }
 

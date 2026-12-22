@@ -341,15 +341,7 @@ pub const HopKind = enum {
     @"error",
 
     pub fn label(self: HopKind) []const u8 {
-        return switch (self) {
-            .referral => "referral",
-            .authoritative_answer => "authoritative_answer",
-            .authoritative_nodata => "authoritative_nodata",
-            .authoritative_nxdomain => "authoritative_nxdomain",
-            .non_authoritative_cname_referral => "non_authoritative_cname_referral",
-            .non_authoritative_answer => "non_authoritative_answer",
-            .@"error" => "error",
-        };
+        return @tagName(self);
     }
 };
 
@@ -368,20 +360,7 @@ pub const Outcome = enum {
     network_error,
 
     pub fn label(self: Outcome) []const u8 {
-        return switch (self) {
-            .authoritative_answer => "authoritative_answer",
-            .authoritative_nodata => "authoritative_nodata",
-            .authoritative_nxdomain => "authoritative_nxdomain",
-            .error_rcode => "error_rcode",
-            .non_authoritative_cname_referral => "non_authoritative_cname_referral",
-            .non_authoritative_answer => "non_authoritative_answer",
-            .cname_loop => "cname_loop",
-            .no_delegation_progress => "no_delegation_progress",
-            .no_usable_glue => "no_usable_glue",
-            .max_queries_reached => "max_queries_reached",
-            .timeout => "timeout",
-            .network_error => "network_error",
-        };
+        return @tagName(self);
     }
 };
 

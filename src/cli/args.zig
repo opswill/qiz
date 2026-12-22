@@ -120,7 +120,7 @@ fn parseInner(
             opts.search_options_set = true;
             continue;
         }
-        if (try optionValue(args, &i, "--ndots", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--ndots", failing_value)) |val| {
             const parsed = std.fmt.parseInt(u8, val, 10) catch return error.InvalidNdots;
             if (parsed > 15) return error.InvalidNdots;
             opts.ndots = parsed;
@@ -144,31 +144,31 @@ fn parseInner(
             continue;
         }
 
-        if (try optionValue(args, &i, "--reverse", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--reverse", failing_value)) |val| {
             try applyReverse(allocator, &opts, val);
             continue;
         }
-        if (try optionValue(args, &i, "--type", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--type", failing_value)) |val| {
             try parse_values.setQueryType(allocator, &opts, val);
             opts.dns_target_options_set = true;
             continue;
         }
-        if (try optionValue(args, &i, "--file", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--file", failing_value)) |val| {
             opts.query_file = val;
             opts.dns_target_options_set = true;
             continue;
         }
-        if (try optionValue(args, &i, "--class", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--class", failing_value)) |val| {
             opts.qclass = try parse_values.parseClass(val);
             opts.qclass_explicit = true;
             opts.dns_target_options_set = true;
             continue;
         }
-        if (try optionValue(args, &i, "--port", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--port", failing_value)) |val| {
             try applyPort(&opts, val);
             continue;
         }
-        if (try optionValue(args, &i, "--protocol", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--protocol", failing_value)) |val| {
             try parse_values.setProtocol(&opts, try parse_values.parseProtocol(val));
             continue;
         }
@@ -192,25 +192,25 @@ fn parseInner(
             try parse_values.setProtocol(&opts, .doq);
             continue;
         }
-        if (try optionValue(args, &i, "--server", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--server", failing_value)) |val| {
             try parse_values.appendServer(allocator, &opts, val, opts.port_override);
             continue;
         }
-        if (try optionValue(args, &i, "--bind", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--bind", failing_value)) |val| {
             try parse_values.parseBind(&opts, val);
             continue;
         }
-        if (try optionValue(args, &i, "--tls-server-name", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--tls-server-name", failing_value)) |val| {
             opts.tls_server_name = val;
             opts.tls_options_set = true;
             continue;
         }
-        if (try optionValue(args, &i, "--tls-ca-file", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--tls-ca-file", failing_value)) |val| {
             opts.tls_ca_file = val;
             opts.tls_options_set = true;
             continue;
         }
-        if (try optionValue(args, &i, "--root", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--root", failing_value)) |val| {
             try parse_values.appendTraceRoot(allocator, &opts, val);
             continue;
         }
@@ -218,17 +218,17 @@ fn parseInner(
             opts.trace_follow_cname = true;
             continue;
         }
-        if (try optionValue(args, &i, "--max-queries", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--max-queries", failing_value)) |val| {
             opts.max_queries = try std.fmt.parseInt(u32, val, 10);
             opts.max_queries_set = true;
             continue;
         }
-        if (try optionValue(args, &i, "--trust-anchor", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--trust-anchor", failing_value)) |val| {
             try opts.verify_trust_anchors.append(allocator, val);
             opts.verify_options_set = true;
             continue;
         }
-        if (try optionValue(args, &i, "--trust-anchor-file", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--trust-anchor-file", failing_value)) |val| {
             try opts.verify_trust_anchor_files.append(allocator, val);
             opts.verify_options_set = true;
             continue;
@@ -238,7 +238,7 @@ fn parseInner(
             opts.verify_options_set = true;
             continue;
         }
-        if (try optionValue(args, &i, "--verify-time", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--verify-time", failing_value)) |val| {
             opts.verify_time = val;
             opts.verify_options_set = true;
             continue;
@@ -248,7 +248,7 @@ fn parseInner(
             opts.verify_options_set = true;
             continue;
         }
-        if (try optionValue(args, &i, "--proxy", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--proxy", failing_value)) |val| {
             opts.proxy = try parse_values.parseProxy(val);
             continue;
         }
@@ -261,17 +261,17 @@ fn parseInner(
             opts.proxy = null;
             continue;
         }
-        if (try optionValue(args, &i, "--compare", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--compare", failing_value)) |val| {
             try parse_values.addDiffCompare(&opts, val);
             continue;
         }
-        if (try optionValue(args, &i, "--ttl-tolerance", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--ttl-tolerance", failing_value)) |val| {
             opts.diff_ttl_tolerance = try std.fmt.parseInt(u32, val, 10);
             opts.diff_compare.ttl = true;
             opts.diff_options_set = true;
             continue;
         }
-        if (try optionValue(args, &i, "--parent", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--parent", failing_value)) |val| {
             try parse_values.appendCheckParent(allocator, &opts, val);
             continue;
         }
@@ -285,25 +285,25 @@ fn parseInner(
             opts.check_options_set = true;
             continue;
         }
-        if (try optionValue(args, &i, "--doh-path", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--doh-path", failing_value)) |val| {
             opts.doh_path = val;
             opts.doh_path_set = true;
             for (opts.servers.items) |*server| server.doh_path = val;
             try parse_values.implyDoh(&opts);
             continue;
         }
-        if (try optionValue(args, &i, "--doh-method", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--doh-method", failing_value)) |val| {
             opts.doh_method = try parse_values.parseDohMethod(val);
             opts.doh_method_set = true;
             try parse_values.implyDoh(&opts);
             continue;
         }
-        if (try optionValue(args, &i, "--doh-header", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--doh-header", failing_value)) |val| {
             try parse_values.appendDohHeader(allocator, &opts, val);
             try parse_values.implyDoh(&opts);
             continue;
         }
-        if (try optionValue(args, &i, "--http-version", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--http-version", failing_value)) |val| {
             opts.http_version = try parse_values.parseHttpVersion(val);
             opts.http_version_set = true;
             try parse_values.implyDoh(&opts);
@@ -391,18 +391,18 @@ fn parseInner(
             opts.trace_fixed_flags_set = true;
             continue;
         }
-        if (try optionValue(args, &i, "--edns-option", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--edns-option", failing_value)) |val| {
             try parse_values.appendRawEdnsOption(allocator, &opts, val);
             opts.edns_options_set = true;
             continue;
         }
-        if (try optionValue(args, &i, "--bufsize", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--bufsize", failing_value)) |val| {
             opts.udp_size = try std.fmt.parseInt(u16, val, 10);
             opts.udp_size_set = true;
             opts.edns_options_set = true;
             continue;
         }
-        if (try optionValue(args, &i, "--ecs", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--ecs", failing_value)) |val| {
             opts.ecs = val;
             opts.edns_options_set = true;
             continue;
@@ -437,7 +437,7 @@ fn parseInner(
             opts.edns_options_set = true;
             continue;
         }
-        if (try optionValue(args, &i, "--padding", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--padding", failing_value)) |val| {
             opts.padding = try parse_values.parsePadding(val);
             opts.edns_options_set = true;
             continue;
@@ -464,72 +464,72 @@ fn parseInner(
             opts.output = .json;
             continue;
         }
-        if (try optionValue(args, &i, "--color", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--color", failing_value)) |val| {
             opts.color = try parse_values.parseColorMode(val);
             continue;
         }
-        if (try optionValue(args, &i, "--timeout", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--timeout", failing_value)) |val| {
             try applyTimeout(&opts, val);
             continue;
         }
-        if (try optionValue(args, &i, "--rdap-base", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--rdap-base", failing_value)) |val| {
             opts.rdap_base = val;
             continue;
         }
-        if (try optionValue(args, &i, "--retries", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--retries", failing_value)) |val| {
             opts.retries = try std.fmt.parseInt(u8, val, 10);
             opts.retries_set = true;
             continue;
         }
-        if (try optionValue(args, &i, "--count", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--count", failing_value)) |val| {
             try applyCount(&opts, val);
             continue;
         }
-        if (try optionValue(args, &i, "--duration", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--duration", failing_value)) |val| {
             try applyDuration(&opts, val);
             continue;
         }
-        if (try optionValue(args, &i, "--file-mode", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--file-mode", failing_value)) |val| {
             opts.bench_file_mode = try parse_values.parseBenchFileMode(val);
             opts.bench_file_mode_set = true;
             opts.bench_options_set = true;
             continue;
         }
-        if (try optionValue(args, &i, "--fail", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--fail", failing_value)) |val| {
             try parse_values.addFailCondition(&opts, val);
             opts.bench_options_set = true;
             continue;
         }
-        if (try optionValue(args, &i, "--random-label", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--random-label", failing_value)) |val| {
             opts.bench_random_label_len = try std.fmt.parseInt(u8, val, 10);
             opts.bench_options_set = true;
             continue;
         }
-        if (try optionValue(args, &i, "--rate", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--rate", failing_value)) |val| {
             opts.bench_rate = try std.fmt.parseInt(u32, val, 10);
             opts.bench_options_set = true;
             continue;
         }
-        if (try optionValue(args, &i, "--connections", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--connections", failing_value)) |val| {
             opts.bench_connections = try std.fmt.parseInt(u32, val, 10);
             opts.bench_options_set = true;
             continue;
         }
-        if (try optionValue(args, &i, "--seed", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--seed", failing_value)) |val| {
             opts.bench_seed = try std.fmt.parseInt(u64, val, 10);
             opts.bench_options_set = true;
             continue;
         }
-        if (try optionValue(args, &i, "--warmup", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--warmup", failing_value)) |val| {
             try parse_values.parseWarmup(&opts, val);
             opts.bench_options_set = true;
             continue;
         }
-        if (try optionValue(args, &i, "--concurrency", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--concurrency", failing_value)) |val| {
             try applyConcurrency(&opts, val);
             continue;
         }
-        if (try optionValue(args, &i, "--jsonl", null, failing_value)) |val| {
+        if (try optionValue(args, &i, "--jsonl", failing_value)) |val| {
             opts.bench_jsonl = val;
             opts.bench_options_set = true;
             continue;
@@ -740,8 +740,7 @@ fn pushPositional(positionals: *[3][]const u8, pos_len: *usize, arg: []const u8)
     pos_len.* += 1;
 }
 
-fn optionValue(args: []const []const u8, i: *usize, long: []const u8, short: ?[]const u8, out_value: *?[]const u8) !?[]const u8 {
-    _ = short;
+fn optionValue(args: []const []const u8, i: *usize, long: []const u8, out_value: *?[]const u8) !?[]const u8 {
     const arg = args[i.*];
     if (std.mem.eql(u8, arg, long)) {
         i.* += 1;
