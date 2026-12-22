@@ -300,7 +300,7 @@ const verify_help =
     \\
     \\Not supported: --short/--no-short, -V/--version, --no-edns, --rd/--no-rd, --cd/--no-cd,
     \\  --ad/--no-ad, --dnssec/--no-dnssec, --file, --search/--no-search/--ndots,
-    \\  --follow-cname, whois, and bench options.
+    \\  --follow-cname, diff, check, whois, and bench options.
     \\
 ;
 
@@ -338,7 +338,7 @@ const trace_help =
     \\
     \\Not supported: @server/--server, --port, --file, --short/--no-short,
     \\  -V/--version, --rd/--no-rd, --dnssec/--no-dnssec, --search/--no-search/--ndots,
-    \\  DoT/DoH/DoQ, TLS/DoH settings, verify, whois, and bench options.
+    \\  DoT/DoH/DoQ, TLS/DoH settings, diff, check, verify, whois, and bench options.
     \\
 ;
 
@@ -365,7 +365,8 @@ const whois_help =
     \\
     \\Not supported: @server/--server, --port, -r/--reverse, --type, --class, --file,
     \\  --short/--no-short, -V/--version, --search/--no-search/--ndots, DNS transports,
-    \\  DNS flags/EDNS, retries, TCP fallback, TLS server name, DoH, verify, trace, and bench options.
+    \\  DNS flags/EDNS, retries, TCP fallback, TLS server name, DoH, diff, check, verify,
+    \\  trace, and bench options.
     \\
 ;
 
@@ -418,6 +419,6 @@ const bench_help =
     \\
     \\A run with zero successful responses exits nonzero.
     \\Not supported: --short/--no-short, --verbose, -V/--version, --search/--no-search/--ndots,
-    \\  verify, trace, and whois options.
+    \\  diff, check, verify, trace, and whois options.
     \\
 ;

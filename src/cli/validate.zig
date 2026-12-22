@@ -170,9 +170,9 @@ fn validateQuery(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.diff_options_set) return fail(diag, error.UnsupportedFeature, "diff options (--compare, --ttl-tolerance) are only supported by 'qiz diff'", .{});
     if (opts.check_options_set) return fail(diag, error.UnsupportedFeature, "check options (--parent, --no-tcp-check, --no-edns-check) are only supported by 'qiz check'", .{});
     if (opts.rdap_base != null) return fail(diag, error.UnsupportedFeature, "--rdap-base is only supported by 'qiz whois'", .{});
-    if (opts.trace_roots.items.len != 0) return fail(diag, error.UnsupportedFeature, "--root is only supported by 'qiz trace' and 'qiz verify --iterative'", .{});
+    if (opts.trace_roots.items.len != 0) return fail(diag, error.UnsupportedFeature, "--root is only supported by 'qiz check', 'qiz trace', and 'qiz verify --iterative'", .{});
     if (opts.trace_follow_cname) return fail(diag, error.UnsupportedFeature, "--follow-cname is only supported by 'qiz trace'", .{});
-    if (opts.max_queries_set) return fail(diag, error.UnsupportedFeature, "--max-queries is only supported by 'qiz trace' and 'qiz verify'", .{});
+    if (opts.max_queries_set) return fail(diag, error.UnsupportedFeature, "--max-queries is only supported by 'qiz check', 'qiz trace', and 'qiz verify'", .{});
     if (opts.verify_options_set) return fail(diag, error.UnsupportedFeature, "DNSSEC verification options are only supported by 'qiz verify'", .{});
     if (opts.bench_options_set) return fail(diag, error.UnsupportedFeature, "benchmark options are only supported by 'qiz bench'", .{});
     if (opts.query_file != null and (opts.name != null or opts.qtype_explicit or opts.qclass_explicit)) {
