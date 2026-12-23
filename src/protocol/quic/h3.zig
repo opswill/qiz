@@ -11,7 +11,7 @@ const max_dns_message_len = std.math.maxInt(u16);
 pub fn initSession(comptime Client: type, client: *Client) !void {
     const Callbacks = makeCallbacks(Client);
     var callbacks: c.nghttp3_callbacks = std.mem.zeroes(c.nghttp3_callbacks);
-    callbacks.stream_close = Callbacks.streamClose;
+    callbacks.stream_close2 = Callbacks.streamClose;
     callbacks.recv_data = Callbacks.recvData;
     callbacks.deferred_consume = Callbacks.deferredConsume;
     callbacks.recv_header = Callbacks.recvHeader;
@@ -146,11 +146,13 @@ fn makeCallbacks(comptime Client: type) type {
             return 0;
         }
 
-        fn streamClose(conn: ?*c.nghttp3_conn, stream_id: i64, app_error_code: u64, conn_user_data: ?*anyopaque, stream_user_data: ?*anyopaque) callconv(.c) c_int {
+        fn streamClose(conn: ?*c.nghttp3_conn, flags: u32, stream_id: i64, rx_app_error_code: u64, tx_app_error_code: u64, conn_user_data: ?*anyopaque, stream_user_data: ?*anyopaque) callconv(.c) c_int {
             _ = conn;
             const client: *Client = @ptrCast(@alignCast(conn_user_data.?));
             const stream: *Stream = if (stream_user_data) |ptr| @ptrCast(@alignCast(ptr)) else client.findStream(stream_id) orelse return 0;
-            stream.stream_error = app_error_code != c.NGHTTP3_H3_NO_ERROR;
+            const rx_err = (flags & c.NGHTTP3_STREAM_CLOSE_FLAG_RX_APP_ERROR_CODE_SET) != 0 and rx_app_error_code != c.NGHTTP3_H3_NO_ERROR;
+            const tx_err = (flags & c.NGHTTP3_STREAM_CLOSE_FLAG_TX_APP_ERROR_CODE_SET) != 0 and tx_app_error_code != c.NGHTTP3_H3_NO_ERROR;
+            stream.stream_error = rx_err or tx_err;
             client.markStreamClosed(stream);
             return 0;
         }
