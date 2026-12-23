@@ -16,8 +16,7 @@ pub const Ctx = struct {
     ctx: *SSL_CTX,
 
     pub fn init(allocator: std.mem.Allocator, opts: *const Options, alpn: ?[]const u8) !Ctx {
-        _ = bssl.OPENSSL_init_ssl(0, null);
-        const ctx = bssl.SSL_CTX_new(bssl.TLS_client_method()) orelse return error.TlsHandshakeFailed;
+        const ctx = bssl.SSL_CTX_new(bssl.TLS_method()) orelse return error.TlsHandshakeFailed;
         errdefer bssl.SSL_CTX_free(ctx);
 
         if (alpn) |wire| {
@@ -211,7 +210,10 @@ pub fn configurePeer(comptime api: type, allocator: std.mem.Allocator, ssl: *api
     const name_z = try allocator.dupeSentinel(u8, name, 0);
     defer allocator.free(name_z);
     if (api.SSL_set_tlsext_host_name(ssl, name_z.ptr) != 1) return error.TlsHandshakeFailed;
-    if (!insecure and api.SSL_set1_host(ssl, name_z.ptr) != 1) return error.TlsHandshakeFailed;
+    if (!insecure) {
+        api.SSL_set_hostflags(ssl, api.X509_CHECK_FLAG_NEVER_CHECK_SUBJECT);
+        if (api.SSL_set1_host(ssl, name_z.ptr) != 1) return error.TlsHandshakeFailed;
+    }
 }
 
 pub fn close(ssl: *SSL) void {
@@ -241,12 +243,11 @@ pub fn inspectConnection(comptime api: type, allocator: std.mem.Allocator, ssl: 
     var info: diag_types.TlsInfo = .{};
     errdefer info.deinit(allocator);
 
-    if (api.SSL_get_version(ssl)) |ver_z| {
-        const ver = std.mem.span(ver_z);
-        if (ver.len != 0) info.version = try allocator.dupe(u8, ver);
+    if (tlsVersionName(api.SSL_version(ssl))) |ver| {
+        info.version = try allocator.dupe(u8, ver);
     }
     if (api.SSL_get_current_cipher(ssl)) |cipher| {
-        if (api.SSL_CIPHER_get_name(cipher)) |name_z| {
+        if (api.SSL_CIPHER_standard_name(cipher)) |name_z| {
             const name = std.mem.span(name_z);
             if (name.len != 0) info.cipher = try allocator.dupe(u8, name);
         }
@@ -277,6 +278,16 @@ pub fn inspectConnection(comptime api: type, allocator: std.mem.Allocator, ssl: 
         }
     }
     return info;
+}
+
+fn tlsVersionName(ver: c_int) ?[]const u8 {
+    return switch (ver) {
+        bssl.TLS1_VERSION => "TLSv1",
+        bssl.TLS1_1_VERSION => "TLSv1.1",
+        bssl.TLS1_2_VERSION => "TLSv1.2",
+        bssl.TLS1_3_VERSION => "TLSv1.3",
+        else => null,
+    };
 }
 
 fn dupeX509Name(comptime api: type, allocator: std.mem.Allocator, name: *api.X509_NAME) !?[]u8 {

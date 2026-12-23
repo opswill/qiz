@@ -79,8 +79,7 @@ fn insertCachedCtx(ctx: *SSL_CTX, opts: *const Options) !void {
 }
 
 fn createCtx(allocator: std.mem.Allocator, opts: *const Options) !*SSL_CTX {
-    _ = bssl.OPENSSL_init_ssl(0, null);
-    const ctx = bssl.SSL_CTX_new(bssl.TLS_client_method()) orelse return error.TlsHandshakeFailed;
+    const ctx = bssl.SSL_CTX_new(bssl.TLS_method()) orelse return error.TlsHandshakeFailed;
     errdefer bssl.SSL_CTX_free(ctx);
     if (c.ngtcp2_crypto_boringssl_configure_client_context(ctx) != 0) return error.TlsHandshakeFailed;
     try tls.configureVerify(bssl, allocator, ctx, opts);

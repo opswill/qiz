@@ -95,7 +95,7 @@ const Client = struct {
     pub fn openPendingStreams(self: *Client) !void {
         for (self.streams) |*stream| {
             if (stream.id != -1) continue;
-            if (c.ngtcp2_conn_get_streams_bidi_left(self.conn) == 0) break;
+            if (c.ngtcp2_conn_get_streams_bidi_left2(self.conn) == 0) break;
             var stream_id: i64 = 0;
             if (c.ngtcp2_conn_open_bidi_stream(self.conn, &stream_id, stream) != 0) return error.QuicProtocolError;
             stream.id = stream_id;
@@ -388,7 +388,6 @@ fn cloneH3Headers(allocator: std.mem.Allocator, headers: []const HttpHeader) ![]
 }
 
 fn initClient(client: *Client, opts: *const Options, server: Server, alpn: []const u8) !void {
-    _ = bssl.OPENSSL_init_ssl(0, null);
     client.udp = try quic_udp.connect(opts, server);
     client.ssl = try quic_tls.init(client.allocator, opts, server, alpn, &client.conn_ref);
     try initQuic(client);

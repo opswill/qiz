@@ -22,7 +22,7 @@ pub fn make(comptime Client: type) type {
             callbacks.hp_mask = c.ngtcp2_crypto_hp_mask_cb;
             callbacks.recv_stream_data = recvStreamData;
             callbacks.acked_stream_data_offset = ackedStreamDataOffset;
-            callbacks.stream_close = streamClose;
+            callbacks.stream_close2 = streamClose;
             callbacks.stream_reset = streamReset;
             callbacks.stream_stop_sending = streamStopSending;
             callbacks.recv_retry = c.ngtcp2_crypto_recv_retry_cb;
@@ -78,15 +78,25 @@ pub fn make(comptime Client: type) type {
             return 0;
         }
 
-        fn streamClose(conn: ?*c.ngtcp2_conn, flags: u32, stream_id: i64, app_error_code: u64, user_data: ?*anyopaque, stream_user_data: ?*anyopaque) callconv(.c) c_int {
+        fn streamClose(conn: ?*c.ngtcp2_conn, flags: u32, stream_id: i64, rx_app_error_code: u64, tx_app_error_code: u64, user_data: ?*anyopaque, stream_user_data: ?*anyopaque) callconv(.c) c_int {
             _ = conn;
-            _ = flags;
             const client: *Client = @ptrCast(@alignCast(user_data.?));
             const maybe_stream: ?*Stream = if (stream_user_data) |ptr| @ptrCast(@alignCast(ptr)) else client.findStream(stream_id);
             if (maybe_stream) |stream| stream.transport_closed = true;
+            const rx_set = (flags & c.NGTCP2_STREAM_CLOSE2_FLAG_RX_APP_ERROR_CODE_SET) != 0;
+            const tx_set = (flags & c.NGTCP2_STREAM_CLOSE2_FLAG_TX_APP_ERROR_CODE_SET) != 0;
             if (client.mode == .h3) {
                 if (client.h3) |h3| {
-                    const rv = c.nghttp3_conn_close_stream(h3, stream_id, if (app_error_code == 0) c.NGHTTP3_H3_NO_ERROR else app_error_code);
+                    var h3_flags: u32 = c.NGHTTP3_STREAM_CLOSE_FLAG_NONE;
+                    if (rx_set) h3_flags |= c.NGHTTP3_STREAM_CLOSE_FLAG_RX_APP_ERROR_CODE_SET;
+                    if (tx_set) h3_flags |= c.NGHTTP3_STREAM_CLOSE_FLAG_TX_APP_ERROR_CODE_SET;
+                    const rv = c.nghttp3_conn_close_stream2(
+                        h3,
+                        h3_flags,
+                        stream_id,
+                        if (rx_set) rx_app_error_code else 0,
+                        if (tx_set) tx_app_error_code else 0,
+                    );
                     if (rv != 0 and rv != c.NGHTTP3_ERR_STREAM_NOT_FOUND) {
                         if (c.nghttp3_err_is_fatal(rv) != 0) return c.NGTCP2_ERR_CALLBACK_FAILURE;
                     }
@@ -94,7 +104,9 @@ pub fn make(comptime Client: type) type {
                 return 0;
             }
             const stream = maybe_stream orelse return 0;
-            if (app_error_code != 0) stream.stream_error = true;
+            if ((rx_set and rx_app_error_code != 0) or (tx_set and tx_app_error_code != 0)) {
+                stream.stream_error = true;
+            }
             client.markStreamClosed(stream);
             return 0;
         }

@@ -265,7 +265,7 @@ fn feedQuicPacket(comptime Client: type, client: *Client, path: *const c.ngtcp2_
 }
 
 fn classifyPeerCloseError(conn: ?*c.ngtcp2_conn) ?anyerror {
-    const ccerr = c.ngtcp2_conn_get_ccerr(conn) orelse return null;
+    const ccerr = c.ngtcp2_conn_get_ccerr2(conn) orelse return null;
     if (ccerr.*.type != c.NGTCP2_CCERR_TYPE_TRANSPORT) return null;
     const code = ccerr.*.error_code;
     // RFC 9001 §4.8: QUIC CRYPTO_ERROR encodes TLS alerts as 0x0100 + alert_description.
