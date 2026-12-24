@@ -57,9 +57,10 @@ fn UdpDns(comptime repeat: bool) type {
         }
 
         fn serve(self: *Self) anyerror!void {
+            const buffer = try std.heap.page_allocator.alloc(u8, 65536);
+            defer std.heap.page_allocator.free(buffer);
             while (true) {
-                var buffer: [2048]u8 = undefined;
-                const message = self.socket.receive(io, &buffer) catch |err| {
+                const message = self.socket.receive(io, buffer) catch |err| {
                     if (net.isPeerGone(err)) continue;
                     return err;
                 };
@@ -152,9 +153,9 @@ pub const FakeTcpDns = struct {
     fn handle(conn: std.Io.net.Stream, expected_queries: u32, queries: *std.atomic.Value(u32), response_server_cookie: []const u8, response_header_rcode: u4, response_extended_rcode: u8, response_padding_len: usize, response_delay_ms: u32, expected_cookie_lens: []const u8, split_last_byte: bool) !void {
         for (0..expected_queries) |i| {
             var len_buf: [2]u8 = undefined;
-            recvExact(conn, &len_buf) catch |err| switch (err) {
-                error.EndOfStream => return,
-                else => return err,
+            recvExact(conn, &len_buf) catch |err| {
+                if (net.isPeerGone(err)) return;
+                return err;
             };
             const query_len = std.mem.readInt(u16, &len_buf, .big);
             const query = try std.heap.page_allocator.alloc(u8, query_len);
