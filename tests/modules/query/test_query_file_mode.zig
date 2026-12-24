@@ -147,4 +147,36 @@ test "plain query file failure returns nonzero with structured json error entry"
     try std.testing.expectEqual(@as(usize, 1), responses.len);
     const err_obj = responses[0].object.get("error").?.object;
     try std.testing.expectEqualStrings("HostNameTooLong", err_obj.get("code").?.string);
+    try std.testing.expectEqual(@as(i64, 0), responses[0].object.get("timing").?.object.get("retries").?.integer);
+}
+
+test "plain query file continues after per-line build failure in short and human modes" {
+    var file = try fake_dns.TempPath.init("queries.txt", "bad..example A\ngood.example A\n");
+    defer file.deinit();
+
+    var server: FakeTcpDns = .{ .expected_accepts = 2 };
+    try server.init();
+    defer server.deinit();
+
+    const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
+    defer std.testing.allocator.free(server_arg);
+
+    {
+        var stdout: std.Io.Writer.Allocating = .init(std.testing.allocator);
+        defer stdout.deinit();
+        var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
+        defer stderr.deinit();
+        try std.testing.expectEqual(@as(u8, 1), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ server_arg, "--tcp", "--short", "--file", file.path, "--timeout", "500" }, &stdout.writer, &stderr.writer));
+        try std.testing.expect(std.mem.find(u8, stderr.written(), "InvalidDnsName") != null);
+    }
+    {
+        var stdout: std.Io.Writer.Allocating = .init(std.testing.allocator);
+        defer stdout.deinit();
+        var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
+        defer stderr.deinit();
+        try std.testing.expectEqual(@as(u8, 1), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ server_arg, "--tcp", "--file", file.path, "--timeout", "500" }, &stdout.writer, &stderr.writer));
+        try std.testing.expect(std.mem.find(u8, stdout.written(), "Query failed: InvalidDnsName") != null);
+        try std.testing.expect(std.mem.find(u8, stdout.written(), "good.example. A ->") != null);
+    }
+    try std.testing.expectEqual(@as(u32, 2), server.queries.load(.seq_cst));
 }

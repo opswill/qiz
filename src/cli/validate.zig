@@ -40,7 +40,12 @@ pub fn optionsWithDiagnostic(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.port_override == 0) return fail(diag, error.InvalidPort, "--port must be between 1 and 65535", .{});
     for (opts.servers.items) |server| {
         if (server.port == 0) return fail(diag, error.InvalidPort, "server '{s}' port must be between 1 and 65535", .{server.original});
+        if (idn.hasNonAscii(server.host)) {
+            if (!opts.idn_enabled) return fail(diag, error.UnsupportedFeature, "non-ASCII server '{s}' requires IDN (remove --no-idn)", .{server.host});
+            if (!std.unicode.utf8ValidateSlice(server.host)) return fail(diag, error.InvalidIdnName, "server name is not valid UTF-8", .{});
+        }
     }
+    try validateBindAndServerFamily(opts, diag);
     if (opts.name == null and opts.query_file == null and !opts.help and !opts.version) {
         return fail(diag, error.MissingName, "missing query name (or specify --file <path>)", .{});
     }
@@ -68,7 +73,8 @@ pub fn optionsWithDiagnostic(opts: *const Options, diag: ?*Diagnostic) !void {
         return fail(diag, error.EdnsConflict, "--no-edns cannot be combined with DNSSEC, ECS, Cookie, NSID, padding, bufsize, or raw EDNS options", .{});
     }
     if (opts.padding) |padding| {
-        if (padding > opts.udp_size) return fail(diag, error.PaddingTooLarge, "--padding ({d}) exceeds --bufsize ({d})", .{ padding, opts.udp_size });
+        const padding_limit: usize = if (hasAnyProtocol(opts, .udp) or opts.udp_size_set) opts.udp_size else std.math.maxInt(u16);
+        if (padding > padding_limit) return fail(diag, error.PaddingTooLarge, "--padding ({d}) exceeds limit ({d})", .{ padding, padding_limit });
     }
     if (opts.proxy) |proxy| {
         if (proxy.port == 0) return fail(diag, error.InvalidProxy, "proxy port must be between 1 and 65535", .{});
@@ -84,7 +90,13 @@ pub fn optionsWithDiagnostic(opts: *const Options, diag: ?*Diagnostic) !void {
         if (path.len == 0) return fail(diag, error.InvalidTlsCaFile, "--tls-ca-file path cannot be empty", .{});
     }
     if (opts.tls_server_name) |sni| {
-        if (sni.len == 0) return fail(diag, error.InvalidTlsServerName, "--tls-server-name cannot be empty", .{});
+        if (!isValidTlsServerName(sni)) {
+            return fail(diag, error.InvalidTlsServerName, "--tls-server-name '{s}' must be a valid hostname or IP without whitespace or control characters", .{sni});
+        }
+        if (idn.hasNonAscii(sni)) {
+            if (!opts.idn_enabled) return fail(diag, error.UnsupportedFeature, "non-ASCII --tls-server-name '{s}' requires IDN (remove --no-idn)", .{sni});
+            if (!std.unicode.utf8ValidateSlice(sni)) return fail(diag, error.InvalidIdnName, "--tls-server-name is not valid UTF-8", .{});
+        }
     }
     if (!hasAnyProtocol(opts, .doh) and (opts.doh_path_set or opts.doh_method_set or opts.http_version_set or opts.doh_headers.items.len != 0)) {
         return fail(diag, error.ProtocolConflict, "DoH options (--doh-path, --doh-method, --doh-header, --http-version) require a DoH server or --doh", .{});
@@ -406,6 +418,51 @@ fn validRdapBaseUrl(url: []const u8) bool {
 
 fn validRequestTarget(path: []const u8) bool {
     return path.len != 0 and path[0] == '/' and !hasUnsafeHttpByte(path);
+}
+
+fn isValidTlsServerName(sni: []const u8) bool {
+    if (sni.len == 0) return false;
+    if (std.mem.findAny(u8, sni, "/?#@\\[]") != null) return false;
+    for (sni) |ch| {
+        if (ch <= ' ' or ch == 0x7f) return false;
+    }
+    return true;
+}
+
+fn validateBindAndServerFamily(opts: *const Options, diag: ?*Diagnostic) !void {
+    if (opts.bind_addr) |bind_addr| {
+        if (dns.ip_literal.parse(bind_addr)) |parsed| {
+            const bind_family: options_mod.AddressFamily = switch (parsed) {
+                .ip4 => .ipv4,
+                .ip6 => .ipv6,
+            };
+            if (opts.address_family != .any and bind_family != opts.address_family) {
+                return fail(diag, error.AddressFamilyConflict, "--bind address '{s}' conflicts with requested IP address family", .{bind_addr});
+            }
+            if (opts.proxy == null and opts.servers.items.len != 0) {
+                if (!anyServerMatchesFamily(opts.servers.items, bind_family)) {
+                    return fail(diag, error.AddressFamilyConflict, "--bind address '{s}' conflicts with @server IP address family", .{bind_addr});
+                }
+            }
+        } else |_| {}
+    }
+    if (opts.address_family != .any and opts.servers.items.len != 0) {
+        if (!anyServerMatchesFamily(opts.servers.items, opts.address_family)) {
+            return fail(diag, error.AddressFamilyConflict, "@server addresses do not match requested IP address family", .{});
+        }
+    }
+}
+
+fn anyServerMatchesFamily(servers: []const Server, family: options_mod.AddressFamily) bool {
+    for (servers) |server| {
+        const parsed = dns.ip_literal.parse(server.host) catch return true;
+        const matches = switch (parsed) {
+            .ip4 => family == .ipv4,
+            .ip6 => family == .ipv6,
+        };
+        if (matches) return true;
+    }
+    return false;
 }
 
 fn hasUnsafeHttpByte(text: []const u8) bool {

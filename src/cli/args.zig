@@ -418,7 +418,12 @@ fn parseInner(
             continue;
         }
         if (std.mem.startsWith(u8, arg, "--cookie=")) {
-            opts.cookie = arg["--cookie=".len..];
+            const val = arg["--cookie=".len..];
+            if (val.len == 0) {
+                failing_value.* = val;
+                return error.InvalidCookie;
+            }
+            opts.cookie = val;
             opts.edns_options_set = true;
             continue;
         }
@@ -456,7 +461,7 @@ fn parseInner(
         if (std.mem.eql(u8, arg, "--no-short")) {
             opts.short_requested = false;
             opts.short_option_set = true;
-            if (opts.output == .short) opts.output = .human;
+            if (opts.output == .short) opts.output = if (opts.json_requested) .json else .human;
             continue;
         }
         if (std.mem.eql(u8, arg, "--json")) {
@@ -610,6 +615,7 @@ fn formatParseDiagnostic(diag: *Diagnostic, err: anyerror, token: []const u8, va
         error.InvalidAddress => diag.set("invalid IP address '{s}' for -r/--reverse", .{subject}),
         error.InvalidBindAddress => diag.set("invalid bind address '{s}' (expected addr[#port], ipv4:port, or [ipv6]:port)", .{subject}),
         error.InvalidEdnsOption => diag.set("invalid EDNS option '{s}' (expected code[:hex])", .{subject}),
+        error.InvalidCookie => diag.set("invalid --cookie value '{s}' (expected 16 hex chars client cookie, or 32..80 hex chars with server cookie)", .{subject}),
         error.InvalidPadding => diag.set("invalid EDNS padding '{s}'", .{subject}),
         error.InvalidNdots => diag.set("invalid --ndots value '{s}' (expected integer 0..15)", .{subject}),
         error.InvalidDuration => diag.set("invalid duration '{s}' (expected <n>[ms|s|m|h])", .{subject}),

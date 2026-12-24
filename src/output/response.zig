@@ -194,6 +194,10 @@ pub fn printTraceVerbose(
 }
 
 pub fn printQueryFailure(w: *std.Io.Writer, opts: *const Options, server_index: ?usize, err: anyerror) !void {
+    return printQueryFailureWithAttempts(w, opts, server_index, err, null);
+}
+
+pub fn printQueryFailureWithAttempts(w: *std.Io.Writer, opts: *const Options, server_index: ?usize, err: anyerror, attempts: ?u32) !void {
     const s = Style.init(opts.color_enabled);
     const index = server_index orelse 0;
     const server = if (opts.servers.items.len == 0) null else opts.servers.items[@min(index, opts.servers.items.len - 1)];
@@ -218,7 +222,7 @@ pub fn printQueryFailure(w: *std.Io.Writer, opts: *const Options, server_index: 
     try writeMillisDuration(w, opts.timeout_ms);
     try w.writeByte('\n');
     try s.write(w, .label, "Attempts:");
-    try w.print(" {d}\n", .{@as(u32, opts.retries) + 1});
+    try w.print(" {d}\n", .{attempts orelse (@as(u32, opts.retries) + 1)});
 }
 
 pub fn printJsonValue(

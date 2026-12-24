@@ -32,6 +32,18 @@ pub const Result = struct {
     }
 };
 
+pub const FailureInfo = struct {
+    server_index: usize = 0,
+    attempts: u32 = 0,
+    retries: u16 = 0,
+
+    fn recordAttempt(self: *FailureInfo, server_index: usize) void {
+        self.server_index = server_index;
+        self.attempts += 1;
+        if (self.attempts > 1) self.retries = @intCast(@min(self.attempts - 1, std.math.maxInt(u16)));
+    }
+};
+
 pub const Budget = struct {
     io: std.Io,
     remaining_requests: *u32,
@@ -53,18 +65,22 @@ pub const Budget = struct {
 };
 
 pub fn query(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, packet: []const u8) !Result {
-    return queryInternal(io, allocator, opts, packet, null);
+    return queryInternal(io, allocator, opts, packet, null, null);
+}
+
+pub fn queryWithFailure(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, failure: *FailureInfo) !Result {
+    return queryInternal(io, allocator, opts, packet, null, failure);
 }
 
 pub fn queryWithBudget(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, budget: *Budget) !Result {
-    return queryInternal(io, allocator, opts, packet, budget);
+    return queryInternal(io, allocator, opts, packet, budget, null);
 }
 
-fn queryInternal(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, budget: ?*Budget) !Result {
+fn queryInternal(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, budget: ?*Budget, failure: ?*FailureInfo) !Result {
     if (opts.servers.items.len == 0) return error.MissingServer;
     var last_err: anyerror = error.NetworkFailed;
     for (opts.servers.items, 0..) |_, i| {
-        return queryServerInternal(io, allocator, opts, packet, i, budget) catch |err| {
+        return queryServerInternal(io, allocator, opts, packet, i, budget, failure) catch |err| {
             if (!isRetryable(err)) return err;
             last_err = err;
             continue;
@@ -74,22 +90,27 @@ fn queryInternal(io: std.Io, allocator: std.mem.Allocator, opts: *const Options,
 }
 
 pub fn queryServer(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, server_index: usize) !Result {
-    return queryServerInternal(io, allocator, opts, packet, server_index, null);
+    return queryServerInternal(io, allocator, opts, packet, server_index, null, null);
 }
 
 pub fn queryServerWithBudget(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, server_index: usize, budget: *Budget) !Result {
-    return queryServerInternal(io, allocator, opts, packet, server_index, budget);
+    return queryServerInternal(io, allocator, opts, packet, server_index, budget, null);
 }
 
-fn queryServerInternal(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, server_index: usize, budget: ?*Budget) !Result {
+fn queryServerInternal(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, server_index: usize, budget: ?*Budget, failure: ?*FailureInfo) !Result {
     _ = io;
     return switch (opts.protocol) {
-        .udp => udp(allocator, opts, packet, server_index, budget),
-        .tcp => tcpResult(allocator, opts, packet, server_index, budget),
-        .dot => dotResult(allocator, opts, packet, server_index, budget),
-        .doh => dohResult(allocator, opts, packet, server_index, budget),
-        .doq => doqResult(allocator, opts, packet, server_index, budget),
+        .udp => udp(allocator, opts, packet, server_index, budget, failure),
+        .tcp => tcpResult(allocator, opts, packet, server_index, budget, failure),
+        .dot => dotResult(allocator, opts, packet, server_index, budget, failure),
+        .doh => dohResult(allocator, opts, packet, server_index, budget, failure),
+        .doq => doqResult(allocator, opts, packet, server_index, budget, failure),
     };
+}
+
+fn serverAsciiHost(allocator: std.mem.Allocator, opts: *const Options, raw_host: []const u8) !idn.Name {
+    if (!opts.idn_enabled and idn.hasNonAscii(raw_host)) return error.UnsupportedFeature;
+    return idn.toAscii(allocator, raw_host);
 }
 
 fn acquireTimeout(opts: *const Options, budget: ?*Budget) !u32 {
@@ -97,14 +118,15 @@ fn acquireTimeout(opts: *const Options, budget: ?*Budget) !u32 {
     return opts.timeout_ms;
 }
 
-fn udp(allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, server_index: usize, budget: ?*Budget) !Result {
+fn udp(allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, server_index: usize, budget: ?*Budget, failure: ?*FailureInfo) !Result {
     const server = opts.servers.items[server_index];
-    const host = try idn.toAscii(allocator, server.host);
+    const host = try serverAsciiHost(allocator, opts, server.host);
     defer host.deinit(allocator);
     var last_err: anyerror = error.Timeout;
     var attempt: u16 = 0;
     while (attempt <= opts.retries) : (attempt += 1) {
         const timeout_ms = try acquireTimeout(opts, budget);
+        if (failure) |f| f.recordAttempt(server_index);
         const qr = udp_compat.queryWithPeer(allocator, host.text, server.port, packet, timeout_ms, opts.address_family, opts.bind_addr, opts.bind_port, opts.proxy, udpResponseLimit(opts)) catch |err| {
             if (!isRetryable(err)) return err;
             last_err = err;
@@ -118,7 +140,7 @@ fn udp(allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, s
         if (opts.tcp_fallback and qr.response.len >= 4 and (qr.response[2] & 0x02) != 0) {
             allocator.free(qr.response);
             if (qr.peer_ip) |ip| allocator.free(ip);
-            var result = try tcpResult(allocator, opts, packet, server_index, budget);
+            var result = try tcpResult(allocator, opts, packet, server_index, budget, failure);
             result.retries += attempt;
             return result;
         }
@@ -127,14 +149,15 @@ fn udp(allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, s
     return last_err;
 }
 
-fn tcpResult(allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, server_index: usize, budget: ?*Budget) !Result {
+fn tcpResult(allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, server_index: usize, budget: ?*Budget, failure: ?*FailureInfo) !Result {
     const server = opts.servers.items[server_index];
-    const host = try idn.toAscii(allocator, server.host);
+    const host = try serverAsciiHost(allocator, opts, server.host);
     defer host.deinit(allocator);
     var last_err: anyerror = error.NetworkFailed;
     var attempt: u16 = 0;
     while (attempt <= opts.retries) : (attempt += 1) {
         const timeout_ms = try acquireTimeout(opts, budget);
+        if (failure) |f| f.recordAttempt(server_index);
         const qr = tcp_compat.queryWithPeer(allocator, host.text, server.port, packet, timeout_ms, opts.address_family, opts.bind_addr, opts.bind_port, opts.proxy) catch |err| {
             if (!isRetryable(err)) return err;
             last_err = err;
@@ -151,15 +174,15 @@ fn tcpResult(allocator: std.mem.Allocator, opts: *const Options, packet: []const
     return last_err;
 }
 
-fn dohResult(allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, server_index: usize, budget: ?*Budget) !Result {
+fn dohResult(allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, server_index: usize, budget: ?*Budget, failure: ?*FailureInfo) !Result {
     const server = opts.servers.items[server_index];
-    const host = try idn.toAscii(allocator, server.host);
+    const host = try serverAsciiHost(allocator, opts, server.host);
     defer host.deinit(allocator);
     var ascii_server = server;
     ascii_server.host = host.text;
 
     if (opts.http_version == .http1 and !opts.http_version_set) {
-        return dohNegotiate(allocator, opts, ascii_server, packet, server_index, budget);
+        return dohNegotiate(allocator, opts, ascii_server, packet, server_index, budget, failure);
     }
 
     var last_err: anyerror = error.NetworkFailed;
@@ -167,6 +190,7 @@ fn dohResult(allocator: std.mem.Allocator, opts: *const Options, packet: []const
     while (attempt <= opts.retries) : (attempt += 1) {
         var attempt_opts = opts.*;
         attempt_opts.timeout_ms = try acquireTimeout(opts, budget);
+        if (failure) |f| f.recordAttempt(server_index);
         const resp, const peer_ip, var diagnostics = switch (opts.http_version) {
             .http3 => blk: {
                 const q = quic_client.queryDoh3WithPeer(allocator, &attempt_opts, ascii_server, packet) catch |err| {
@@ -206,12 +230,13 @@ fn dohResult(allocator: std.mem.Allocator, opts: *const Options, packet: []const
     return last_err;
 }
 
-fn dohNegotiate(allocator: std.mem.Allocator, opts: *const Options, server: Server, packet: []const u8, server_index: usize, budget: ?*Budget) !Result {
+fn dohNegotiate(allocator: std.mem.Allocator, opts: *const Options, server: Server, packet: []const u8, server_index: usize, budget: ?*Budget, failure: ?*FailureInfo) !Result {
     var last_err: anyerror = error.NetworkFailed;
     var attempt: u16 = 0;
     while (attempt <= opts.retries) : (attempt += 1) {
         var attempt_opts = opts.*;
         attempt_opts.timeout_ms = try acquireTimeout(opts, budget);
+        if (failure) |f| f.recordAttempt(server_index);
         var negotiated = doh_negotiate.queryWithPeer(allocator, &attempt_opts, server, packet) catch |err| {
             if (!isRetryable(err)) return err;
             last_err = err;
@@ -230,15 +255,16 @@ fn dohNegotiate(allocator: std.mem.Allocator, opts: *const Options, server: Serv
     return last_err;
 }
 
-fn dotResult(allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, server_index: usize, budget: ?*Budget) !Result {
+fn dotResult(allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, server_index: usize, budget: ?*Budget, failure: ?*FailureInfo) !Result {
     const server = opts.servers.items[server_index];
-    const host = try idn.toAscii(allocator, server.host);
+    const host = try serverAsciiHost(allocator, opts, server.host);
     defer host.deinit(allocator);
     var last_err: anyerror = error.NetworkFailed;
     var attempt: u16 = 0;
     while (attempt <= opts.retries) : (attempt += 1) {
         var attempt_opts = opts.*;
         attempt_opts.timeout_ms = try acquireTimeout(opts, budget);
+        if (failure) |f| f.recordAttempt(server_index);
         var qr = dot_compat.queryWithPeer(allocator, &attempt_opts, host.text, server.port, packet) catch |err| {
             if (!isRetryable(err)) return err;
             last_err = err;
@@ -256,9 +282,9 @@ fn dotResult(allocator: std.mem.Allocator, opts: *const Options, packet: []const
     return last_err;
 }
 
-fn doqResult(allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, server_index: usize, budget: ?*Budget) !Result {
+fn doqResult(allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, server_index: usize, budget: ?*Budget, failure: ?*FailureInfo) !Result {
     const server = opts.servers.items[server_index];
-    const host = try idn.toAscii(allocator, server.host);
+    const host = try serverAsciiHost(allocator, opts, server.host);
     defer host.deinit(allocator);
     var ascii_server = server;
     ascii_server.host = host.text;
@@ -268,6 +294,7 @@ fn doqResult(allocator: std.mem.Allocator, opts: *const Options, packet: []const
     while (attempt <= opts.retries) : (attempt += 1) {
         var attempt_opts = opts.*;
         attempt_opts.timeout_ms = try acquireTimeout(opts, budget);
+        if (failure) |f| f.recordAttempt(server_index);
         var qr = quic_client.queryDoqWithPeer(allocator, &attempt_opts, ascii_server, packet) catch |err| {
             if (!isRetryable(err)) return err;
             last_err = err;
@@ -301,6 +328,7 @@ fn isRetryable(err: anyerror) bool {
         error.InvalidBindAddress,
         error.InvalidProxy,
         error.Socks5AuthFailed,
+        error.UnsupportedFeature,
         => false,
         else => true,
     };
