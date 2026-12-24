@@ -24,21 +24,24 @@ pub fn printStyled(w: *std.Io.Writer, command: Command, color_enabled: bool) !vo
         return;
     }
     var in_not_supported = false;
+    var in_note = false;
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |line| {
         if (lines.rest().len == 0 and line.len == 0) break;
-        try writeStyledHelpLine(w, s, line, &in_not_supported);
+        try writeStyledHelpLine(w, s, line, &in_not_supported, &in_note);
         try w.writeByte('\n');
     }
 }
 
-fn writeStyledHelpLine(w: *std.Io.Writer, s: Style, line: []const u8, in_not_supported: *bool) !void {
+fn writeStyledHelpLine(w: *std.Io.Writer, s: Style, line: []const u8, in_not_supported: *bool, in_note: *bool) !void {
     if (line.len == 0) {
         in_not_supported.* = false;
+        in_note.* = false;
         return;
     }
     if (std.mem.startsWith(u8, line, "Not supported")) {
         in_not_supported.* = true;
+        in_note.* = false;
         try s.write(w, .muted, line);
         return;
     }
@@ -48,18 +51,29 @@ fn writeStyledHelpLine(w: *std.Io.Writer, s: Style, line: []const u8, in_not_sup
     }
     in_not_supported.* = false;
     if (line[0] != ' ' and std.mem.endsWith(u8, line, ":")) {
+        in_note.* = false;
         try s.write(w, .heading, line);
         return;
     }
     if (std.mem.startsWith(u8, line, "  ") and line.len > 2) {
         const rest = line[2..];
-        if (std.mem.startsWith(u8, rest, "To query ") or
-            std.mem.startsWith(u8, rest, "Note: ") or
-            std.mem.startsWith(u8, rest, "Run qiz -h "))
-        {
+        if (std.mem.startsWith(u8, rest, "Note: ")) {
+            in_note.* = true;
             try s.write(w, .muted, line);
             return;
         }
+        if (std.mem.startsWith(u8, rest, "To query ") or
+            std.mem.startsWith(u8, rest, "Run qiz -h "))
+        {
+            in_note.* = false;
+            try s.write(w, .muted, line);
+            return;
+        }
+        if (in_note.* and rest[0] != '-' and rest[0] != '@') {
+            try s.write(w, .muted, line);
+            return;
+        }
+        in_note.* = false;
         if (rest[0] == '-' or rest[0] == '@') {
             try w.writeAll("  ");
             if (std.mem.find(u8, rest, "  ")) |gap| {
@@ -114,7 +128,10 @@ const query_help =
     \\
     \\Target:
     \\  @server, --server <server>            DNS server (single server; defaults to system resolver)
-    \\                                        Accepts host[:port], [ipv6]:port, or udp/tcp/tls/https/quic:// URI
+    \\                                        Format: host[:port], [ipv6]:port, or <scheme>://host[:port][/path][#opts]
+    \\                                        e.g. @tls://1.1.1.1, @https://dns.google/dns-query#http2
+    \\                                        URI #opts (&-separated, %XX): tls-server-name, tls-ca-file,
+    \\                                        insecure, http-version, http1..3, doh-method, doh-header
     \\  -p, --port <n>                        Override server port
     \\  -t, --type <type>                     Query type, default A; repeatable or comma-separated
     \\                                        With --file, supplies types for untyped lines
@@ -130,6 +147,7 @@ const query_help =
     \\  -P, --protocol <udp|tcp|dot|doh|doq>  Select DNS transport
     \\  --udp, --tcp, --dot, --doh, --doq     Transport shortcuts
     \\  --tcp-fallback, --no-tcp-fallback     UDP truncation fallback; UDP only
+    \\  Note: @server URI schemes select transport automatically: udp/tcp://, tls:// (DoT), https:// (DoH), quic:// (DoQ).
     \\
     \\Network:
     \\  -4, --ipv4                            Force IPv4
@@ -196,6 +214,7 @@ const diff_help =
     \\
     \\Comparison:
     \\  @server, --server <server>            DNS server; repeatable (at least 2 required)
+    \\                                        Supports URI schemes and #<opt>[=<val>][&...] overrides
     \\  --compare <section>                   answer, authority, additional, flags, ttl, or all
     \\                                        all covers the first four (excluding ttl);
     \\                                        repeatable or comma-separated; default answer
@@ -293,6 +312,7 @@ const verify_help =
     \\  -4/--ipv4, -6/--ipv6, --bind, --proxy/--no-proxy, -T/--timeout <ms|duration>, --retries
     \\  --tls-server-name, --tls-ca-file, --insecure, --doh-*, --http*
     \\  --bufsize, --ecs, --cookie, --nsid, --padding, --edns-option
+    \\  Note: @server accepts URI schemes (udp/tcp/tls/https/quic://) and #opts overrides.
     \\  Note: --iterative supports UDP/TCP only and excludes @server/--server, --port, TLS, and DoH.
     \\  Run qiz -h for transport, TLS, DoH, and EDNS argument details.
     \\
@@ -414,6 +434,7 @@ const bench_help =
     \\  --doh-path, --doh-method, --doh-header, --http-version, --http1/--http2/--http3
     \\  --rd/--cd/--ad, --dnssec/--no-dnssec, --edns, --bufsize, --edns-option
     \\  --ecs, --cookie, --nsid, --padding
+    \\  Note: @server accepts URI schemes (udp/tcp/tls/https/quic://) and #opts overrides.
     \\  Note: DoH defaults to HTTP/1.1; pass --http2 or --http3 explicitly.
     \\  Run qiz -h for target, transport, DNS, and EDNS argument details.
     \\
