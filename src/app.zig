@@ -87,7 +87,7 @@ pub fn runWithEnv(
         };
     };
 
-    if (opts.command == .query or opts.command == .bench or (opts.command == .verify and !opts.verify_iterative)) try resolver.fillDefaultServer(io, allocator, &opts);
+    if (opts.command == .query or opts.command == .bench) try resolver.fillDefaultServer(io, allocator, &opts);
     if (opts.command == .query and opts.search and !opts.reverse) try resolver.fillSearchConfig(io, allocator, &opts);
 
     switch (opts.command) {
@@ -152,6 +152,7 @@ pub fn runWithEnv(
                 error.TrustAnchorLimitExceeded,
                 error.MissingTrustAnchors,
                 error.InvalidVerifyTime,
+                error.PaddingTooLarge,
                 error.InvalidDnsName,
                 error.InvalidIdnName,
                 error.UnsupportedFeature,

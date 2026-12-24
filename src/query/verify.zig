@@ -6,6 +6,7 @@ const Options = @import("../options.zig").Options;
 const request = @import("request.zig");
 const execute = @import("execute.zig");
 const iterative = @import("iterative.zig");
+const resolver_config = @import("resolver_config.zig");
 const random = @import("../platform/compat/random.zig");
 const types = @import("../dnssec_types.zig");
 const canonical = @import("../dnssec/canonical.zig");
@@ -83,35 +84,6 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options) !type
     else
         query_time;
 
-    var result: types.VerifyResult = .{
-        .mode = if (opts.verify_iterative) .iterative else .recursive,
-        .query_type = opts.qtype,
-        .query_class = opts.qclass,
-        .protocol = opts.protocol,
-        .http_version = opts.http_version,
-        .query_time = query_time,
-        .verification_time = verification_time,
-        .verify_time_overridden = opts.verify_time != null,
-    };
-    errdefer result.deinit(allocator);
-
-    result.query_name = try canonical.formatFqdnAlloc(allocator, target_wire.slice());
-
-    var iter_resolver: ?iterative.IterativeResolver = if (opts.verify_iterative)
-        try iterative.IterativeResolver.init(allocator, opts)
-    else
-        null;
-    defer if (iter_resolver) |*ir| ir.deinit();
-
-    if (opts.verify_iterative) {
-        const first_root = iter_resolver.?.zones.items[0].servers.items[0];
-        result.server_host = try allocator.dupe(u8, first_root.host);
-        result.server_port = first_root.port;
-    } else if (opts.servers.items.len != 0) {
-        result.server_host = try allocator.dupe(u8, opts.servers.items[0].host);
-        result.server_port = opts.servers.items[0].port;
-    }
-
     // Prepare session-scoped 8-byte client cookie if `--cookie` was requested without an explicit value.
     var cookie_hex_buf: [16]u8 = undefined;
     var session_cookie: ?[]const u8 = opts.cookie;
@@ -128,14 +100,72 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options) !type
         }
     }
 
+    // Pre-validate initial request packet size (e.g. --padding vs --bufsize) before probing system resolvers.
+    if (opts.padding != null) {
+        var check_opts = opts.*;
+        check_opts.name = ascii_target.text;
+        check_opts.owned_name = false;
+        check_opts.edns = true;
+        check_opts.dnssec_ok = true;
+        check_opts.cd = !opts.verify_iterative;
+        check_opts.rd = !opts.verify_iterative;
+        check_opts.ad = false;
+        check_opts.cookie = session_cookie;
+        const probe_pkt = try request.build(allocator, &check_opts);
+        allocator.free(probe_pkt);
+    }
+
+    // Fill default system resolvers only after all configuration/anchor/time checks pass.
+    var local_opts = opts.*;
+    var filled_default_servers = false;
+    if (!opts.verify_iterative and opts.servers.items.len == 0) {
+        local_opts.servers = .empty;
+        filled_default_servers = true;
+        errdefer iterative.freeLocalServers(allocator, &local_opts);
+        try resolver_config.fillDefaultServer(io, allocator, &local_opts);
+    }
+    defer if (filled_default_servers) iterative.freeLocalServers(allocator, &local_opts);
+    const effective_opts: *const Options = if (filled_default_servers) &local_opts else opts;
+
+    var result: types.VerifyResult = .{
+        .mode = if (effective_opts.verify_iterative) .iterative else .recursive,
+        .query_type = effective_opts.qtype,
+        .query_class = effective_opts.qclass,
+        .protocol = effective_opts.protocol,
+        .http_version = effective_opts.http_version,
+        .http_version_known = (effective_opts.protocol != .doh) or effective_opts.http_version_set,
+        .query_time = query_time,
+        .verification_time = verification_time,
+        .verify_time_overridden = effective_opts.verify_time != null,
+    };
+    errdefer result.deinit(allocator);
+
+    result.query_name = try canonical.formatFqdnAlloc(allocator, target_wire.slice());
+
+    var iter_resolver: ?iterative.IterativeResolver = if (effective_opts.verify_iterative)
+        try iterative.IterativeResolver.init(allocator, effective_opts)
+    else
+        null;
+    defer if (iter_resolver) |*ir| ir.deinit();
+
+    if (effective_opts.verify_iterative) {
+        const first_root = iter_resolver.?.zones.items[0].servers.items[0];
+        result.server_host = try allocator.dupe(u8, first_root.host);
+        result.server_port = first_root.port;
+    } else if (effective_opts.servers.items.len != 0) {
+        result.server_host = try allocator.dupe(u8, effective_opts.servers.items[0].host);
+        result.server_port = effective_opts.servers.items[0].port;
+    }
+
     const started = std.Io.Clock.Timestamp.now(io, .awake);
-    const total_budget_ms: u64 = @min(@as(u64, 120_000), @max(@as(u64, 30_000), @as(u64, opts.timeout_ms) * 6));
+    const max_budget_ms: u64 = @max(@as(u64, 120_000), @as(u64, effective_opts.timeout_ms));
+    const total_budget_ms: u64 = @min(max_budget_ms, std.math.mul(u64, effective_opts.timeout_ms, 6) catch max_budget_ms);
     const deadline = started.addDuration(.{ .raw = .fromMilliseconds(@intCast(total_budget_ms)), .clock = .awake });
-    var remaining_requests: u32 = opts.max_queries;
+    var remaining_requests: u32 = effective_opts.max_queries;
 
     var fetch_ctx = FetchContext{
         .io = io,
-        .opts = opts,
+        .opts = effective_opts,
         .session_cookie = session_cookie,
         .budget = .{
             .io = io,
@@ -208,19 +238,23 @@ const FetchContext = struct {
 
         const packet = request.build(allocator, &sub_opts) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
-            else => return .{ .err = .network_error },
+            else => {
+                if (err == error.PaddingTooLarge) {
+                    try self.result.setErrorDetail(allocator, "EDNS padding exceeds packet size limit (--bufsize)");
+                }
+                const srv = if (self.opts.servers.items.len != 0)
+                    self.opts.servers.items[self.sticky_server_index orelse 0].host
+                else
+                    "unknown";
+                try self.logFailure(allocator, queryStage(purpose), qname_fqdn, qtype, srv, 0, @errorName(err));
+                return .{ .err = .network_error };
+            },
         };
         defer allocator.free(packet);
 
         const q_started = std.Io.Clock.Timestamp.now(self.io, .awake);
-        var exec_res = self.executeSticky(allocator, &sub_opts, packet) catch |err| {
+        var exec_res = self.executeSticky(allocator, &sub_opts, packet, queryStage(purpose), qname_fqdn, qtype) catch |err| {
             if (err == error.OutOfMemory) return error.OutOfMemory;
-            const q_elapsed: u64 = @intCast(@max(0, q_started.durationTo(std.Io.Clock.Timestamp.now(self.io, .awake)).raw.toMilliseconds()));
-            const srv = if (self.opts.servers.items.len != 0)
-                self.opts.servers.items[self.sticky_server_index orelse 0].host
-            else
-                "unknown";
-            try self.logFailure(allocator, queryStage(purpose), qname_fqdn, qtype, srv, q_elapsed, @errorName(err));
             return .{ .err = mapExecError(err) };
         };
         errdefer exec_res.deinit(allocator);
@@ -238,6 +272,7 @@ const FetchContext = struct {
             self.result.server_port = srv.port;
             self.result.protocol = exec_res.protocol;
             self.result.http_version = exec_res.http_version;
+            self.result.http_version_known = true;
             if (exec_res.resolved_ip) |ip| {
                 if (self.result.resolved_ip) |old| allocator.free(old);
                 self.result.resolved_ip = try allocator.dupe(u8, ip);
@@ -304,6 +339,11 @@ const FetchContext = struct {
             logIterativeQuery,
         ) catch |err| {
             if (err == error.OutOfMemory) return error.OutOfMemory;
+            if (err == error.PaddingTooLarge) {
+                try self.result.setErrorDetail(allocator, "EDNS padding exceeds packet size limit (--bufsize)");
+                const srv = if (self.result.server_host.len != 0) self.result.server_host else "unknown";
+                try self.logFailure(allocator, queryStage(purpose), qname_fqdn, qtype, srv, 0, @errorName(err));
+            }
             return .{ .err = mapExecError(err) };
         };
         errdefer out.deinit(allocator);
@@ -365,30 +405,60 @@ const FetchContext = struct {
         });
     }
 
-    fn executeSticky(self: *FetchContext, allocator: std.mem.Allocator, sub_opts: *const Options, packet: []const u8) !execute.Result {
-        if (self.sticky_server_index) |idx| {
-            return execute.queryServerWithBudget(self.io, allocator, sub_opts, packet, idx, &self.budget) catch |err| {
-                if (err == error.QueryLimitExceeded or err == error.DeadlineExceeded or err == error.OutOfMemory or err == error.Canceled) {
-                    return err;
+    fn executeSticky(
+        self: *FetchContext,
+        allocator: std.mem.Allocator,
+        sub_opts: *const Options,
+        packet: []const u8,
+        stage: types.QueryStage,
+        qname: []const u8,
+        qtype: u16,
+    ) !execute.Result {
+        if (sub_opts.servers.items.len == 0) return error.MissingServer;
+
+        const start_idx = self.sticky_server_index orelse 0;
+        const first_started = std.Io.Clock.Timestamp.now(self.io, .awake);
+        const first_err = blk: {
+            return execute.queryServerWithBudget(self.io, allocator, sub_opts, packet, start_idx, &self.budget) catch |err| {
+                const elapsed: u64 = @intCast(@max(0, first_started.durationTo(std.Io.Clock.Timestamp.now(self.io, .awake)).raw.toMilliseconds()));
+                if (err != error.OutOfMemory) {
+                    try self.logFailure(allocator, stage, qname, qtype, sub_opts.servers.items[start_idx].host, elapsed, @errorName(err));
                 }
-                // Fall back to other configured servers only if the sticky server failed.
-                if (sub_opts.servers.items.len > 1) {
-                    for (sub_opts.servers.items, 0..) |_, other| {
-                        if (other == idx) continue;
-                        if (execute.queryServerWithBudget(self.io, allocator, sub_opts, packet, other, &self.budget)) |res| {
-                            self.sticky_server_index = other;
-                            return res;
-                        } else |other_err| {
-                            if (other_err == error.QueryLimitExceeded or other_err == error.DeadlineExceeded or other_err == error.OutOfMemory or other_err == error.Canceled) {
-                                return other_err;
-                            }
-                        }
-                    }
-                }
-                return err;
+                if (isNonFallbackError(err)) return err;
+                break :blk err;
             };
+        };
+
+        var last_err: anyerror = first_err;
+        if (sub_opts.servers.items.len > 1) {
+            for (sub_opts.servers.items, 0..) |srv, other| {
+                if (other == start_idx) continue;
+                const attempt_started = std.Io.Clock.Timestamp.now(self.io, .awake);
+                if (execute.queryServerWithBudget(self.io, allocator, sub_opts, packet, other, &self.budget)) |res| {
+                    self.sticky_server_index = other;
+                    return res;
+                } else |other_err| {
+                    const elapsed: u64 = @intCast(@max(0, attempt_started.durationTo(std.Io.Clock.Timestamp.now(self.io, .awake)).raw.toMilliseconds()));
+                    if (other_err != error.OutOfMemory) {
+                        try self.logFailure(allocator, stage, qname, qtype, srv.host, elapsed, @errorName(other_err));
+                    }
+                    if (isNonFallbackError(other_err)) return other_err;
+                    last_err = other_err;
+                }
+            }
         }
-        return execute.queryWithBudget(self.io, allocator, sub_opts, packet, &self.budget);
+        return last_err;
+    }
+
+    fn isNonFallbackError(err: anyerror) bool {
+        return switch (err) {
+            error.QueryLimitExceeded,
+            error.DeadlineExceeded,
+            error.OutOfMemory,
+            error.Canceled,
+            => true,
+            else => false,
+        };
     }
 
     fn logFailure(

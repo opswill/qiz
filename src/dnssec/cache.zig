@@ -43,14 +43,19 @@ pub const ZoneState = struct {
 
 pub const SessionCache = struct {
     packets: std.ArrayList(CachedPacket) = .empty,
-    zones: std.ArrayList(ZoneState) = .empty,
+    /// Heap-allocated zone entries so pointers returned by `putZone`/`findZone`
+    /// remain stable across subsequent insertions and list growth.
+    zones: std.ArrayList(*ZoneState) = .empty,
     total_bytes: usize = 0,
     total_records: usize = 0,
 
     pub fn deinit(self: *SessionCache, allocator: std.mem.Allocator) void {
         for (self.packets.items) |*p| p.deinit(allocator);
         self.packets.deinit(allocator);
-        for (self.zones.items) |*z| z.deinit(allocator);
+        for (self.zones.items) |z| {
+            z.deinit(allocator);
+            allocator.destroy(z);
+        }
         self.zones.deinit(allocator);
         self.* = .{};
     }
@@ -101,7 +106,7 @@ pub const SessionCache = struct {
     }
 
     pub fn findZone(self: *const SessionCache, zone_wire: []const u8) ?*const ZoneState {
-        for (self.zones.items) |*z| {
+        for (self.zones.items) |z| {
             if (canonical.eqlWireName(z.zone.slice(), zone_wire)) return z;
         }
         return null;
@@ -113,11 +118,15 @@ pub const SessionCache = struct {
             owned.deinit(allocator);
             return existing;
         }
-        errdefer {
-            var owned = state;
-            owned.deinit(allocator);
-        }
-        try self.zones.append(allocator, state);
-        return &self.zones.items[self.zones.items.len - 1];
+        var owned = state;
+        errdefer owned.deinit(allocator);
+        const node = try allocator.create(ZoneState);
+        errdefer allocator.destroy(node);
+        node.* = owned;
+        // Ownership transferred into `node`; prevent double-free if `append` fails.
+        owned = .{ .zone = canonical.WireName.root, .status = .@"error" };
+        errdefer node.deinit(allocator);
+        try self.zones.append(allocator, node);
+        return node;
     }
 };

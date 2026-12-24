@@ -3,6 +3,7 @@ const std = @import("std");
 const Options = @import("../options.zig").Options;
 const types = @import("../dnssec_types.zig");
 const dns_text = @import("dns_text.zig");
+const json_output = @import("json.zig");
 const rr_text = @import("rr_text.zig");
 const style_mod = @import("style.zig");
 const Style = style_mod.Style;
@@ -53,7 +54,7 @@ fn printHuman(
         try w.writeAll("unknown");
     }
     try w.writeByte(' ');
-    try s.write(w, .info, dns_text.protocolLabel(result.http_version, result.protocol));
+    try s.write(w, .info, verifyProtocolLabel(result));
     try s.print(w, .muted, ", {d} ms", .{result.elapsed_ms});
     try w.writeAll("\n\n");
 
@@ -332,7 +333,7 @@ fn printVerboseDetails(w: *std.Io.Writer, opts: *const Options, s: Style, result
     try s.headingLine(w, "Transport");
     try s.write(w, .label, "Protocol:");
     try w.writeByte(' ');
-    try s.write(w, .info, dns_text.protocolLabel(result.http_version, result.protocol));
+    try s.write(w, .info, verifyProtocolLabel(result));
     try w.writeByte('\n');
     try s.write(w, .label, "Server:");
     try w.writeByte(' ');
@@ -342,6 +343,13 @@ fn printVerboseDetails(w: *std.Io.Writer, opts: *const Options, s: Style, result
         try w.writeAll("unknown");
     }
     try w.writeByte('\n');
+    if (opts.proxy) |proxy| {
+        try s.write(w, .label, "Proxy:");
+        try w.writeAll(" socks5://");
+        try dns_text.writeHostPort(w, proxy.host, proxy.port);
+        if (proxy.username != null) try s.write(w, .muted, " (auth)");
+        try w.writeByte('\n');
+    }
     if (result.resolved_ip) |ip| try s.labelFmt(w, "Resolved IP:", " {s}\n", .{ip});
     if (result.protocol == .dot or result.protocol == .doh or result.protocol == .doq) {
         const sni_label = dns_text.effectiveTlsSni(opts, result.server_host) orelse "none (IP target)";
@@ -388,6 +396,10 @@ fn printJson(
     try w.writeAll(",\"server\":{\"address\":");
     try dns_text.writeJsonString(w, result.server_host);
     try w.print(",\"port\":{d},\"protocol\":\"{s}\"", .{ result.server_port, @tagName(result.protocol) });
+    if (result.resolved_ip) |ip| {
+        try w.writeAll(",\"resolved_ip\":");
+        try dns_text.writeJsonString(w, ip);
+    }
     if (opts.proxy) |proxy| {
         try w.writeAll(",\"proxy\":{\"scheme\":\"socks5\",\"address\":");
         try dns_text.writeJsonString(w, proxy.host);
@@ -405,7 +417,11 @@ fn printJson(
     if (result.protocol == .doh) {
         const doh_path = if (opts.servers.items.len != 0) opts.servers.items[0].doh_path else opts.doh_path;
         try w.writeAll(",\"http\":{\"version\":");
-        try dns_text.writeJsonString(w, dns_text.httpVersionName(result.http_version));
+        if (result.http_version_known) {
+            try dns_text.writeJsonString(w, dns_text.httpVersionName(result.http_version));
+        } else {
+            try w.writeAll("null");
+        }
         try w.writeAll(",\"method\":");
         try dns_text.writeJsonString(w, @tagName(opts.doh_method));
         try w.writeAll(",\"path\":");
@@ -560,9 +576,15 @@ fn printJson(
             try w.writeByte('}');
         }
         try w.writeByte(']');
+        try json_output.printDiagnostics(w, &result.diagnostics);
     }
 
     try w.writeAll("}\n");
+}
+
+fn verifyProtocolLabel(result: *const types.VerifyResult) []const u8 {
+    if (result.protocol == .doh and !result.http_version_known) return "DoH";
+    return dns_text.protocolLabel(result.http_version, result.protocol);
 }
 
 fn formatAnswerValue(allocator: std.mem.Allocator, opts: *const Options, rtype: u16, rdata: []const u8) ![]u8 {

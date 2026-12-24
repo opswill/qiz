@@ -263,6 +263,7 @@ pub const VerifyResult = struct {
     server_port: u16 = 53,
     protocol: Protocol = .udp,
     http_version: HttpVersion = .http1,
+    http_version_known: bool = true,
     resolved_ip: ?[]u8 = null,
     diagnostics: diag_types.QueryDiagnostics = .{},
     response_rcode: ?u16 = null,

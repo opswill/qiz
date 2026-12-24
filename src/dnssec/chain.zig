@@ -224,7 +224,10 @@ pub const ChainResolver = struct {
         };
         defer self.allocator.free(pkt);
 
-        var resp = packet_mod.ParsedResponse.parse(self.allocator, pkt) catch {
+        var resp = packet_mod.ParsedResponse.parse(self.allocator, pkt) catch |err| {
+            if (err == error.TruncatedDnsResponse) {
+                try self.result.setErrorDetail(self.allocator, "truncated DNS response (TC=1); enable TCP fallback or use --tcp");
+            }
             return .{ .terminal = .{ .status = .@"error", .reason = .upstream_error } };
         };
         defer resp.deinit(self.allocator);
@@ -313,6 +316,7 @@ pub const ChainResolver = struct {
         // is an alias inside `parent`, not a zone cut (CNAME cannot coexist with NS/DS).
         var cname_rdatas = try resp.collectRrset(self.allocator, .answer, child.slice(), 5);
         defer cname_rdatas.deinit(self.allocator);
+        var cname_sig_failure: ?rrsig_mod.VerifyFailure = null;
         if (cname_rdatas.items.len != 0) {
             var cname_sigs = try resp.collectRrsigs(self.allocator, .answer, child.slice(), 5);
             defer cname_sigs.deinit(self.allocator);
@@ -342,6 +346,7 @@ pub const ChainResolver = struct {
                     if (f == .signature_limit_exceeded) {
                         return .{ .terminal = .{ .status = .@"error", .reason = .signature_limit_exceeded } };
                     }
+                    cname_sig_failure = f;
                 },
             }
         }
@@ -364,6 +369,11 @@ pub const ChainResolver = struct {
         if (denial.nsecs.items.len == 0 and denial.nsec3s.items.len == 0) {
             const rsn: types.Reason = if (denial.first_sig_failure) |f|
                 mapVerifyFailure(f)
+            else if (cname_sig_failure) |f|
+                if (f == .rrsig_missing and resp.looksStrippedDnssec())
+                    .upstream_stripped_dnssec
+                else
+                    mapVerifyFailure(f)
             else if (resp.looksStrippedDnssec())
                 .upstream_stripped_dnssec
             else
@@ -429,7 +439,10 @@ pub const ChainResolver = struct {
         };
         defer self.allocator.free(pkt);
 
-        var resp = packet_mod.ParsedResponse.parse(self.allocator, pkt) catch {
+        var resp = packet_mod.ParsedResponse.parse(self.allocator, pkt) catch |err| {
+            if (err == error.TruncatedDnsResponse) {
+                try self.result.setErrorDetail(self.allocator, "truncated DNS response (TC=1); enable TCP fallback or use --tcp");
+            }
             return .{ .status = .@"error", .reason = .upstream_error };
         };
         defer resp.deinit(self.allocator);

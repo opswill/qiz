@@ -1,7 +1,24 @@
 // Resolver configuration loading from CLI options and platform defaults.
 const std = @import("std");
-const Options = @import("../options.zig").Options;
+const dns = @import("../dns/wire.zig");
+const options_mod = @import("../options.zig");
 const compat_resolver = @import("../platform/compat/resolver.zig");
+
+const AddressFamily = options_mod.AddressFamily;
+const Options = options_mod.Options;
+
+/// Returns the effective IP address family for direct connections, inferring IPv4/IPv6
+/// from a literal `--bind` address when `-4`/`-6` was omitted and no proxy is configured.
+pub fn effectiveAddressFamily(opts: *const Options) AddressFamily {
+    if (opts.address_family != .any) return opts.address_family;
+    if (opts.proxy != null) return .any;
+    const bind_addr = opts.bind_addr orelse return .any;
+    const parsed = dns.ip_literal.parse(bind_addr) catch return .any;
+    return switch (parsed) {
+        .ip4 => .ipv4,
+        .ip6 => .ipv6,
+    };
+}
 
 pub fn fillDefaultServer(io: std.Io, allocator: std.mem.Allocator, opts: *Options) !void {
     // For non-UDP/TCP protocols, nameservers come from explicit @server only.
@@ -9,7 +26,7 @@ pub fn fillDefaultServer(io: std.Io, allocator: std.mem.Allocator, opts: *Option
     if (opts.servers.items.len != 0) return;
 
     const port = opts.port_override orelse 53;
-    var system_servers = try compat_resolver.systemDnsServers(io, allocator, switch (opts.address_family) {
+    var system_servers = try compat_resolver.systemDnsServers(io, allocator, switch (effectiveAddressFamily(opts)) {
         .any => .any,
         .ipv4 => .ipv4,
         .ipv6 => .ipv6,

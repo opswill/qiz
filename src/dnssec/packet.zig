@@ -41,7 +41,8 @@ pub const ParsedResponse = struct {
     /// Parses a complete DNS wire response packet losslessly into canonicalized records.
     pub fn parse(allocator: std.mem.Allocator, packet: []const u8) !ParsedResponse {
         const header = try dns.parseHeader(packet);
-        if (header.qr != 1 or header.tc == 1) return error.InvalidDnsResponse;
+        if (header.qr != 1) return error.InvalidDnsResponse;
+        if (header.tc == 1) return error.TruncatedDnsResponse;
 
         var pos: usize = 12;
         try dns.skipQuestions(packet, &pos, header.qdcount);
@@ -93,18 +94,23 @@ pub const ParsedResponse = struct {
         return true;
     }
 
-    /// Finds the RRSIG signer zone (if any) covering `(owner, rtype)` in `sec`.
+    /// Finds the deepest RRSIG signer zone (if any) covering `(owner, rtype)` in `sec`.
     pub fn findSignerFor(self: *const ParsedResponse, sec: Section, owner: []const u8, rtype: u16) ?canonical.WireName {
+        var best: ?canonical.WireName = null;
+        var best_labels: u8 = 0;
         for (self.sectionSlice(sec)) |*rr| {
             if (rr.rtype != 46 or rr.class != 1) continue;
             if (!canonical.eqlWireName(rr.owner.slice(), owner)) continue;
             const sig = records.Rrsig.parseUncompressed(rr.canonical_rdata) catch continue;
             if (sig.type_covered != rtype) continue;
-            if (canonical.isSubdomainOf(owner, sig.signer_name.slice())) {
-                return sig.signer_name;
+            if (!canonical.isSubdomainOf(owner, sig.signer_name.slice())) continue;
+            const lcount = canonical.labelCount(sig.signer_name.slice());
+            if (best == null or lcount > best_labels) {
+                best = sig.signer_name;
+                best_labels = lcount;
             }
         }
-        return null;
+        return best;
     }
 
     /// Finds the deepest RRSIG signer zone among Authority NSEC/NSEC3/SOA records that is an ancestor of `target`.
