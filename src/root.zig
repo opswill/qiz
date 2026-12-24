@@ -33,3 +33,7 @@ pub const dns = @import("dns/wire.zig");
 pub const dnssec = @import("dnssec/mod.zig");
 pub const dnssec_types = @import("dnssec_types.zig");
 pub const platform = @import("platform/compat/mod.zig");
+
+comptime {
+    _ = platform.win_rwlock;
+}
