@@ -37,6 +37,15 @@ pub fn seedValue(opts: *const Options) u64 {
     return std.mem.readInt(u64, &bytes, .big);
 }
 
+/// Derives an independent 64-bit sub-seed via SplitMix64 mixing so shuffle,
+/// warmup, measured phases, and parallel workers never replay identical streams.
+pub fn mixSeed(seed: u64, stream: u64) u64 {
+    var z = seed +% (stream +% 1) *% 0x9e3779b97f4a7c15;
+    z = (z ^ (z >> 30)) *% 0xbf58476d1ce4e5b9;
+    z = (z ^ (z >> 27)) *% 0x94d049bb133111eb;
+    return z ^ (z >> 31);
+}
+
 pub fn shuffleQueries(rng: *std.Random, items: []QueryLine) void {
     var i = items.len;
     while (i > 1) {

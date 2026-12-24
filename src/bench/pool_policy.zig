@@ -9,7 +9,15 @@ pub const H2_MULTIPLEX_STREAMS_PER_CONN: u32 = 16;
 
 pub fn connectionCount(opts: *const Options, active_server_count: usize) u32 {
     if (opts.protocol == .udp) return udpConnectionCount(opts);
-    if (opts.bench_connections) |connections| return connections;
+    if (opts.bench_connections) |connections| {
+        const is_mux = switch (opts.protocol) {
+            .udp => unreachable,
+            .doh => (opts.http_version == .http3 and quicMultiplexingEligible(opts, active_server_count)) or h2MultiplexingEligible(opts),
+            .doq => quicMultiplexingEligible(opts, active_server_count),
+            .tcp, .dot => tcpMultiplexingEligible(opts),
+        };
+        return if (is_mux) @min(connections, opts.bench_concurrency) else connections;
+    }
     return switch (opts.protocol) {
         .udp => unreachable,
         .doh => if (opts.http_version == .http3 and quicMultiplexingEligible(opts, active_server_count))
@@ -27,6 +35,16 @@ pub fn connectionCount(opts: *const Options, active_server_count: usize) u32 {
         else
             opts.bench_concurrency,
     };
+}
+
+/// Distributes `concurrency` evenly across `conn_count` connections so the sum of per-connection
+/// windows never exceeds `concurrency`, capped per connection at `max_window`.
+pub fn windowForIndex(concurrency: usize, conn_count: usize, conn_index: usize, max_window: usize) usize {
+    if (conn_count == 0 or max_window == 0) return 0;
+    const base = concurrency / conn_count;
+    const extra = concurrency % conn_count;
+    const raw = base + @intFromBool(conn_index < extra);
+    return @max(1, @min(raw, max_window));
 }
 
 fn udpConnectionCount(opts: *const Options) u32 {

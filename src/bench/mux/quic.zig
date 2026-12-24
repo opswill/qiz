@@ -57,12 +57,9 @@ pub fn run(
     jsonl: ?*std.Io.Writer,
     progress: ?*bench_progress.Progress,
 ) !std.Io.Clock.Timestamp {
-    const worker_count = @min(transport.connection_count, @as(usize, @intCast(opts.bench_concurrency)));
-    const batch_size: usize = @intCast(@max(1, (@as(u64, opts.bench_concurrency) + worker_count - 1) / worker_count));
+    const concurrency: usize = @intCast(opts.bench_concurrency);
+    const worker_count = @min(transport.connection_count, concurrency);
     const duration_ms = bench_schedule.durationMs(opts, stats == null);
-    const max_chunk: usize = if (duration_ms != null) @max(batch_size, @as(usize, 256)) else @max(batch_size, @as(usize, 4096));
-    const chunk_size = @min(batch_size * 4, max_chunk);
-    const window_size: ?usize = batch_size;
     const total_tokens: ?u64 = if (duration_ms == null) bench_schedule.queryCount(opts, stats == null) else null;
     if (total_tokens) |t| if (t == 0) return std.Io.Clock.Timestamp.now(io, .awake);
 
@@ -89,6 +86,9 @@ pub fn run(
     errdefer for (threads[0..spawned]) |thread| thread.join();
     errdefer gate.abort(io);
     for (0..worker_count) |worker_index| {
+        const worker_window = pool_policy.windowForIndex(concurrency, worker_count, worker_index, std.math.maxInt(usize));
+        const max_chunk: usize = if (duration_ms != null) @max(worker_window, @as(usize, 64)) else @max(worker_window, @as(usize, 256));
+        const chunk_size = if (duration_ms != null) @min(worker_window * 2, max_chunk) else @min(worker_window * 4, max_chunk);
         contexts[worker_index] = .{
             .io = io,
             .transport = transport,
@@ -100,7 +100,7 @@ pub fn run(
             .total_tokens = total_tokens,
             .duration_ns = if (duration_ms) |ms| ms * std.time.ns_per_ms else null,
             .chunk_size = chunk_size,
-            .window_size = window_size,
+            .window_size = worker_window,
             .worker_index = worker_index,
             .stats = if (stats != null) &worker_stats[worker_index] else null,
             .jsonl = jsonl,

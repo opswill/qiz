@@ -6,6 +6,8 @@ const HttpVersion = @import("../options.zig").HttpVersion;
 const Protocol = @import("../options.zig").Protocol;
 const dns = @import("../dns/wire.zig");
 const style_mod = @import("../output/style.zig");
+const pool_policy = @import("pool_policy.zig");
+const bench_schedule = @import("schedule.zig");
 const LatencyDistribution = @import("latency_distribution.zig").LatencyDistribution;
 const Style = style_mod.Style;
 
@@ -158,7 +160,7 @@ pub fn writeJson(w: *std.Io.Writer, stats: *const Stats, elapsed_ns: u128) !void
     const total = stats.success + stats.failed;
     // Split across two format calls to stay under the 32-argument limit.
     try w.print(
-        "\"total\":{d},\"success\":{d},\"failed\":{d},\"timeout\":{d},\"network\":{d},\"id_mismatch\":{d},\"rcode_error\":{d},\"badvers\":{d},\"badcookie\":{d},\"negative\":{d},\"validation\":{d},\"retry_count\":{d},\"retry_success\":{d},\"min_ms\":{d:.3},\"avg_ms\":{d:.3},\"percentiles_approximate\":true,\"p50_ms\":{d:.3},\"p90_ms\":{d:.3},\"p95_ms\":{d:.3},\"p99_ms\":{d:.3},\"max_ms\":{d:.3},\"qps\":{d},\"attempt_qps\":{d},\"response_min_bytes\":{d},\"response_avg_bytes\":{d},\"response_max_bytes\":{d},",
+        "\"total\":{d},\"success\":{d},\"failed\":{d},\"timeout\":{d},\"network\":{d},\"id_mismatch\":{d},\"rcode_error\":{d},\"badvers\":{d},\"badcookie\":{d},\"negative\":{d},\"validation\":{d},\"retry_count\":{d},\"retry_success\":{d},\"elapsed_ms\":{d:.3},\"min_ms\":{d:.3},\"avg_ms\":{d:.3},\"percentiles_approximate\":true,\"p50_ms\":{d:.3},\"p90_ms\":{d:.3},\"p95_ms\":{d:.3},\"p99_ms\":{d:.3},\"max_ms\":{d:.3},\"qps\":{d},\"attempt_qps\":{d},\"response_min_bytes\":{d},\"response_avg_bytes\":{d},\"response_max_bytes\":{d},",
         .{
             total,
             stats.success,
@@ -173,6 +175,7 @@ pub fn writeJson(w: *std.Io.Writer, stats: *const Stats, elapsed_ns: u128) !void
             stats.validation_failed,
             stats.retry_count,
             stats.retry_success,
+            nsToMs(elapsed_ns),
             statsMinMs(stats),
             statsAvgMs(stats),
             nsToMs(stats.percentileNs(50)),
@@ -229,16 +232,22 @@ pub fn writeHumanWithStatus(w: *std.Io.Writer, opts: *const Options, stats: *con
     }
     try s.write(w, .label, "Query:       ");
     try s.write(w, .primary, opts.name orelse "(file)");
-    try w.writeByte(' ');
     if (opts.bench_types.items.len > 1) {
+        try w.writeByte(' ');
         for (opts.bench_types.items, 0..) |qtype, idx| {
             if (idx != 0) try w.writeByte(',');
             try s.write(w, .rr_type, typeName(qtype, &type_buf));
         }
         try w.writeByte('\n');
+    } else if (opts.bench_types.items.len == 1) {
+        try w.writeByte(' ');
+        try s.write(w, .rr_type, typeName(opts.bench_types.items[0], &type_buf));
+        try w.writeByte('\n');
+    } else if (opts.query_file != null) {
+        try w.writeByte('\n');
     } else {
-        const display_type = if (opts.bench_types.items.len == 1) opts.bench_types.items[0] else opts.qtype;
-        try s.write(w, .rr_type, typeName(display_type, &type_buf));
+        try w.writeByte(' ');
+        try s.write(w, .rr_type, typeName(opts.qtype, &type_buf));
         try w.writeByte('\n');
     }
     try s.write(w, .label, "Concurrency: ");
@@ -328,9 +337,10 @@ fn writeBenchConfig(w: *std.Io.Writer, s: Style, opts: *const Options) !void {
         try writeDurationMs(w, ms);
         try w.writeByte('\n');
     }
-    if (opts.bench_connections) |connections| {
+    if (opts.bench_connections != null) {
+        const effective_connections = pool_policy.connectionCount(opts, bench_schedule.activeServerCount(opts));
         try s.write(w, .label, "Connections: ");
-        try w.print("{d}\n", .{connections});
+        try w.print("{d}\n", .{effective_connections});
     }
     if (opts.bench_rate) |rate| {
         try s.write(w, .label, "Rate:        ");
@@ -345,7 +355,11 @@ fn writeBenchConfig(w: *std.Io.Writer, s: Style, opts: *const Options) !void {
     }
     if (opts.bench_random_label_len != 0) {
         try s.write(w, .label, "Random:      ");
-        try w.print("left-label {d}\n", .{opts.bench_random_label_len});
+        try w.print("left-label {d}", .{opts.bench_random_label_len});
+        if (opts.query_file == null) {
+            if (opts.bench_seed) |seed| try w.print(", seed {d}", .{seed});
+        }
+        try w.writeByte('\n');
     }
     if (hasFailCondition(opts)) {
         try s.write(w, .label, "Fail on:     ");

@@ -7,6 +7,7 @@ const random = @import("../../platform/compat/random.zig");
 const compat_signal = @import("../../platform/compat/signal.zig");
 const compat_atomic = @import("../../platform/compat/atomic.zig");
 const bench_stats = @import("../stats.zig");
+const pool_policy = @import("../pool_policy.zig");
 const bench_transport = @import("../transport_pool.zig");
 const mux_worker = @import("../mux_worker.zig");
 const start_gate = @import("../start_gate.zig");
@@ -127,6 +128,8 @@ const Worker = struct {
         start_gate: *start_gate.StartGate,
         shared: *Shared,
         refs: []const bench_transport.UdpSocketRef,
+        ref_offset: usize,
+        total_refs: usize,
         template: []const u8,
         window: usize,
         duration_ms: ?u64,
@@ -134,8 +137,9 @@ const Worker = struct {
     };
 
     pub fn init(self: *Worker, allocator: std.mem.Allocator, args: InitArgs) !void {
-        const table_size = std.math.ceilPowerOfTwoAssert(usize, args.window);
-        const id_epoch = random.u16Value() & ~@as(u16, @intCast(table_size - 1));
+        const concurrency: usize = @intCast(args.opts.bench_concurrency);
+        const max_table_size = std.math.ceilPowerOfTwoAssert(usize, args.window);
+        const id_epoch = random.u16Value() & ~@as(u16, @intCast(max_table_size - 1));
         self.* = .{
             .base = .{
                 .io = args.io,
@@ -155,6 +159,8 @@ const Worker = struct {
         for (self.socks) |*sock| sock.* = emptySock();
         const response_buf_len = @max(MIN_RESPONSE_BUF_LEN, @as(usize, args.opts.udp_size));
         for (self.socks, args.refs, 0..) |*sock, ref, sock_index| {
+            const sock_window = pool_policy.windowForIndex(concurrency, args.total_refs, args.ref_offset + sock_index, pool_policy.UDP_MULTIPLEX_MAX_WINDOW);
+            const table_size = std.math.ceilPowerOfTwoAssert(usize, sock_window);
             const slots = try allocator.alloc(Slot, table_size);
             errdefer allocator.free(slots);
             const free_slots = try allocator.alloc(u16, table_size);
@@ -205,7 +211,7 @@ const Worker = struct {
                 .recv_storage = recv_storage,
                 .id_mask = @intCast(table_size - 1),
                 .table_size = @intCast(table_size),
-                .window = args.window,
+                .window = sock_window,
             };
         }
     }
@@ -370,7 +376,6 @@ const Worker = struct {
         const taken = self.base.takeTokens(sock.server_index, max_send, now_hint);
         if (taken == 0) return;
         const send_now = self.base.nowNs();
-        const base_token = self.base.nextTokens(taken);
         for (0..taken) |i| {
             if (self.base.fatal != null) {
                 self.base.returnTokens(sock.server_index, taken - i);
@@ -390,7 +395,7 @@ const Worker = struct {
             send_op.op.query_id = id;
 
             slot.active = true;
-            slot.token = base_token + i;
+            slot.token = self.base.nextToken();
             slot.start_ns = send_now;
             slot.deadline_ns = send_now + self.base.timeout_ns;
             sock.outstanding += 1;

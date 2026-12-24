@@ -256,6 +256,8 @@ pub fn runWorkers(
             .start_gate = &gate,
             .shared = shared,
             .refs = config.refs[ref_offset .. ref_offset + ref_count],
+            .ref_offset = ref_offset,
+            .total_refs = config.refs.len,
             .template = config.template,
             .window = window,
             .duration_ms = config.duration_ms,

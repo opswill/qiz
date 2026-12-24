@@ -1,6 +1,7 @@
 // Benchmark command runner and transport-mode dispatch.
 const std = @import("std");
 const Options = @import("../options.zig").Options;
+const idn = @import("../dns/idn.zig");
 const compat_signal = @import("../platform/compat/signal.zig");
 const compat_terminal = @import("../platform/compat/terminal.zig");
 const bench_job = @import("job.zig");
@@ -52,10 +53,20 @@ pub fn runWithProgress(io: std.Io, allocator: std.mem.Allocator, opts: *const Op
                 if (q.has_type) return error.BenchFileTypeConflict;
             }
         }
+        for (queries.items) |q| {
+            if (opts.ecs != null and q.qclass != 1) return error.EcsClassConflict;
+            if (idn.hasNonAscii(q.name)) {
+                if (!opts.idn_enabled) return error.UnsupportedFeature;
+                if (!std.unicode.utf8ValidateSlice(q.name)) return error.InvalidIdnName;
+            }
+        }
     }
-    var prng = std.Random.DefaultPrng.init(workload.seedValue(opts));
-    var rng = prng.random();
-    if (opts.bench_shuffle and queries.items.len > 1) workload.shuffleQueries(&rng, queries.items);
+    const base_seed = workload.seedValue(opts);
+    if (opts.bench_shuffle and queries.items.len > 1) {
+        var shuffle_prng = std.Random.DefaultPrng.init(workload.mixSeed(base_seed, 0));
+        var shuffle_rng = shuffle_prng.random();
+        workload.shuffleQueries(&shuffle_rng, queries.items);
+    }
 
     var jsonl_file: ?std.Io.File = null;
     defer if (jsonl_file) |file| file.close(io);
@@ -84,7 +95,7 @@ pub fn runWithProgress(io: std.Io, allocator: std.mem.Allocator, opts: *const Op
     }
 
     if (opts.bench_warmup_count != 0 or opts.bench_warmup_duration_ms != null) {
-        try runWarmup(io, allocator, opts, queries.items, &rng, &transport);
+        try runWarmup(io, allocator, opts, queries.items, workload.mixSeed(base_seed, 1), &transport);
         if (compat_signal.isInterrupted()) {
             if (stderr) |w| {
                 const s = Style.init(opts.stderr_color_enabled);
@@ -107,10 +118,12 @@ pub fn runWithProgress(io: std.Io, allocator: std.mem.Allocator, opts: *const Op
     };
     const progress_ptr: ?*bench_progress.Progress = if (progress) |*p| p else null;
 
-    const started = if (opts.bench_concurrency == 1)
-        try worker_pool.runSerial(io, allocator, &transport, opts, queries.items, &rng, &stats, if (jsonl_file_writer) |*w| &w.interface else null, progress_ptr)
-    else
-        try runBenchLoopParallel(io, allocator, &transport, opts, queries.items, &stats, if (jsonl_file_writer) |*w| &w.interface else null, progress_ptr);
+    const measured_seed = workload.mixSeed(base_seed, 2);
+    const started = if (opts.bench_concurrency == 1) blk: {
+        var measured_prng = std.Random.DefaultPrng.init(measured_seed);
+        var measured_rng = measured_prng.random();
+        break :blk try worker_pool.runSerial(io, allocator, &transport, opts, queries.items, &measured_rng, &stats, if (jsonl_file_writer) |*w| &w.interface else null, progress_ptr);
+    } else try runBenchLoopParallel(io, allocator, &transport, opts, queries.items, measured_seed, &stats, if (jsonl_file_writer) |*w| &w.interface else null, progress_ptr);
     const finished = std.Io.Clock.Timestamp.now(io, .awake);
 
     const interrupted = compat_signal.isInterrupted();
@@ -148,17 +161,19 @@ pub fn runWithProgress(io: std.Io, allocator: std.mem.Allocator, opts: *const Op
         try bench_stats.writeHumanWithStatus(stdout, opts, &stats, elapsed_ns, interrupted);
     }
 
-    if (fail_condition) return error.BenchFailCondition;
     if (interrupted) return error.BenchInterrupted;
+    if (fail_condition) return error.BenchFailCondition;
     if (stats.success == 0) return error.BenchNoSuccessfulQueries;
 }
 
-fn runWarmup(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, queries: []const QueryLine, rng: *std.Random, transport: *BenchTransport) !void {
+fn runWarmup(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, queries: []const QueryLine, phase_seed: u64, transport: *BenchTransport) !void {
     if (opts.bench_concurrency != 1) {
-        _ = try runBenchLoopParallel(io, allocator, transport, opts, queries, null, null, null);
+        _ = try runBenchLoopParallel(io, allocator, transport, opts, queries, phase_seed, null, null, null);
         return;
     }
-    _ = try worker_pool.runSerial(io, allocator, transport, opts, queries, rng, null, null, null);
+    var prng = std.Random.DefaultPrng.init(phase_seed);
+    var rng = prng.random();
+    _ = try worker_pool.runSerial(io, allocator, transport, opts, queries, &rng, null, null, null);
 }
 
 fn runBenchLoopParallel(
@@ -167,6 +182,7 @@ fn runBenchLoopParallel(
     transport: *BenchTransport,
     opts: *const Options,
     queries: []const QueryLine,
+    phase_seed: u64,
     stats: ?*BenchStats,
     jsonl: ?*std.Io.Writer,
     progress: ?*bench_progress.Progress,
@@ -175,15 +191,15 @@ fn runBenchLoopParallel(
         return quic_mux.run(io, allocator, transport, opts, queries, stats, jsonl, progress);
     }
     if (opts.protocol == .udp and pool_policy.udpReadinessMultiplexingEligible(opts)) {
-        return runBenchLoopUdpMultiplexedWith(io, allocator, transport, opts, queries, stats, jsonl, progress, false);
+        return runBenchLoopUdpMultiplexedWith(io, allocator, transport, opts, queries, phase_seed, stats, jsonl, progress, false);
     }
     if (opts.protocol == .udp and pool_policy.udpIocpMultiplexingEligible(opts)) {
-        return runBenchLoopUdpMultiplexedWith(io, allocator, transport, opts, queries, stats, jsonl, progress, true);
+        return runBenchLoopUdpMultiplexedWith(io, allocator, transport, opts, queries, phase_seed, stats, jsonl, progress, true);
     }
     if (tcp_mux.eligible(opts)) {
-        return runBenchLoopTcpMultiplexed(io, allocator, transport, opts, queries, stats, jsonl, progress);
+        return runBenchLoopTcpMultiplexed(io, allocator, transport, opts, queries, phase_seed, stats, jsonl, progress);
     }
-    return worker_pool.runParallelWorkers(io, allocator, transport, opts, queries, stats, jsonl, progress);
+    return worker_pool.runParallelWorkers(io, allocator, transport, opts, queries, phase_seed, stats, jsonl, progress);
 }
 
 fn runBenchLoopTcpMultiplexed(
@@ -192,6 +208,7 @@ fn runBenchLoopTcpMultiplexed(
     transport: *BenchTransport,
     opts: *const Options,
     queries: []const QueryLine,
+    phase_seed: u64,
     stats: ?*BenchStats,
     jsonl: ?*std.Io.Writer,
     progress: ?*bench_progress.Progress,
@@ -204,7 +221,7 @@ fn runBenchLoopTcpMultiplexed(
     const refs = try transport.tcpSocketRefs(allocator);
     defer allocator.free(refs);
     if (refs.len != server_count * transport.connection_count) {
-        return worker_pool.runParallelWorkers(io, allocator, transport, opts, queries, stats, jsonl, progress);
+        return worker_pool.runParallelWorkers(io, allocator, transport, opts, queries, phase_seed, stats, jsonl, progress);
     }
 
     var tmp_prng = std.Random.DefaultPrng.init(0);
@@ -234,6 +251,7 @@ fn runBenchLoopUdpMultiplexedWith(
     transport: *BenchTransport,
     opts: *const Options,
     queries: []const QueryLine,
+    phase_seed: u64,
     stats: ?*BenchStats,
     jsonl: ?*std.Io.Writer,
     progress: ?*bench_progress.Progress,
@@ -247,7 +265,7 @@ fn runBenchLoopUdpMultiplexedWith(
     const refs = try transport.udpSocketRefs(allocator);
     defer allocator.free(refs);
     if (refs.len != server_count * transport.connection_count) {
-        return worker_pool.runParallelWorkers(io, allocator, transport, opts, queries, stats, jsonl, progress);
+        return worker_pool.runParallelWorkers(io, allocator, transport, opts, queries, phase_seed, stats, jsonl, progress);
     }
 
     var tmp_prng = std.Random.DefaultPrng.init(0);

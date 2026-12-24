@@ -380,7 +380,7 @@ qiz bench @quic://dns.adguard-dns.com example.com A --connections 4 --concurrenc
 **关键行为：**
 
 - DoH 压测默认走 HTTP/1.1 连接池；HTTP/2、HTTP/3 压测需显式指定 `--http2`/`--http3`。
-- 按下一次 `Ctrl+C`（`SIGINT`/`SIGTERM`）停止派发新请求、等待在飞请求收尾并输出已完成统计（JSON 附带 `"interrupted":true`），退出码 `130`；再次按下立即退出。
+- 按下一次 `Ctrl+C`（`SIGINT`/`SIGTERM`）停止继续派发新请求并输出已完成统计（JSON 附带 `"interrupted":true`），退出码 `130`；再次按下立即退出。
 - 延迟百分位由固定内存直方图近似计算（JSON 中标记 `percentiles_approximate`）；`qps` 统计成功响应，`attempt_qps` 统计全部尝试；零成功响应返回非零退出码。
 
 ---

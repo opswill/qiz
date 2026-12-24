@@ -76,6 +76,7 @@ const BenchWorkerContext = struct {
     transport: *BenchTransport,
     opts: *const Options,
     queries: []const QueryLine,
+    phase_seed: u64,
     start_gate: *start_gate.StartGate,
     started: std.Io.Clock.Timestamp = undefined,
     next_token: *compat_atomic.U64,
@@ -95,6 +96,7 @@ pub fn runParallelWorkers(
     transport: *BenchTransport,
     opts: *const Options,
     queries: []const QueryLine,
+    phase_seed: u64,
     stats: ?*BenchStats,
     jsonl: ?*std.Io.Writer,
     progress: ?*bench_progress.Progress,
@@ -128,6 +130,7 @@ pub fn runParallelWorkers(
             .transport = transport,
             .opts = opts,
             .queries = queries,
+            .phase_seed = phase_seed,
             .start_gate = &gate,
             .next_token = &next_token,
             .total_tokens = total_tokens,
@@ -158,7 +161,7 @@ pub fn runParallelWorkers(
 }
 
 fn benchLoopWorker(ctx: *BenchWorkerContext) void {
-    var prng = std.Random.DefaultPrng.init(workload.seedValue(ctx.opts) +% @as(u64, @intCast(ctx.worker_index)));
+    var prng = std.Random.DefaultPrng.init(workload.mixSeed(ctx.phase_seed, @as(u64, @intCast(ctx.worker_index))));
     var rng = prng.random();
     var txid_counter: u16 = random.u16Value();
     const allocator = std.heap.smp_allocator;
@@ -192,7 +195,7 @@ fn benchLoopWorker(ctx: *BenchWorkerContext) void {
     };
     if (first_job) |*job| {
         defer job.deinit(allocator);
-        if (!compat_signal.isInterrupted() and (ctx.total_tokens != null or bench_schedule.elapsedMs(ctx.io, ctx.started) < bench_schedule.durationMs(ctx.opts, ctx.stats == null).?)) {
+        if (!compat_signal.isInterrupted() and (ctx.total_tokens != null or job.token == 0 or bench_schedule.elapsedMs(ctx.io, ctx.started) < bench_schedule.durationMs(ctx.opts, ctx.stats == null).?)) {
             if (ctx.opts.bench_rate) |rate| {
                 const ready = bench_schedule.waitForRate(ctx.io, ctx.started, job.token, rate, bench_schedule.durationMs(ctx.opts, ctx.stats == null)) catch |err| {
                     ctx.err = err;
