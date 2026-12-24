@@ -56,12 +56,17 @@ pub fn runClient(comptime Client: type, client: *Client, timeout_ms: u32) !void 
 }
 
 pub fn waitForProgress(comptime Client: type, client: *Client, deadline: u64) !void {
+    return waitForProgressBounded(Client, client, deadline, null);
+}
+
+pub fn waitForProgressBounded(comptime Client: type, client: *Client, deadline: u64, max_wait_ms: ?u32) !void {
     const now = Client.timestamp();
     if (now >= deadline) return error.Timeout;
     const expiry = c.ngtcp2_conn_get_expiry2(client.conn);
     if (expiry > now) {
         const wake_ns = @min(expiry, deadline);
-        const wait_ms: u32 = @intCast(@min(((wake_ns - now) +| (std.time.ns_per_ms - 1)) / std.time.ns_per_ms, std.math.maxInt(u32)));
+        var wait_ms: u32 = @intCast(@min(((wake_ns - now) +| (std.time.ns_per_ms - 1)) / std.time.ns_per_ms, std.math.maxInt(u32)));
+        if (max_wait_ms) |cap| wait_ms = @min(wait_ms, cap);
         // Include write readiness when kernel send buffers are saturated so TX resumes without waiting for PTO.
         net.waitReady(client.udp.?.peer.fd, true, client.tx_blocked, wait_ms) catch |err| switch (err) {
             error.Timeout => {},

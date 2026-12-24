@@ -184,9 +184,11 @@ const Worker = struct {
             self.base.fatal = err;
             return;
         };
+        defer self.base.flushProgress();
 
         var events: [64]io_events.Event = undefined;
         while (self.base.fatal == null) {
+            if (compat_signal.isInterrupted()) return;
             const now_ns = self.base.nowNs();
             if (self.base.duration_ns) |duration_ns| {
                 if (now_ns >= duration_ns) return;
@@ -216,8 +218,9 @@ const Worker = struct {
             }
 
             if (self.allConnsRetired()) return;
-            if (self.base.outstanding_total == 0 and (compat_signal.isInterrupted() or (self.base.duration_ns == null and self.budgetsDrained()))) return;
+            if (self.base.outstanding_total == 0 and self.base.duration_ns == null and self.budgetsDrained()) return;
 
+            self.base.flushProgress();
             const n_events = loop.wait(events[0..], self.base.waitMs(now_ns)) catch {
                 self.base.fatal = error.EventLoopWaitFailed;
                 return;
@@ -270,8 +273,8 @@ const Worker = struct {
     }
 
     fn refillConn(self: *Worker, conn: *ConnState, now_hint: u64) void {
+        const frame_len = self.base.template.len + 2;
         while (self.base.fatal == null and !conn.closed and conn.outstanding < conn.window) {
-            const frame_len = self.base.template.len + 2;
             if (conn.send_len + frame_len > conn.send_buf.len) {
                 compactSendBuf(conn);
                 if (conn.send_len + frame_len > conn.send_buf.len) {
@@ -281,26 +284,33 @@ const Worker = struct {
                     if (conn.send_len + frame_len > conn.send_buf.len) return;
                 }
             }
-            if (!self.base.takeToken(conn.server_index, now_hint)) return;
-            conn.free_len -= 1;
-            const slot_index = conn.free[conn.free_len];
-            const slot = &conn.slots[slot_index];
-            const id = slot.expect_id +% conn.table_size;
-            slot.expect_id = id;
-            slot.token = self.base.nextToken();
-            slot.start_ns = now_hint;
-            slot.deadline_ns = now_hint + self.base.timeout_ns;
-            slot.active = true;
-            conn.outstanding += 1;
-            self.base.outstanding_total += 1;
-            if (slot.deadline_ns < self.base.nearest_deadline) self.base.nearest_deadline = slot.deadline_ns;
+            const fits = (conn.send_buf.len - conn.send_len) / frame_len;
+            const want = @min(conn.window - conn.outstanding, fits);
+            const taken = self.base.takeTokens(conn.server_index, want, now_hint);
+            if (taken == 0) return;
+            const base_token = self.base.nextTokens(taken);
+            for (0..taken) |i| {
+                conn.free_len -= 1;
+                const slot_index = conn.free[conn.free_len];
+                const slot = &conn.slots[slot_index];
+                const id = slot.expect_id +% conn.table_size;
+                slot.expect_id = id;
+                slot.token = base_token + i;
+                slot.start_ns = now_hint;
+                slot.deadline_ns = now_hint + self.base.timeout_ns;
+                slot.active = true;
+                conn.outstanding += 1;
+                self.base.outstanding_total += 1;
+                if (slot.deadline_ns < self.base.nearest_deadline) self.base.nearest_deadline = slot.deadline_ns;
 
-            std.mem.writeInt(u16, conn.send_buf[conn.send_len..][0..2], @intCast(self.base.template.len), .big);
-            @memcpy(conn.send_buf[conn.send_len + 2 ..][0..self.base.template.len], self.base.template);
-            conn.send_buf[conn.send_len + 2] = @intCast(id >> 8);
-            conn.send_buf[conn.send_len + 3] = @intCast(id & 0xFF);
-            conn.send_len += frame_len;
+                std.mem.writeInt(u16, conn.send_buf[conn.send_len..][0..2], @intCast(self.base.template.len), .big);
+                @memcpy(conn.send_buf[conn.send_len + 2 ..][0..self.base.template.len], self.base.template);
+                conn.send_buf[conn.send_len + 2] = @intCast(id >> 8);
+                conn.send_buf[conn.send_len + 3] = @intCast(id & 0xFF);
+                conn.send_len += frame_len;
+            }
             conn.want_write = true;
+            if (taken < want) return;
         }
     }
 

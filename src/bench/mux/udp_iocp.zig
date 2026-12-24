@@ -225,7 +225,7 @@ const Worker = struct {
     }
 
     pub fn main(self: *Worker) void {
-        var port = iocp.Port.init(@intCast(@max(1, self.socks.len))) catch |err| {
+        var port = iocp.Port.init(1) catch |err| {
             self.base.fatal = err;
             self.base.start_gate.readyFailed(self.base.io);
             return;
@@ -249,9 +249,11 @@ const Worker = struct {
             self.base.fatal = err;
             return;
         };
+        defer self.base.flushProgress();
 
         var completions: [COMPLETION_BATCH]iocp.Completion = undefined;
         while (self.base.fatal == null) {
+            if (compat_signal.isInterrupted()) return;
             const now_ns = self.base.nowNs();
             if (self.base.duration_ns) |duration_ns| {
                 if (now_ns >= duration_ns) return;
@@ -263,8 +265,9 @@ const Worker = struct {
                     if (sock.outstanding < sock.window) self.refillSock(sock, now_ns);
                 }
             }
-            if (self.base.outstanding_total == 0 and (compat_signal.isInterrupted() or (self.base.duration_ns == null and self.budgetsDrained()))) return;
+            if (self.base.outstanding_total == 0 and self.base.duration_ns == null and self.budgetsDrained()) return;
 
+            self.base.flushProgress();
             const n = port.waitBatch(&completions, self.base.waitMs(now_ns)) catch |err| {
                 self.base.fatal = err;
                 return;
@@ -332,7 +335,7 @@ const Worker = struct {
     }
 
     fn repostRecv(self: *Worker, sock: *SockState, recv_op: *RecvOp, now_ns: u64) void {
-        for (0..8) |_| {
+        for (0..64) |_| {
             self.postRecv(sock, recv_op) catch |err| switch (err) {
                 error.ConnectionRefused, error.PayloadTooLarge => {
                     self.failOldest(sock, err, now_ns);
@@ -361,11 +364,18 @@ const Worker = struct {
     }
 
     fn refillSock(self: *Worker, sock: *SockState, now_hint: u64) void {
-        var send_now = now_hint;
-        var sent_in_batch: usize = 0;
-        while (self.base.fatal == null and sock.outstanding < sock.window and sock.free_send_count != 0 and sock.free_slot_count != 0) {
-            if (!self.base.takeToken(sock.server_index, send_now)) return;
-
+        if (self.base.fatal != null) return;
+        const max_send = @min(sock.window - sock.outstanding, @min(sock.free_send_count, sock.free_slot_count));
+        if (max_send == 0) return;
+        const taken = self.base.takeTokens(sock.server_index, max_send, now_hint);
+        if (taken == 0) return;
+        const send_now = self.base.nowNs();
+        const base_token = self.base.nextTokens(taken);
+        for (0..taken) |i| {
+            if (self.base.fatal != null) {
+                self.base.returnTokens(sock.server_index, taken - i);
+                return;
+            }
             sock.free_slot_count -= 1;
             const slot_index = sock.free_slots[sock.free_slot_count];
             sock.free_send_count -= 1;
@@ -379,11 +389,8 @@ const Worker = struct {
             send_op.op.slot_index = slot_index;
             send_op.op.query_id = id;
 
-            // Sample timestamp once per refill batch rather than per WSASend call.
-            if (sent_in_batch == 0) send_now = self.base.nowNs();
-            sent_in_batch += 1;
             slot.active = true;
-            slot.token = self.base.nextToken();
+            slot.token = base_token + i;
             slot.start_ns = send_now;
             slot.deadline_ns = send_now + self.base.timeout_ns;
             sock.outstanding += 1;
@@ -394,8 +401,9 @@ const Worker = struct {
                 self.failSlot(sock, slot_index, err, send_now);
                 sock.free_sends[sock.free_send_count] = send_index;
                 sock.free_send_count += 1;
+                self.base.returnTokens(sock.server_index, taken - (i + 1));
                 // Break instead of continuing so a persistent WSASend error does not spin on a stale send_now timestamp.
-                break;
+                return;
             };
             self.pending_ops += 1;
         }

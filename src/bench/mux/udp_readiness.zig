@@ -211,9 +211,11 @@ const Worker = struct {
             self.base.fatal = err;
             return;
         };
+        defer self.base.flushProgress();
 
         var events: [64]io_events.Event = undefined;
         while (self.base.fatal == null) {
+            if (compat_signal.isInterrupted()) return;
             const now_ns = self.base.nowNs();
             if (self.base.duration_ns) |duration_ns| {
                 if (now_ns >= duration_ns) return;
@@ -228,7 +230,6 @@ const Worker = struct {
             }
 
             if (self.base.outstanding_total == 0) {
-                if (compat_signal.isInterrupted() and !self.hasPendingWrites()) return;
                 if (self.base.duration_ns == null and self.budgetsDrained()) return;
             }
 
@@ -241,6 +242,7 @@ const Worker = struct {
                 };
                 sock.write_registered = want_write;
             }
+            self.base.flushProgress();
             const n_events = loop.wait(events[0..], self.base.waitMs(now_ns)) catch {
                 self.base.fatal = error.EventLoopWaitFailed;
                 return;
@@ -252,13 +254,6 @@ const Worker = struct {
                 if (event.writable) self.refillSock(sock, self.base.nowNs());
             }
         }
-    }
-
-    fn hasPendingWrites(self: *const Worker) bool {
-        for (self.socks) |*sock| {
-            if (sock.pending_start < sock.pending_end) return true;
-        }
-        return false;
     }
 
     fn budgetsDrained(self: *const Worker) bool {
@@ -281,19 +276,19 @@ const Worker = struct {
         }
         var remaining = sock.window - sock.outstanding;
         while (self.base.fatal == null and remaining != 0) {
-            var staged: usize = 0;
-            while (staged < SEND_BATCH and staged < remaining) {
-                if (!self.base.takeToken(sock.server_index, now_ns)) break;
+            const want = @min(SEND_BATCH, remaining);
+            const staged = self.base.takeTokens(sock.server_index, want, now_ns);
+            if (staged == 0) return;
+            const base_token = self.base.nextTokens(staged);
+            for (0..staged) |i| {
                 sock.free_len -= 1;
                 const slot_index = sock.free[sock.free_len];
                 const slot = &sock.slots[slot_index];
                 const id = slot.expect_id +% sock.table_size;
                 slot.expect_id = id;
-                slot.token = self.base.nextToken();
-                sock.pending_slots[staged] = slot_index;
-                staged += 1;
+                slot.token = base_token + i;
+                sock.pending_slots[i] = slot_index;
             }
-            if (staged == 0) return;
             remaining -= staged;
             sock.pending_start = 0;
             sock.pending_end = staged;
