@@ -1275,9 +1275,10 @@ const FakeSocks5UdpDns = struct {
         try net.sleep(self.associate_delay_ms);
         try sendAll(conn, &reply);
 
-        var buf: [2048]u8 = undefined;
+        const buf = try std.heap.page_allocator.alloc(u8, 65536);
+        defer std.heap.page_allocator.free(buf);
         const message = while (true) {
-            const msg = self.socket.receive(io, &buf) catch |err| {
+            const msg = self.socket.receive(io, buf) catch |err| {
                 if (net.isPeerGone(err)) continue;
                 return err;
             };

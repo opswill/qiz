@@ -127,7 +127,13 @@ const Server = struct {
                 if (s.framing == .chunked) try conn.writeAll(try std.fmt.bufPrint(&buf, "{x}\r\n", .{n}));
                 try conn.writeAll(body);
                 if (s.framing == .chunked) try conn.writeAll("\r\n0\r\nX-Test: done\r\n\r\n");
-                if (!s.abrupt) try conn.closeNotify();
+                if (!s.abrupt) {
+                    conn.closeNotify() catch |err| {
+                        // In Content-Length / chunked modes, the client may close as soon as
+                        // the framed body completes; Windows loopback can report RST on write.
+                        if (s.framing == .eof or !net.isPeerGone(err)) return err;
+                    };
+                }
             }
         }
     }
@@ -482,8 +488,14 @@ test "diff applies per-server URI #fragment TLS and DoH overrides across DoH1 an
     h1_joined = true;
     h2_thread.join();
     h2_joined = true;
-    if (h1_server.failure) |err| return err;
-    if (h2_server.failure) |err| return err;
+    if (h1_server.failure) |err| {
+        std.debug.print("DoH1 fixture: {s}\n{s}{s}\n", .{ @errorName(err), result.stdout, result.stderr });
+        return err;
+    }
+    if (h2_server.failure) |err| {
+        std.debug.print("DoH2 fixture: {s}\n{s}{s}\n", .{ @errorName(err), result.stdout, result.stderr });
+        return err;
+    }
 
     if (!process.succeeded(result.term)) std.debug.print("{s}{s}\n", .{ result.stdout, result.stderr });
     try process.check(result.term, &args);
