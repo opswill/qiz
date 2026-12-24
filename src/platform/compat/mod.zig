@@ -10,3 +10,4 @@ pub const resolver = @import("resolver.zig");
 pub const signal = @import("signal.zig");
 pub const terminal = @import("terminal.zig");
 pub const tls_ca = @import("tls_ca.zig");
+pub const win_rwlock = @import("win_rwlock.zig");

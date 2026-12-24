@@ -119,6 +119,11 @@ pub fn register(
     integration_mod.addOptions("test_paths", process_paths);
     integration_mod.addImport("host_io", host_io_selected);
     integration_mod.addImport("test_net", test_net_debug);
+    integration_mod.addImport("win_rwlock", b.createModule(.{
+        .root_source_file = b.path("src/platform/compat/win_rwlock.zig"),
+        .target = product.target,
+        .optimize = .debug,
+    }));
     project.addMacOSSysroot(b, integration_mod, product.target.result, opts.sysroot);
     project.link(b, integration_mod, product.target.result, product.deps_path, &deps.libraries);
 

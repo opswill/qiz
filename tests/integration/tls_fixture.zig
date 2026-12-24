@@ -2,7 +2,12 @@
 const std = @import("std");
 pub const c = @import("c_tls");
 const net = @import("test_net");
+const win_rwlock = @import("win_rwlock");
 const io = std.testing.io;
+
+comptime {
+    _ = win_rwlock;
+}
 
 pub const AlpnMode = enum {
     h1_or_dot,
