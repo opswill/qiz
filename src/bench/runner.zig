@@ -110,7 +110,7 @@ pub fn runWithProgress(io: std.Io, allocator: std.mem.Allocator, opts: *const Op
     const started = if (opts.bench_concurrency == 1)
         try worker_pool.runSerial(io, allocator, &transport, opts, queries.items, &rng, &stats, if (jsonl_file_writer) |*w| &w.interface else null, progress_ptr)
     else
-        try runBenchLoopParallel(io, allocator, &transport, opts, queries.items, &rng, &stats, if (jsonl_file_writer) |*w| &w.interface else null, progress_ptr);
+        try runBenchLoopParallel(io, allocator, &transport, opts, queries.items, &stats, if (jsonl_file_writer) |*w| &w.interface else null, progress_ptr);
     const finished = std.Io.Clock.Timestamp.now(io, .awake);
 
     const interrupted = compat_signal.isInterrupted();
@@ -155,7 +155,7 @@ pub fn runWithProgress(io: std.Io, allocator: std.mem.Allocator, opts: *const Op
 
 fn runWarmup(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, queries: []const QueryLine, rng: *std.Random, transport: *BenchTransport) !void {
     if (opts.bench_concurrency != 1) {
-        _ = try runBenchLoopParallel(io, allocator, transport, opts, queries, rng, null, null, null);
+        _ = try runBenchLoopParallel(io, allocator, transport, opts, queries, null, null, null);
         return;
     }
     _ = try worker_pool.runSerial(io, allocator, transport, opts, queries, rng, null, null, null);
@@ -167,16 +167,12 @@ fn runBenchLoopParallel(
     transport: *BenchTransport,
     opts: *const Options,
     queries: []const QueryLine,
-    rng: *std.Random,
     stats: ?*BenchStats,
     jsonl: ?*std.Io.Writer,
     progress: ?*bench_progress.Progress,
 ) !std.Io.Clock.Timestamp {
     if (quic_mux.eligible(opts, transport)) {
         return quic_mux.run(io, allocator, transport, opts, queries, stats, jsonl, progress);
-    }
-    if (canUseProtocolMultiplex(opts, transport)) {
-        return worker_pool.runProtocolMultiplex(io, allocator, transport, opts, queries, rng, stats, jsonl, progress);
     }
     if (opts.protocol == .udp and pool_policy.udpReadinessMultiplexingEligible(opts)) {
         return runBenchLoopUdpMultiplexedWith(io, allocator, transport, opts, queries, stats, jsonl, progress, false);
@@ -278,12 +274,6 @@ fn runBenchLoopUdpMultiplexedWith(
     } else {
         return udp_mux.run(allocator, config);
     }
-}
-
-fn canUseProtocolMultiplex(opts: *const Options, transport: *const BenchTransport) bool {
-    if (transport.slots.len == 0 or transport.connection_count != 1) return false;
-    return pool_policy.h2MultiplexingEligible(opts) or
-        pool_policy.quicMultiplexingEligible(opts, bench_schedule.activeServerCount(opts));
 }
 
 fn progressTotal(opts: *const Options) ?u64 {

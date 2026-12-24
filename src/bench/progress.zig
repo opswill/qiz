@@ -45,6 +45,12 @@ pub const Progress = struct {
         _ = self.failed.fetchAdd(1, .monotonic);
     }
 
+    pub fn recordBatch(self: *Progress, ok_delta: u64, fail_delta: u64) void {
+        const total_delta = ok_delta + fail_delta;
+        if (total_delta != 0) _ = self.completed.fetchAdd(total_delta, .monotonic);
+        if (fail_delta != 0) _ = self.failed.fetchAdd(fail_delta, .monotonic);
+    }
+
     pub fn stop(self: *Progress) void {
         self.mutex.lockUncancelable(self.io);
         self.done = true;
@@ -108,7 +114,7 @@ pub const Progress = struct {
             self.last_elapsed_ms = elapsed_ms;
         }
         const pct = self.percent(completed, elapsed_ms, final and !interrupted);
-        const bar_width = self.barWidth(pct, completed, elapsed_s, qps, failed);
+        const bar_width = self.barWidth(pct, completed, elapsed_ms, elapsed_s, qps, failed);
 
         const s = Style.init(self.color_enabled);
         try self.writer.writeByte('\r');
@@ -128,7 +134,11 @@ pub const Progress = struct {
         if (self.total) |total| {
             try self.writer.print("{d}/{d}", .{ completed, total });
         } else if (self.duration_ms) |duration_ms| {
-            try self.writer.print("{d}/{d}s {d}", .{ elapsed_s, duration_ms / 1000, completed });
+            if (duration_ms < 1000) {
+                try self.writer.print("{d}/{d}ms {d}", .{ elapsed_ms, duration_ms, completed });
+            } else {
+                try self.writer.print("{d}/{d}s {d}", .{ elapsed_s, duration_ms / 1000, completed });
+            }
         } else {
             try self.writer.print("{d}s {d}", .{ elapsed_s, completed });
         }
@@ -155,12 +165,15 @@ pub const Progress = struct {
         return 0;
     }
 
-    fn barWidth(self: *const Progress, pct: u64, completed: u64, elapsed_s: u64, qps: u64, failed: u64) usize {
+    fn barWidth(self: *const Progress, pct: u64, completed: u64, elapsed_ms: u64, elapsed_s: u64, qps: u64, failed: u64) usize {
         const terminal_width = self.terminal_width orelse return 12;
         const fixed = if (self.total) |total|
             std.fmt.count("Bench [] {d: >3}% {d}/{d} {d} qps, {d} failed", .{ pct, completed, total, qps, failed })
         else if (self.duration_ms) |duration_ms|
-            std.fmt.count("Bench [] {d: >3}% {d}/{d}s {d} {d} qps, {d} failed", .{ pct, elapsed_s, duration_ms / 1000, completed, qps, failed })
+            if (duration_ms < 1000)
+                std.fmt.count("Bench [] {d: >3}% {d}/{d}ms {d} {d} qps, {d} failed", .{ pct, elapsed_ms, duration_ms, completed, qps, failed })
+            else
+                std.fmt.count("Bench [] {d: >3}% {d}/{d}s {d} {d} qps, {d} failed", .{ pct, elapsed_s, duration_ms / 1000, completed, qps, failed })
         else
             std.fmt.count("Bench [] {d: >3}% {d}s {d} {d} qps, {d} failed", .{ pct, elapsed_s, completed, qps, failed });
         const columns: usize = terminal_width;

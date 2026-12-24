@@ -139,11 +139,11 @@ pub const Transport = struct {
         }
     }
 
-    /// Reopens pooled mux sockets after warmup so Windows IOCP handles and
-    /// closed/dirty TCP/DoT streams start cleanly in the measured phase.
+    /// Reopens pooled mux sockets after warmup so Windows IOCP handles,
+    /// UDP receive queues, and closed/dirty TCP/DoT streams start cleanly in the measured phase.
     pub fn resetForMeasuredRun(self: *Transport) !void {
         if (self.slots.len == 0) return;
-        const needs_reset = pool_policy.udpIocpMultiplexingEligible(self.opts) or pool_policy.tcpMultiplexingEligible(self.opts);
+        const needs_reset = pool_policy.udpMultiplexingEligible(self.opts) or pool_policy.tcpMultiplexingEligible(self.opts);
         if (!needs_reset) return;
         for (self.slots) |*slot| self.close(slot);
         try self.preconnect();
@@ -172,8 +172,14 @@ pub const Transport = struct {
         for (self.slots, 0..) |*slot, index| {
             const server = self.serverAt(index / self.connection_count);
             switch (slot.conn) {
-                .doq => |*conn| try conn.prepareDoqMany(packets),
-                .doh3 => |*conn| try conn.prepareDoh3Many(self.opts, server, packets),
+                .doq => |*conn| conn.prepareDoqMany(packets) catch |err| switch (err) {
+                    error.OutOfMemory => return err,
+                    else => self.close(slot),
+                },
+                .doh3 => |*conn| conn.prepareDoh3Many(self.opts, server, packets) catch |err| switch (err) {
+                    error.OutOfMemory => return err,
+                    else => self.close(slot),
+                },
                 else => {},
             }
         }

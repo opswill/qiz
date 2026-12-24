@@ -5,6 +5,7 @@ const Server = @import("../../options.zig").Server;
 const tcp = @import("../../transport/tcp.zig");
 const tls = @import("../../transport/tls.zig");
 const net = @import("../../platform/compat/net.zig");
+const compat_signal = @import("../../platform/compat/signal.zig");
 const h2 = @import("../../platform/bindings/nghttp2.zig");
 const doh_request = @import("request.zig");
 const diag_types = @import("../../query_diagnostics.zig");
@@ -51,7 +52,8 @@ pub const Connection = struct {
         const deadline = net.Deadline.init(opts.timeout_ms);
         try self.connectDeadline(allocator, opts, server, deadline);
         errdefer self.deinit();
-        return requestManyConnected(allocator, opts, server, packets, self, deadline, window_size, true);
+        const per_stream_timeout_ns = @as(u64, opts.timeout_ms) * std.time.ns_per_ms;
+        return requestManyConnectedWithInfo(allocator, opts, server, packets, self, deadline, window_size, true, per_stream_timeout_ns, null);
     }
 
     fn clearLastElapsed(self: *Connection) void {
@@ -169,7 +171,7 @@ pub fn requestOverTlsDeadline(
         conn.authority = null;
     }
     const packets = [_][]const u8{packet};
-    const responses = try requestManyConnectedWithInfo(allocator, opts, server, &packets, &conn, deadline, null, false, out_http);
+    const responses = try requestManyConnectedWithInfo(allocator, opts, server, &packets, &conn, deadline, null, false, null, out_http);
     defer allocator.free(responses);
     return responses[0];
 }
@@ -215,7 +217,7 @@ fn requestManyConnected(
     window_size: ?usize,
     capture_elapsed: bool,
 ) ![][]u8 {
-    return requestManyConnectedWithInfo(allocator, opts, server, packets, conn, deadline, window_size, capture_elapsed, null);
+    return requestManyConnectedWithInfo(allocator, opts, server, packets, conn, deadline, window_size, capture_elapsed, null, null);
 }
 
 fn requestManyConnectedWithInfo(
@@ -227,6 +229,7 @@ fn requestManyConnectedWithInfo(
     deadline: net.Deadline,
     window_size: ?usize,
     capture_elapsed: bool,
+    per_stream_timeout_ns: ?u64,
     out_http: ?*diag_types.HttpInfo,
 ) ![][]u8 {
     if (packets.len == 0) return allocator.alloc([]u8, 0);
@@ -264,12 +267,15 @@ fn requestManyConnectedWithInfo(
 
     var read_buf: [16 * 1024]u8 = undefined;
     var pending_write: []const u8 = &.{};
+    var first_active: usize = 0;
     while (completed_count < contexts.len) {
+        if (per_stream_timeout_ns != null and compat_signal.isInterrupted()) return error.Canceled;
         while (submitted < contexts.len and in_flight < effective_window) {
             if (h2.nghttp2_session_check_request_allowed(session) == 0) break;
             try submitRequest(allocator, opts, server, authority, session, &contexts[submitted], &path_cache);
             submitted += 1;
         }
+        if (in_flight == 0 and submitted < contexts.len and h2.nghttp2_session_check_request_allowed(session) == 0) break;
 
         var need_read = false;
         var need_write = false;
@@ -329,11 +335,32 @@ fn requestManyConnectedWithInfo(
         }
 
         if (completed_count >= contexts.len) break;
+        if (in_flight == 0 and submitted < contexts.len and h2.nghttp2_session_check_request_allowed(session) == 0) break;
         const want_more_write = pending_write.len != 0 or h2.nghttp2_session_want_write(session) != 0;
         const want_more_read = h2.nghttp2_session_want_read(session) != 0;
         if (!want_more_write and !want_more_read) break;
         if (need_read or need_write) {
-            try net.waitReadyDeadline(fd, need_read, need_write, deadline);
+            if (per_stream_timeout_ns) |timeout_ns| {
+                if (compat_signal.isInterrupted()) return error.Canceled;
+                while (first_active < submitted and contexts[first_active].done) first_active += 1;
+                const now = net.monotonicNs();
+                var stream_expires: u64 = std.math.maxInt(u64);
+                for (contexts[first_active..submitted]) |ctx| {
+                    if (!ctx.done) stream_expires = @min(stream_expires, ctx.start_ns +| timeout_ns);
+                }
+                if (stream_expires == std.math.maxInt(u64)) stream_expires = deadline.expires_ns;
+                if (now >= stream_expires) return error.Timeout;
+                const slice_expires = @min(stream_expires, now +| 100 * std.time.ns_per_ms);
+                net.waitReadyDeadline(fd, need_read, need_write, .{ .expires_ns = slice_expires }) catch |err| switch (err) {
+                    error.Timeout => {
+                        if (compat_signal.isInterrupted()) return error.Canceled;
+                        if (net.monotonicNs() >= stream_expires) return error.Timeout;
+                    },
+                    else => return err,
+                };
+            } else {
+                try net.waitReadyDeadline(fd, need_read, need_write, deadline);
+            }
         }
     }
 

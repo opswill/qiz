@@ -3,7 +3,7 @@ const Options = @import("../options.zig").Options;
 const io_events = @import("../platform/compat/io_events.zig");
 
 pub const UDP_MULTIPLEX_MAX_WINDOW: u32 = 1024;
-const UDP_MULTIPLEX_TARGET_WINDOW: u32 = 64;
+const UDP_MULTIPLEX_TARGET_WINDOW: u32 = 16;
 pub const QUIC_MULTIPLEX_STREAMS_PER_CONN: u32 = 200;
 pub const H2_MULTIPLEX_STREAMS_PER_CONN: u32 = 16;
 

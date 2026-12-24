@@ -1,4 +1,4 @@
-// Serial, multi-threaded worker, and single-connection protocol-multiplex benchmark loops.
+// Serial and multi-threaded worker benchmark loops.
 const std = @import("std");
 const Options = @import("../options.zig").Options;
 const execute = @import("../query/execute.zig");
@@ -80,9 +80,7 @@ const BenchWorkerContext = struct {
     started: std.Io.Clock.Timestamp = undefined,
     next_token: *compat_atomic.U64,
     total_tokens: ?u64,
-    token_start: u64,
-    token_end: u64,
-    use_atomic_token: bool,
+    token_chunk_size: u64,
     worker_index: usize,
     stats: ?*BenchStats,
     jsonl: ?*std.Io.Writer,
@@ -105,7 +103,10 @@ pub fn runParallelWorkers(
     const concurrency: usize = @intCast(opts.bench_concurrency);
     const total_tokens: ?u64 = if (bench_schedule.totalCount(opts, stats == null)) |t| t else null;
     var next_token = compat_atomic.U64.init(0);
-    const use_atomic_token = opts.bench_rate != null or total_tokens == null;
+    const token_chunk_size: u64 = if (opts.bench_rate == null and total_tokens != null)
+        @max(@as(u64, 1), @min(@as(u64, 16), total_tokens.? / (@as(u64, concurrency) * 4 + 1)))
+    else
+        1;
 
     const worker_stats = try allocator.alloc(BenchStats, if (stats != null) concurrency else 0);
     defer allocator.free(worker_stats);
@@ -122,8 +123,6 @@ pub fn runParallelWorkers(
     errdefer for (threads[0..spawned]) |thread| thread.join();
     errdefer gate.abort(io);
     for (0..concurrency) |worker_index| {
-        const token_start: u64 = if (use_atomic_token) 0 else (total_tokens.? * worker_index) / concurrency;
-        const token_end: u64 = if (use_atomic_token) 0 else (total_tokens.? * (worker_index + 1)) / concurrency;
         contexts[worker_index] = .{
             .io = io,
             .transport = transport,
@@ -132,9 +131,7 @@ pub fn runParallelWorkers(
             .start_gate = &gate,
             .next_token = &next_token,
             .total_tokens = total_tokens,
-            .token_start = token_start,
-            .token_end = token_end,
-            .use_atomic_token = use_atomic_token,
+            .token_chunk_size = token_chunk_size,
             .worker_index = worker_index,
             .stats = if (stats != null) &worker_stats[worker_index] else null,
             .jsonl = jsonl,
@@ -160,145 +157,6 @@ pub fn runParallelWorkers(
     return started;
 }
 
-pub fn runProtocolMultiplex(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    transport: *BenchTransport,
-    opts: *const Options,
-    queries: []const QueryLine,
-    rng: *std.Random,
-    stats: ?*BenchStats,
-    jsonl: ?*std.Io.Writer,
-    progress: ?*bench_progress.Progress,
-) !std.Io.Clock.Timestamp {
-    const jobs = try allocator.alloc(BenchJob, opts.bench_concurrency);
-    defer allocator.free(jobs);
-    const results = try allocator.alloc(BenchResult, opts.bench_concurrency);
-    defer allocator.free(results);
-    const grouped_packets = try allocator.alloc([]const u8, opts.bench_concurrency);
-    defer allocator.free(grouped_packets);
-    const grouped_indexes = try allocator.alloc(usize, opts.bench_concurrency);
-    defer allocator.free(grouped_indexes);
-
-    const server_count = bench_schedule.activeServerCount(opts);
-    if (server_count == 0) return std.Io.Clock.Timestamp.now(io, .awake);
-    const mismatch_err = if (opts.protocol == .doh and opts.http_version == .http2) error.HttpProtocolError else error.QuicProtocolError;
-    var txid: u16 = random.u16Value();
-    var i: u64 = 0;
-    var token: u64 = 0;
-    var server_index: usize = 0;
-    var active: usize = 0;
-    {
-        errdefer for (jobs[0..active]) |*job| job.deinit(allocator);
-        while (active < opts.bench_concurrency) {
-            if (bench_schedule.durationMs(opts, stats == null) == null and i >= bench_schedule.queryCount(opts, stats == null)) break;
-            jobs[active] = try bench_job.build(io, allocator, transport, opts, queries, rng, &txid, i, token, server_index);
-            results[active] = .{};
-            active += 1;
-            token += 1;
-            server_index += 1;
-            if (server_index == server_count) {
-                server_index = 0;
-                i += 1;
-            }
-        }
-    }
-    var have_prepared_batch = active != 0;
-    defer if (have_prepared_batch) {
-        for (jobs[0..active]) |*job| job.deinit(allocator);
-    };
-    const started = std.Io.Clock.Timestamp.now(io, .awake);
-    while (true) {
-        if (compat_signal.isInterrupted()) break;
-        if (!have_prepared_batch) {
-            active = 0;
-            {
-                errdefer for (jobs[0..active]) |*job| job.deinit(allocator);
-                while (active < opts.bench_concurrency) {
-                    if (compat_signal.isInterrupted()) break;
-                    if (server_index == 0) {
-                        if (bench_schedule.durationMs(opts, stats == null)) |duration_ms| {
-                            if (i > 0 and bench_schedule.elapsedMs(io, started) >= duration_ms) break;
-                        } else if (i >= bench_schedule.queryCount(opts, stats == null)) break;
-                    }
-                    if (opts.bench_rate) |rate| {
-                        if (!try bench_schedule.waitForRate(io, started, token, rate, bench_schedule.durationMs(opts, stats == null))) break;
-                    }
-                    jobs[active] = try bench_job.build(io, allocator, transport, opts, queries, rng, &txid, i, token, server_index);
-                    results[active] = .{};
-                    active += 1;
-                    token += 1;
-                    server_index += 1;
-                    if (server_index == server_count) {
-                        server_index = 0;
-                        i += 1;
-                    }
-                }
-            }
-        } else {
-            have_prepared_batch = false;
-        }
-        if (active == 0) break;
-        defer {
-            for (results[0..active]) |*result| {
-                if (result.response) |response| {
-                    allocator.free(response);
-                    result.response = null;
-                }
-            }
-            for (jobs[0..active]) |*job| job.deinit(allocator);
-        }
-
-        for (0..server_count) |current_server| {
-            var grouped_len: usize = 0;
-            for (jobs[0..active], 0..) |*job, job_index| {
-                if (job.server_index != current_server) continue;
-                grouped_packets[grouped_len] = job.packet;
-                grouped_indexes[grouped_len] = job_index;
-                grouped_len += 1;
-            }
-            if (grouped_len == 0) continue;
-
-            const q_start = std.Io.Clock.Timestamp.now(io, .awake);
-            var stream_ns: ?[]u64 = null;
-            defer if (stream_ns) |ns| allocator.free(ns);
-            const responses = transport.queryManyPackets(io, allocator, current_server, null, false, grouped_packets[0..grouped_len], null, &stream_ns) catch |err| {
-                const ns: u128 = @intCast(@max(0, q_start.durationTo(std.Io.Clock.Timestamp.now(io, .awake)).raw.toNanoseconds()));
-                for (grouped_indexes[0..grouped_len]) |result_index| results[result_index] = .{ .err = err, .ns = ns };
-                continue;
-            };
-            defer allocator.free(responses);
-
-            const fallback_ns: u128 = @intCast(@max(0, q_start.durationTo(std.Io.Clock.Timestamp.now(io, .awake)).raw.toNanoseconds()));
-            if (responses.len != grouped_len) {
-                for (responses) |response| allocator.free(response);
-                for (grouped_indexes[0..grouped_len]) |result_index| results[result_index] = .{ .err = mismatch_err, .ns = fallback_ns };
-                continue;
-            }
-            for (responses, grouped_indexes[0..grouped_len], 0..) |response, result_index, response_index| {
-                const ns: u128 = if (stream_ns != null and response_index < stream_ns.?.len) stream_ns.?[response_index] else fallback_ns;
-                results[result_index] = .{ .response = response, .protocol = jobs[result_index].local.protocol, .server_index = jobs[result_index].server_index, .ns = ns };
-            }
-        }
-
-        for (jobs[0..active], results[0..active]) |*job, *result| {
-            const valid = try bench_result_recorder.recordQueryResult(
-                io,
-                job,
-                result,
-                stats,
-                jsonl,
-                null,
-                progress,
-            );
-            if (valid) {
-                if (result.response) |response| try transport.updateCookie(io, job.server_index, response);
-            }
-        }
-    }
-    return started;
-}
-
 fn benchLoopWorker(ctx: *BenchWorkerContext) void {
     var prng = std.Random.DefaultPrng.init(workload.seedValue(ctx.opts) +% @as(u64, @intCast(ctx.worker_index)));
     var rng = prng.random();
@@ -314,9 +172,10 @@ fn benchLoopWorker(ctx: *BenchWorkerContext) void {
     };
     defer if (packet_scratch_len != 0) allocator.free(packet_scratch);
     const packet_scratch_opt: ?[]u8 = if (packet_scratch_len == 0) null else packet_scratch;
-    var next_local_token = ctx.token_start;
+    var next_local_token: u64 = 0;
+    var local_token_end: u64 = 0;
     var first_job: ?BenchJob = null;
-    if (nextWorkerToken(ctx, &next_local_token)) |token| {
+    if (nextWorkerToken(ctx, &next_local_token, &local_token_end)) |token| {
         const server_index: usize = @intCast(token % server_count);
         const i: u64 = token / server_count;
         first_job = bench_job.buildWithScratch(ctx.io, allocator, ctx.transport, ctx.opts, ctx.queries, &rng, &txid_counter, i, token, server_index, packet_scratch_opt) catch |err| {
@@ -349,7 +208,7 @@ fn benchLoopWorker(ctx: *BenchWorkerContext) void {
     }
     while (true) {
         if (compat_signal.isInterrupted()) break;
-        const token = nextWorkerToken(ctx, &next_local_token) orelse break;
+        const token = nextWorkerToken(ctx, &next_local_token, &local_token_end) orelse break;
         if (ctx.total_tokens == null and bench_schedule.elapsedMs(ctx.io, ctx.started) >= bench_schedule.durationMs(ctx.opts, ctx.stats == null).?) {
             break;
         }
@@ -376,17 +235,24 @@ fn benchLoopWorker(ctx: *BenchWorkerContext) void {
     }
 }
 
-fn nextWorkerToken(ctx: *BenchWorkerContext, next_local_token: *u64) ?u64 {
-    const token = if (ctx.use_atomic_token) ctx.next_token.fetchAdd(1, .monotonic) else blk: {
-        if (next_local_token.* >= ctx.token_end) return null;
-        const value = next_local_token.*;
-        next_local_token.* += 1;
-        break :blk value;
-    };
-    if (ctx.total_tokens) |total| {
-        if (token >= total) return null;
+fn nextWorkerToken(ctx: *BenchWorkerContext, next_local_token: *u64, local_token_end: *u64) ?u64 {
+    if (ctx.token_chunk_size == 1) {
+        const token = ctx.next_token.fetchAdd(1, .monotonic);
+        if (ctx.total_tokens) |total| {
+            if (token >= total) return null;
+        }
+        return token;
     }
-    return token;
+    if (next_local_token.* >= local_token_end.*) {
+        const start = ctx.next_token.fetchAdd(ctx.token_chunk_size, .monotonic);
+        const total = ctx.total_tokens.?;
+        if (start >= total) return null;
+        next_local_token.* = start;
+        local_token_end.* = @min(start + ctx.token_chunk_size, total);
+    }
+    const value = next_local_token.*;
+    next_local_token.* += 1;
+    return value;
 }
 
 fn runBenchQuery(

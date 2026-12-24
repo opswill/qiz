@@ -46,6 +46,8 @@ pub const Base = struct {
     duration_ns: ?u64,
     nearest_deadline: u64 = NO_DEADLINE,
     outstanding_total: usize = 0,
+    pending_progress_ok: u64 = 0,
+    pending_progress_fail: u64 = 0,
     fatal: ?anyerror = null,
 
     pub fn nowNs(self: *const Base) u64 {
@@ -62,19 +64,43 @@ pub const Base = struct {
     }
 
     pub fn takeToken(self: *const Base, server_index: usize, now_hint: u64) bool {
-        if (compat_signal.isInterrupted()) return false;
-        if (self.duration_ns) |duration_ns| return now_hint < duration_ns;
+        return self.takeTokens(server_index, 1, now_hint) != 0;
+    }
+
+    pub fn takeTokens(self: *const Base, server_index: usize, max_count: usize, now_hint: u64) usize {
+        if (max_count == 0 or compat_signal.isInterrupted()) return 0;
+        if (self.duration_ns) |duration_ns| return if (now_hint < duration_ns) max_count else 0;
         const budget = &self.shared.budgets[server_index];
+        const want: u32 = @intCast(@min(max_count, std.math.maxInt(u32)));
         while (true) {
             const current = budget.load(.monotonic);
-            if (current == 0) return false;
-            if (budget.cmpxchgWeak(current, current - 1, .monotonic, .monotonic) == null) return true;
+            if (current == 0) return 0;
+            const take = @min(current, want);
+            if (budget.cmpxchgWeak(current, current - take, .monotonic, .monotonic) == null) return take;
         }
     }
 
+    pub fn returnTokens(self: *const Base, server_index: usize, count: usize) void {
+        if (count == 0 or self.duration_ns != null) return;
+        _ = self.shared.budgets[server_index].fetchAdd(@intCast(count), .monotonic);
+    }
+
     pub fn nextToken(self: *const Base) u64 {
-        if (self.shared.jsonl == null) return 0;
-        return self.shared.next_token.fetchAdd(1, .monotonic);
+        return self.nextTokens(1);
+    }
+
+    pub fn nextTokens(self: *const Base, count: usize) u64 {
+        if (self.shared.jsonl == null or count == 0) return 0;
+        return self.shared.next_token.fetchAdd(@intCast(count), .monotonic);
+    }
+
+    pub fn flushProgress(self: *Base) void {
+        if (self.pending_progress_ok == 0 and self.pending_progress_fail == 0) return;
+        if (self.shared.progress) |progress| {
+            progress.recordBatch(self.pending_progress_ok, self.pending_progress_fail);
+        }
+        self.pending_progress_ok = 0;
+        self.pending_progress_fail = 0;
     }
 
     pub fn releaseSlot(self: *Base, slots: []Slot, free: []u16, free_len: *usize, outstanding: *usize, slot_index: u16) void {
@@ -167,7 +193,7 @@ pub const Base = struct {
     ) void {
         const stats = self.stats orelse return;
         bench_stats.recordSuccess(stats, rcode, ancount, elapsed_ns, bytes, 0);
-        if (self.shared.progress) |progress| progress.recordSuccess();
+        if (self.shared.progress != null) self.pending_progress_ok += 1;
         if (self.shared.jsonl) |writer| {
             self.shared.jsonl_mutex.lock(self.io) catch |err| {
                 self.fatal = err;
@@ -183,7 +209,7 @@ pub const Base = struct {
     pub fn recordFailure(self: *Base, server_index: usize, err: anyerror, elapsed_ns: u64, token: u64) void {
         const stats = self.stats orelse return;
         bench_stats.recordFailure(stats, err);
-        if (self.shared.progress) |progress| progress.recordFailure();
+        if (self.shared.progress != null) self.pending_progress_fail += 1;
         if (self.shared.jsonl) |writer| {
             self.shared.jsonl_mutex.lock(self.io) catch |lock_err| {
                 self.fatal = lock_err;

@@ -41,7 +41,7 @@ const WorkerContext = struct {
 };
 
 pub fn eligible(opts: *const Options, transport: *const BenchTransport) bool {
-    if (transport.slots.len == 0 or transport.connection_count <= 1) return false;
+    if (transport.slots.len == 0 or transport.connection_count == 0) return false;
     const active_server_count = bench_schedule.activeServerCount(opts);
     if (pool_policy.quicMultiplexingEligible(opts, active_server_count)) return true;
     return active_server_count == 1 and pool_policy.h2MultiplexingEligible(opts);
@@ -59,9 +59,10 @@ pub fn run(
 ) !std.Io.Clock.Timestamp {
     const worker_count = @min(transport.connection_count, @as(usize, @intCast(opts.bench_concurrency)));
     const batch_size: usize = @intCast(@max(1, (@as(u64, opts.bench_concurrency) + worker_count - 1) / worker_count));
-    const chunk_size = @min(batch_size * 4, @as(usize, 4096));
-    const window_size: ?usize = if (chunk_size > batch_size) batch_size else null;
     const duration_ms = bench_schedule.durationMs(opts, stats == null);
+    const max_chunk: usize = if (duration_ms != null) @max(batch_size, @as(usize, 256)) else @max(batch_size, @as(usize, 4096));
+    const chunk_size = @min(batch_size * 4, max_chunk);
+    const window_size: ?usize = batch_size;
     const total_tokens: ?u64 = if (duration_ms == null) bench_schedule.queryCount(opts, stats == null) else null;
     if (total_tokens) |t| if (t == 0) return std.Io.Clock.Timestamp.now(io, .awake);
 
@@ -182,8 +183,10 @@ fn queryBatch(
     };
 
     const responses = ctx.transport.queryManyPackets(ctx.io, allocator, 0, ctx.worker_index, true, packets, ctx.window_size, &stream_ns) catch |err| {
+        if (err == error.Canceled and compat_signal.isInterrupted()) return;
         const ns: u128 = @intCast(@max(0, q_start.durationTo(std.Io.Clock.Timestamp.now(ctx.io, .awake)).raw.toNanoseconds()));
-        for (0..packets.len) |offset| {
+        const fail_count = if (ctx.duration_ns != null) @min(packets.len, ctx.window_size orelse packets.len) else packets.len;
+        for (0..fail_count) |offset| {
             job.token = start_token + offset;
             const result: BenchResult = .{ .err = err, .ns = ns };
             _ = try bench_result_recorder.recordQueryResult(ctx.io, &job, &result, ctx.stats, ctx.jsonl, ctx.jsonl_mutex, ctx.progress);

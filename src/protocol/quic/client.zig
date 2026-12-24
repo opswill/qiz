@@ -12,6 +12,7 @@ const quic_stream = @import("stream.zig");
 const quic_tls = @import("tls.zig");
 const quic_udp = @import("udp.zig");
 const net = @import("../../platform/compat/net.zig");
+const compat_signal = @import("../../platform/compat/signal.zig");
 const random = @import("../../platform/compat/random.zig");
 const tls_transport = @import("../../transport/tls.zig");
 const diag_types = @import("../../query_diagnostics.zig");
@@ -190,7 +191,6 @@ pub const Connection = struct {
     pub fn queryDoqManyWindowed(self: *Connection, allocator: std.mem.Allocator, opts: *const Options, packets: []const []const u8, window_size: usize) ![][]u8 {
         self.clearLastElapsed();
         if (packets.len == 0) return allocator.alloc([]u8, 0);
-        if (packets.len <= window_size) return self.queryDoqMany(allocator, opts, packets);
         if (self.client.poisoned or self.client.draining) return error.ConnectionClosed;
         self.clearStreams();
         errdefer {
@@ -241,7 +241,6 @@ pub const Connection = struct {
     pub fn queryDoh3ManyWindowed(self: *Connection, allocator: std.mem.Allocator, opts: *const Options, server: Server, packets: []const []const u8, window_size: usize) ![][]u8 {
         self.clearLastElapsed();
         if (packets.len == 0) return allocator.alloc([]u8, 0);
-        if (packets.len <= window_size) return self.queryDoh3Many(allocator, opts, server, packets);
         if (self.client.poisoned or self.client.draining) return error.ConnectionClosed;
         self.clearStreams();
         errdefer {
@@ -529,6 +528,7 @@ fn queryManyWindowed(conn: *Connection, allocator: std.mem.Allocator, opts: *con
     var next_index = window_len;
     var completed: usize = 0;
     queries: while (completed < packets.len) {
+        if (compat_signal.isInterrupted()) return error.Canceled;
         _ = try quic_io.readPackets(Client, client);
 
         for (client.streams) |*stream| {
@@ -574,7 +574,8 @@ fn queryManyWindowed(conn: *Connection, allocator: std.mem.Allocator, opts: *con
                 continue :queries;
             }
         }
-        try quic_io.waitForProgress(Client, client, deadline);
+        try quic_io.waitForProgressBounded(Client, client, deadline, 100);
+        if (compat_signal.isInterrupted()) return error.Canceled;
     }
 
     conn.clearLastElapsed();
