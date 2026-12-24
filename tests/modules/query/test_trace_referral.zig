@@ -1185,3 +1185,260 @@ test "trace --follow-cname restarts iterative trace and detects CNAME loops" {
         try std.testing.expectEqualStrings("cname_loop", obj.get("outcome").?.string);
     }
 }
+
+fn appendAaaaRr(out: *std.ArrayList(u8), allocator: std.mem.Allocator, owner: []const u8, ttl: u32, ip: [16]u8) !void {
+    try appendRrHeader(out, allocator, owner, 28, ttl, 16);
+    try out.appendSlice(allocator, &ip);
+}
+
+test "trace --bind IPv4 filters AAAA glue from referrals without -4" {
+    const a = std.testing.allocator;
+    var ref_sections: std.ArrayList(u8) = .empty;
+    defer ref_sections.deinit(a);
+    try appendNameRr(&ref_sections, a, "internal.test", 2, 300, "ns1.internal.test");
+    try appendAaaaRr(&ref_sections, a, "ns1.internal.test", 300, .{ 0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x53 });
+    try appendARr(&ref_sections, a, "ns1.internal.test", 300, .{ 198, 51, 100, 53 });
+
+    var srv: StaticUdpServer = .{
+        .flags_hi = 0x80,
+        .flags_lo = 0x00,
+        .nscount = 1,
+        .arcount = 2,
+        .sections = ref_sections.items,
+    };
+    try srv.start();
+    defer srv.stopAndClose();
+    const root = try a.print("127.0.0.1:{d}", .{srv.port});
+    defer a.free(root);
+
+    var stdout: std.Io.Writer.Allocating = .init(a);
+    defer stdout.deinit();
+    var stderr: std.Io.Writer.Allocating = .init(a);
+    defer stderr.deinit();
+    const code = try qiz.app.run(io, a, &.{
+        "trace", "app.internal.test", "A", "--bind", "127.0.0.1", "--root", root, "--max-queries=1", "--retries=0", "--timeout=1000", "--json",
+    }, &stdout.writer, &stderr.writer);
+    try std.testing.expectEqual(@as(u8, 1), code);
+
+    const parsed = try std.json.parseFromSlice(std.json.Value, a, stdout.written(), .{});
+    defer parsed.deinit();
+    const deleg = parsed.value.object.get("hops").?.array.items[0].object.get("delegation").?.object;
+    const addrs = deleg.get("addresses").?.array.items;
+    try std.testing.expectEqual(@as(usize, 1), addrs.len);
+    try std.testing.expectEqualStrings("198.51.100.53", addrs[0].object.get("address").?.string);
+}
+
+test "trace pre-validates DNS name and padding errors with exit code 2 and empty stdout" {
+    const a = std.testing.allocator;
+    {
+        var stdout: std.Io.Writer.Allocating = .init(a);
+        defer stdout.deinit();
+        var stderr: std.Io.Writer.Allocating = .init(a);
+        defer stderr.deinit();
+        try std.testing.expectError(error.InvalidArguments, qiz.app.run(io, a, &.{
+            "trace", "example.com", "--padding", "1220", "--json",
+        }, &stdout.writer, &stderr.writer));
+        try std.testing.expectEqual(@as(usize, 0), stdout.written().len);
+        try std.testing.expect(std.mem.find(u8, stderr.written(), "PaddingTooLarge") != null);
+        try std.testing.expect(std.mem.find(u8, stderr.written(), "see 'qiz trace -h'") != null);
+    }
+    {
+        var stdout: std.Io.Writer.Allocating = .init(a);
+        defer stdout.deinit();
+        var stderr: std.Io.Writer.Allocating = .init(a);
+        defer stderr.deinit();
+        try std.testing.expectError(error.InvalidArguments, qiz.app.run(io, a, &.{
+            "trace", "bad..name", "--json",
+        }, &stdout.writer, &stderr.writer));
+        try std.testing.expectEqual(@as(usize, 0), stdout.written().len);
+        try std.testing.expect(std.mem.find(u8, stderr.written(), "InvalidDnsName") != null);
+    }
+    {
+        var stdout: std.Io.Writer.Allocating = .init(a);
+        defer stdout.deinit();
+        var stderr: std.Io.Writer.Allocating = .init(a);
+        defer stderr.deinit();
+        try std.testing.expectError(error.InvalidArguments, qiz.app.run(io, a, &.{"trace"}, &stdout.writer, &stderr.writer));
+        try std.testing.expect(std.mem.find(u8, stderr.written(), "missing query name") != null);
+        try std.testing.expect(std.mem.find(u8, stderr.written(), "--file") == null);
+    }
+}
+
+test "trace --max-queries counts retries strictly" {
+    const a = std.testing.allocator;
+    var silent_srv: StaticUdpServer = .{ .drop_first_n = 10 };
+    try silent_srv.start();
+    defer silent_srv.stopAndClose();
+    const root = try a.print("127.0.0.1:{d}", .{silent_srv.port});
+    defer a.free(root);
+
+    var stdout: std.Io.Writer.Allocating = .init(a);
+    defer stdout.deinit();
+    var stderr: std.Io.Writer.Allocating = .init(a);
+    defer stderr.deinit();
+    const code = try qiz.app.run(io, a, &.{
+        "trace", "app.internal.test", "A", "--root", root, "--max-queries=1", "--retries=3", "--timeout=100", "--json",
+    }, &stdout.writer, &stderr.writer);
+    try std.testing.expectEqual(@as(u8, 1), code);
+    try std.testing.expectEqual(@as(u32, 1), silent_srv.hits.load(.acquire));
+
+    const parsed = try std.json.parseFromSlice(std.json.Value, a, stdout.written(), .{});
+    defer parsed.deinit();
+    try std.testing.expectEqualStrings("max_queries_reached", parsed.value.object.get("outcome").?.string);
+    try std.testing.expectEqual(@as(i64, 1), parsed.value.object.get("stats").?.object.get("queries").?.integer);
+}
+
+test "trace classifies non-authoritative empty response as no_delegation and stops DS self-referral" {
+    const a = std.testing.allocator;
+
+    // 1. AA=0, AN=0, NS=0 -> no_delegation (not no_usable_glue).
+    {
+        var empty_srv: StaticUdpServer = .{ .flags_hi = 0x80, .flags_lo = 0x00 };
+        try empty_srv.start();
+        defer empty_srv.stopAndClose();
+        const root = try a.print("127.0.0.1:{d}", .{empty_srv.port});
+        defer a.free(root);
+
+        var stdout: std.Io.Writer.Allocating = .init(a);
+        defer stdout.deinit();
+        var stderr: std.Io.Writer.Allocating = .init(a);
+        defer stderr.deinit();
+        const code = try qiz.app.run(io, a, &.{
+            "trace", "app.internal.test", "A", "--root", root, "--retries=0", "--timeout=1000", "--json",
+        }, &stdout.writer, &stderr.writer);
+        try std.testing.expectEqual(@as(u8, 1), code);
+
+        const parsed = try std.json.parseFromSlice(std.json.Value, a, stdout.written(), .{});
+        defer parsed.deinit();
+        try std.testing.expectEqualStrings("no_delegation", parsed.value.object.get("outcome").?.string);
+        try std.testing.expect(parsed.value.object.get("hops").?.array.items[0].object.get("delegation") == null);
+    }
+
+    // 2. DS query receiving AA=0 referral to qname itself stops instead of querying child zone.
+    {
+        var ds_ref_sec: std.ArrayList(u8) = .empty;
+        defer ds_ref_sec.deinit(a);
+        try appendNameRr(&ds_ref_sec, a, "child.test", 2, 300, "ns1.child.test");
+        try appendARr(&ds_ref_sec, a, "ns1.child.test", 300, .{ 198, 51, 100, 53 });
+        var ds_srv: StaticUdpServer = .{
+            .flags_hi = 0x80,
+            .flags_lo = 0x00,
+            .nscount = 1,
+            .arcount = 1,
+            .sections = ds_ref_sec.items,
+        };
+        try ds_srv.start();
+        defer ds_srv.stopAndClose();
+        const root = try a.print("127.0.0.1:{d}", .{ds_srv.port});
+        defer a.free(root);
+
+        var stdout: std.Io.Writer.Allocating = .init(a);
+        defer stdout.deinit();
+        var stderr: std.Io.Writer.Allocating = .init(a);
+        defer stderr.deinit();
+        const code = try qiz.app.run(io, a, &.{
+            "trace", "child.test", "DS", "--root", root, "--retries=0", "--timeout=1000", "--json",
+        }, &stdout.writer, &stderr.writer);
+        try std.testing.expectEqual(@as(u8, 1), code);
+
+        const parsed = try std.json.parseFromSlice(std.json.Value, a, stdout.written(), .{});
+        defer parsed.deinit();
+        try std.testing.expectEqualStrings("no_delegation_progress", parsed.value.object.get("outcome").?.string);
+        try std.testing.expectEqual(@as(usize, 1), parsed.value.object.get("hops").?.array.items.len);
+    }
+}
+
+test "trace --root resolves glueless NS via custom root and preserves session cookie and hop qname" {
+    const a = std.testing.allocator;
+
+    const GluelessAndCookieServer = struct {
+        sock: std.Io.net.Socket = undefined,
+        port: u16 = 0,
+        task: ?net.Task = null,
+        cookie1: [8]u8 = @splat(0),
+        cookie2: [8]u8 = @splat(0),
+        cookie_hits: std.atomic.Value(u32) = .init(0),
+
+        fn start(self: *@This()) !void {
+            self.sock = try net.bindUdp(0);
+            self.port = self.sock.address.getPort();
+            self.task = try std.Io.concurrent(io, serve, .{self});
+        }
+
+        fn stopAndClose(self: *@This()) void {
+            net.stop(&self.task);
+            self.sock.close(io);
+        }
+
+        fn serve(self: *@This()) anyerror!void {
+            while (true) {
+                var req: [512]u8 = undefined;
+                const msg = self.sock.receive(io, &req) catch |err| {
+                    if (net.isPeerGone(err)) continue;
+                    return err;
+                };
+                if (msg.data.len < 12) continue;
+                if (qiz.dns.edns.findOptionData(msg.data, .COOKIE) catch null) |cdata| {
+                    if (cdata.len >= 8) {
+                        const hit = self.cookie_hits.fetchAdd(1, .monotonic);
+                        if (hit == 0) @memcpy(&self.cookie1, cdata[0..8]);
+                        if (hit == 1) @memcpy(&self.cookie2, cdata[0..8]);
+                    }
+                }
+                var qpos: usize = 12;
+                var qbuf: [255]u8 = undefined;
+                const qname = qiz.dns.reconstructNameInto(msg.data, &qpos, &qbuf) catch continue;
+                if (qpos + 4 > msg.data.len) continue;
+                const qend = qpos + 4;
+
+                var resp: std.ArrayList(u8) = .empty;
+                defer resp.deinit(std.heap.smp_allocator);
+                try resp.appendSlice(std.heap.smp_allocator, msg.data[0..2]);
+
+                if (std.ascii.eqlIgnoreCase(qname, "app.internal.test")) {
+                    // Glueless referral to external NS.
+                    try resp.appendSlice(std.heap.smp_allocator, &.{ 0x80, 0x00, 0, 1, 0, 0, 0, 1, 0, 0 });
+                    try resp.appendSlice(std.heap.smp_allocator, msg.data[12..qend]);
+                    try appendNameRr(&resp, std.heap.smp_allocator, "internal.test", 2, 300, "ns1.external.test");
+                } else if (std.ascii.eqlIgnoreCase(qname, "ns1.external.test")) {
+                    try resp.appendSlice(std.heap.smp_allocator, &.{ 0x84, 0x00, 0, 1, 0, 1, 0, 0, 0, 0 });
+                    try resp.appendSlice(std.heap.smp_allocator, msg.data[12..qend]);
+                    try appendARr(&resp, std.heap.smp_allocator, "ns1.external.test", 300, .{ 198, 51, 100, 66 });
+                } else {
+                    try resp.appendSlice(std.heap.smp_allocator, &.{ 0x84, 0x03, 0, 1, 0, 0, 0, 0, 0, 0 });
+                    try resp.appendSlice(std.heap.smp_allocator, msg.data[12..qend]);
+                }
+
+                self.sock.send(io, &msg.from, resp.items) catch |err| {
+                    if (net.isPeerGone(err)) continue;
+                    return err;
+                };
+            }
+        }
+    };
+
+    var srv: GluelessAndCookieServer = .{};
+    try srv.start();
+    defer srv.stopAndClose();
+    const root = try a.print("127.0.0.1:{d}", .{srv.port});
+    defer a.free(root);
+
+    var stdout: std.Io.Writer.Allocating = .init(a);
+    defer stdout.deinit();
+    var stderr: std.Io.Writer.Allocating = .init(a);
+    defer stderr.deinit();
+    const code = try qiz.app.run(io, a, &.{
+        "trace", "app.internal.test", "A", "--root", root, "-4", "--cookie", "--max-queries=2", "--retries=0", "--timeout=1000", "--json",
+    }, &stdout.writer, &stderr.writer);
+    try std.testing.expectEqual(@as(u8, 1), code);
+    try std.testing.expectEqual(@as(u32, 2), srv.cookie_hits.load(.acquire));
+    try std.testing.expectEqualSlices(u8, &srv.cookie1, &srv.cookie2);
+
+    const parsed = try std.json.parseFromSlice(std.json.Value, a, stdout.written(), .{});
+    defer parsed.deinit();
+    const hop0 = parsed.value.object.get("hops").?.array.items[0].object;
+    try std.testing.expectEqualStrings("app.internal.test", hop0.get("qname").?.string);
+    const deleg = hop0.get("delegation").?.object;
+    try std.testing.expectEqual(false, deleg.get("resolved_via_system").?.bool);
+    try std.testing.expectEqualStrings("198.51.100.66", deleg.get("addresses").?.array.items[0].object.get("address").?.string);
+}

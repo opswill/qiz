@@ -329,8 +329,8 @@ qiz trace internal.example A --root 10.0.0.53 --root 10.0.0.54:5353
 qiz trace -r 1.1.1.1 --verbose
 ```
 
-- `--max-queries <n>` 默认 `64`；支持 `--json`（输出每一跳的结构化委派链）、CD/AD、EDNS、`-4/-6`、`--bind`、`--proxy`、`--timeout`、`--retries`、`-v`。
-- 无可用 glue 时回退系统 resolver 解析 NS 地址并标记；同区节点遇超时或 `FORMERR`/`SERVFAIL`/`NOTIMP`/`REFUSED` 自动切换下一个 NS；默认不跨区追踪 CNAME（传 `--follow-cname` 可跨区重启迭代追踪并检测环路）。
+- `--max-queries <n>` 默认 `64`（计入重试与 TCP 回退）；支持 `--json`（输出每一跳的结构化委派链）、CD/AD、EDNS、`-4/-6`、`--bind`、`--proxy`、`--timeout`、`--retries`、`-v`。
+- 无可用 glue 时：使用自定义 `--root` 会沿同一组根迭代解析 NS 地址，默认公网根则回退系统 resolver 并标记；同区节点遇超时或 `FORMERR`/`SERVFAIL`/`NOTIMP`/`REFUSED` 自动切换下一个 NS；默认不跨区追踪 CNAME（传 `--follow-cname` 可跨区重启迭代追踪并检测环路）。
 - 收到权威 `NOERROR` 或权威 `NXDOMAIN` 时退出码 `0`，其余终止原因返回非零。
 - 不支持 `@server`/`--server`、`--port`、`--file`、`--short`、DoT/DoH/DoQ 及 RD/DO 覆盖。
 

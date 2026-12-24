@@ -7,6 +7,7 @@ const Server = @import("../options.zig").Server;
 const dns_text = @import("dns_text.zig");
 const json_output = @import("json.zig");
 const style_mod = @import("style.zig");
+const diag_types = @import("../query_diagnostics.zig");
 const Style = style_mod.Style;
 
 pub fn printStart(stdout: *std.Io.Writer, opts: *const Options, servers: []const Server) !void {
@@ -352,6 +353,7 @@ pub const Outcome = enum {
     error_rcode,
     non_authoritative_cname_referral,
     non_authoritative_answer,
+    no_delegation,
     cname_loop,
     no_delegation_progress,
     no_usable_glue,
@@ -375,6 +377,7 @@ pub const DelegationInfo = struct {
 pub const HopRecord = struct {
     step: u32,
     zone: []const u8,
+    qname: []const u8,
     server_name: []const u8,
     server_host: []const u8,
     server_port: u16,
@@ -388,6 +391,7 @@ pub const HopRecord = struct {
     cname_not_followed: ?[]const u8 = null,
     cname_followed: ?[]const u8 = null,
     delegation: ?DelegationInfo = null,
+    diagnostics: ?*const diag_types.QueryDiagnostics = null,
 };
 
 pub const JsonRecorder = struct {
@@ -487,6 +491,8 @@ fn writeHopJson(
     var rcode_buf: [16]u8 = undefined;
     try w.print("{{\"step\":{d},\"zone\":", .{hop.step});
     try writeZoneJsonString(w, hop.zone);
+    try w.writeAll(",\"qname\":");
+    try dns_text.writeJsonName(w, allocator, display_opts, hop.qname);
     try w.writeAll(",\"server\":{\"name\":");
     if (!std.mem.eql(u8, hop.server_name, hop.server_host)) {
         try dns_text.writeJsonString(w, hop.server_name);
@@ -502,6 +508,23 @@ fn writeHopJson(
         dns_text.isTcpFallback(opts, hop.protocol),
         hop.retries,
     });
+    if (opts.verbose) {
+        if (hop.diagnostics) |diag| {
+            if (diag.timing.connect_ms != null or diag.timing.query_ms != null) {
+                try w.writeAll(",\"diagnostics\":{\"timing\":{");
+                var first_t = true;
+                if (diag.timing.connect_ms) |ms| {
+                    try w.print("\"connect_ms\":{d}", .{ms});
+                    first_t = false;
+                }
+                if (diag.timing.query_ms) |ms| {
+                    if (!first_t) try w.writeByte(',');
+                    try w.print("\"query_ms\":{d}", .{ms});
+                }
+                try w.writeAll("}}");
+            }
+        }
+    }
 
     try w.print(",\"result\":{{\"kind\":\"{s}\",\"authoritative\":{}", .{
         hop.kind.label(),

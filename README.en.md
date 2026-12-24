@@ -329,8 +329,8 @@ qiz trace internal.example A --root 10.0.0.53 --root 10.0.0.54:5353
 qiz trace -r 1.1.1.1 --verbose
 ```
 
-- `--max-queries <n>` defaults to `64`; supports `--json` (structured per-hop delegation chain), CD/AD, EDNS, `-4/-6`, `--bind`, `--proxy`, `--timeout`, `--retries`, and `-v`.
-- Falls back to the system resolver when NS glue is unavailable (noted in output); fails over to the next NS on timeout or `FORMERR`/`SERVFAIL`/`NOTIMP`/`REFUSED`; does not follow cross-zone CNAME chains by default (pass `--follow-cname` to restart iterative trace across zones with loop detection).
+- `--max-queries <n>` defaults to `64` (including retries and TCP fallbacks); supports `--json` (structured per-hop delegation chain), CD/AD, EDNS, `-4/-6`, `--bind`, `--proxy`, `--timeout`, `--retries`, and `-v`.
+- When NS glue is unavailable, resolves NS addresses iteratively via custom `--root` servers or falls back to the system resolver for built-in root hints (noted in output); fails over to the next NS on timeout or `FORMERR`/`SERVFAIL`/`NOTIMP`/`REFUSED`; does not follow cross-zone CNAME chains by default (pass `--follow-cname` to restart iterative trace across zones with loop detection).
 - Exits `0` only on an authoritative `NOERROR` or authoritative `NXDOMAIN` response; exits non-zero otherwise.
 - Rejects `@server`/`--server`, `--port`, `--file`, `--short`, DoT/DoH/DoQ, and RD/DO overrides.
 

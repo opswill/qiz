@@ -9,10 +9,12 @@ const Server = @import("../options.zig").Server;
 const request = @import("request.zig");
 const execute = @import("execute.zig");
 const iterative = @import("iterative.zig");
+const resolver_config = @import("resolver_config.zig");
 const dns_text = @import("../output/dns_text.zig");
 const response_output = @import("../output/response.zig");
 const trace_output = @import("../output/trace.zig");
 const compat_resolver = @import("../platform/compat/resolver.zig");
+const random = @import("../platform/compat/random.zig");
 const diag_types = @import("../query_diagnostics.zig");
 
 const AnswerSummary = struct {
@@ -47,12 +49,45 @@ const HopResponse = struct {
 /// Returns true when the trace reaches an authoritative NOERROR or NXDOMAIN response.
 pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdout: *std.Io.Writer) !bool {
     const json_mode = opts.output == .json;
+    const effective_family = resolver_config.effectiveAddressFamily(opts);
     const trace_started = std.Io.Clock.Timestamp.now(io, .awake);
+    const raw_name = opts.name orelse return error.MissingName;
+    if (!opts.idn_enabled and idn.hasNonAscii(raw_name)) return error.UnsupportedFeature;
     const target_ascii = if (opts.idn_enabled)
-        try idn.toAscii(allocator, opts.name.?)
+        try idn.toAscii(allocator, raw_name)
     else
-        idn.Name{ .text = opts.name.?, .owned = false };
+        idn.Name{ .text = raw_name, .owned = false };
     defer target_ascii.deinit(allocator);
+
+    // Prepare session-scoped 8-byte client cookie if `--cookie` was requested without an explicit value.
+    var cookie_hex_buf: [16]u8 = undefined;
+    var session_cookie: ?[]const u8 = opts.cookie;
+    if (opts.cookie) |cval| {
+        if (cval.len == 0) {
+            var raw_cookie: [8]u8 = undefined;
+            random.fill(&raw_cookie);
+            const hex_chars = "0123456789abcdef";
+            for (raw_cookie, 0..) |b, i| {
+                cookie_hex_buf[i * 2] = hex_chars[b >> 4];
+                cookie_hex_buf[i * 2 + 1] = hex_chars[b & 0x0f];
+            }
+            session_cookie = &cookie_hex_buf;
+        }
+    }
+
+    // Pre-validate initial request construction (DNS name syntax, --padding vs --bufsize)
+    // before emitting any stdout header so argument errors exit cleanly with code 2.
+    {
+        var probe_opts = opts.*;
+        probe_opts.servers = .empty;
+        probe_opts.name = target_ascii.text;
+        probe_opts.owned_name = false;
+        probe_opts.rd = false;
+        probe_opts.dnssec_ok = opts.edns;
+        probe_opts.cookie = session_cookie;
+        const probe_pkt = try request.build(allocator, &probe_opts);
+        allocator.free(probe_pkt);
+    }
 
     var servers = try iterative.initialServers(allocator, opts);
     defer iterative.freeServerList(allocator, &servers);
@@ -65,8 +100,16 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
         try trace_output.printStart(stdout, opts, servers.items);
     }
 
+    var remaining_requests: u32 = opts.max_queries;
+    // Per-request timeouts are enforced by `opts.timeout_ms`; keep the budget deadline wide
+    // so `QueryLimitExceeded` is never shadowed by a tight aggregate deadline.
+    var budget: execute.Budget = .{
+        .io = io,
+        .remaining_requests = &remaining_requests,
+        .deadline = trace_started.addDuration(.{ .raw = .fromMilliseconds(86_400_000), .clock = .awake }),
+    };
+
     var step: u32 = 0;
-    var query_count: u32 = 0;
     var current_zone = try allocator.dupe(u8, ".");
     defer allocator.free(current_zone);
     var current_name = try allocator.dupe(u8, target_ascii.text);
@@ -84,7 +127,7 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
 
         var budget_exhausted = false;
         for (servers.items, 0..) |server, server_index| {
-            if (query_count >= opts.max_queries) {
+            if (remaining_requests == 0) {
                 budget_exhausted = true;
                 break;
             }
@@ -92,21 +135,43 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
             defer iterative.freeLocalServers(allocator, &local);
             local.name = current_name;
             local.owned_name = false;
+            local.cookie = session_cookie;
 
-            const packet = try request.build(allocator, &local);
+            const packet = request.build(allocator, &local) catch |err| {
+                if (err == error.OutOfMemory) return err;
+                last_err = err;
+                break;
+            };
             errdefer allocator.free(packet);
             const started = std.Io.Clock.Timestamp.now(io, .awake);
-            query_count += 1;
-            var result = execute.queryServer(io, allocator, &local, packet, 0) catch |err| {
+            var result = execute.queryServerWithBudget(io, allocator, &local, packet, 0, &budget) catch |err| {
                 allocator.free(packet);
                 if (err == error.OutOfMemory or err == error.Canceled) return err;
+                if (err == error.QueryLimitExceeded) {
+                    budget_exhausted = true;
+                    break;
+                }
+                if (err == error.DeadlineExceeded) {
+                    last_err = error.Timeout;
+                    break;
+                }
                 last_err = err;
                 continue;
             };
             errdefer result.deinit(allocator);
 
-            const candidate_header = try dns.parseHeader(result.response);
-            const candidate_rcode = try dns_text.responseRcode(result.response, candidate_header.rcode);
+            const candidate_header = dns.parseHeader(result.response) catch |err| {
+                result.deinit(allocator);
+                allocator.free(packet);
+                last_err = err;
+                continue;
+            };
+            const candidate_rcode = dns_text.responseRcode(result.response, candidate_header.rcode) catch |err| {
+                result.deinit(allocator);
+                allocator.free(packet);
+                last_err = err;
+                continue;
+            };
             if (iterative.shouldFailoverRcode(candidate_rcode) and server_index + 1 < servers.items.len) {
                 result.deinit(allocator);
                 allocator.free(packet);
@@ -138,11 +203,11 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
         var active_hop = hop orelse {
             if (json_mode) {
                 if (budget_exhausted) {
-                    try json_rec.finish(stdout, opts, false, .max_queries_reached, "max queries reached", null, query_count, elapsedMs(io, trace_started));
+                    try json_rec.finish(stdout, opts, false, .max_queries_reached, "max queries reached", null, budget.requests_sent, elapsedMs(io, trace_started));
                 } else if (last_err == error.Timeout) {
-                    try json_rec.finish(stdout, opts, false, .timeout, "timeout", last_err, query_count, elapsedMs(io, trace_started));
+                    try json_rec.finish(stdout, opts, false, .timeout, "timeout", last_err, budget.requests_sent, elapsedMs(io, trace_started));
                 } else {
-                    try json_rec.finish(stdout, opts, false, .network_error, @errorName(last_err), last_err, query_count, elapsedMs(io, trace_started));
+                    try json_rec.finish(stdout, opts, false, .network_error, @errorName(last_err), last_err, budget.requests_sent, elapsedMs(io, trace_started));
                 }
             } else if (budget_exhausted) {
                 try trace_output.printStopped(stdout, opts.color_enabled, true, "max queries reached");
@@ -175,26 +240,29 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                     &json_rec,
                     opts,
                     &display,
-                    makeHopRecord(step + 1, current_zone, &active_hop, header, full_rcode, if (authoritative_nxdomain) .authoritative_nxdomain else .@"error", null, null),
+                    makeHopRecord(step + 1, current_zone, current_name, &active_hop, header, full_rcode, if (authoritative_nxdomain) .authoritative_nxdomain else .@"error", null, null),
                     authoritative_nxdomain,
                     if (authoritative_nxdomain) .authoritative_nxdomain else .error_rcode,
                     reason,
-                    query_count,
+                    budget.requests_sent,
                     trace_started,
                 );
             }
             try printHopHeader(stdout, opts, step + 1, current_zone, &active_hop, full_rcode, if (authoritative_nxdomain) "authoritative (AA)" else "stopped", null);
             try printHopBody(stdout, allocator, opts, &display, &active_hop, full_rcode == 3);
             if (authoritative_nxdomain) {
-                try trace_output.printComplete(stdout, opts.color_enabled, query_count, "authoritative NXDOMAIN");
+                try trace_output.printComplete(stdout, opts.color_enabled, budget.requests_sent, "authoritative NXDOMAIN");
                 return true;
             }
-            try trace_output.printStoppedStatus(stdout, opts.color_enabled, rcode_name, query_count);
+            try trace_output.printStoppedStatus(stdout, opts.color_enabled, rcode_name, budget.requests_sent);
             return false;
         }
         if (header.aa == 1) {
             var answer_summary = if (header.ancount != 0)
-                try inspectAnswers(allocator, active_hop.response, opts.qtype)
+                inspectAnswers(allocator, active_hop.response, opts.qtype) catch |err| {
+                    if (err == error.OutOfMemory) return err;
+                    return finishParseFailure(io, stdout, &json_rec, opts, err, budget.requests_sent, trace_started);
+                }
             else
                 AnswerSummary{};
             defer answer_summary.deinit(allocator);
@@ -210,11 +278,11 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                             &json_rec,
                             opts,
                             &display,
-                            makeHopRecord(step + 1, current_zone, &active_hop, header, full_rcode, .authoritative_answer, target, null),
+                            makeHopRecord(step + 1, current_zone, current_name, &active_hop, header, full_rcode, .authoritative_answer, target, null),
                             false,
                             .cname_loop,
                             "CNAME loop or redirect limit reached",
-                            query_count,
+                            budget.requests_sent,
                             trace_started,
                         );
                     }
@@ -224,7 +292,7 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                     return false;
                 }
                 if (json_mode) {
-                    var followed_hop = makeHopRecord(step + 1, current_zone, &active_hop, header, full_rcode, .authoritative_answer, null, null);
+                    var followed_hop = makeHopRecord(step + 1, current_zone, current_name, &active_hop, header, full_rcode, .authoritative_answer, null, null);
                     followed_hop.cname_followed = target;
                     try json_rec.appendHop(opts, &display, followed_hop);
                 } else {
@@ -244,11 +312,11 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                     &json_rec,
                     opts,
                     &display,
-                    makeHopRecord(step + 1, current_zone, &active_hop, header, full_rcode, if (is_nodata) .authoritative_nodata else .authoritative_answer, cname_target, null),
+                    makeHopRecord(step + 1, current_zone, current_name, &active_hop, header, full_rcode, if (is_nodata) .authoritative_nodata else .authoritative_answer, cname_target, null),
                     true,
                     if (is_nodata) .authoritative_nodata else .authoritative_answer,
                     null,
-                    query_count,
+                    budget.requests_sent,
                     trace_started,
                 );
             }
@@ -259,15 +327,21 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                 try trace_output.printCnameNotFollowed(stdout, allocator, &display, target);
             }
             try printHopBody(stdout, allocator, opts, &display, &active_hop, header.ancount == 0);
-            try trace_output.printComplete(stdout, opts.color_enabled, query_count, "authoritative response");
+            try trace_output.printComplete(stdout, opts.color_enabled, budget.requests_sent, "authoritative response");
             return true;
         }
 
-        var referral = try iterative.parseReferral(allocator, active_hop.response, opts.address_family, current_zone);
+        var referral = iterative.parseReferral(allocator, active_hop.response, effective_family, current_zone) catch |err| {
+            if (err == error.OutOfMemory) return err;
+            return finishParseFailure(io, stdout, &json_rec, opts, err, budget.requests_sent, trace_started);
+        };
         defer referral.deinit(allocator);
 
         if (header.ancount != 0) {
-            var answer_summary = try inspectAnswers(allocator, active_hop.response, opts.qtype);
+            var answer_summary = inspectAnswers(allocator, active_hop.response, opts.qtype) catch |err| {
+                if (err == error.OutOfMemory) return err;
+                return finishParseFailure(io, stdout, &json_rec, opts, err, budget.requests_sent, trace_started);
+            };
             defer answer_summary.deinit(allocator);
 
             const cname_target = unfollowedCnameTarget(&answer_summary, opts.qtype);
@@ -289,11 +363,11 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                             &json_rec,
                             opts,
                             &display,
-                            makeHopRecord(step + 1, current_zone, &active_hop, header, full_rcode, .non_authoritative_cname_referral, target, deleg),
+                            makeHopRecord(step + 1, current_zone, current_name, &active_hop, header, full_rcode, .non_authoritative_cname_referral, target, deleg),
                             false,
                             .cname_loop,
                             "CNAME loop or redirect limit reached",
-                            query_count,
+                            budget.requests_sent,
                             trace_started,
                         );
                     }
@@ -303,7 +377,7 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                     return false;
                 }
                 if (json_mode) {
-                    var followed_hop = makeHopRecord(step + 1, current_zone, &active_hop, header, full_rcode, .non_authoritative_cname_referral, null, deleg);
+                    var followed_hop = makeHopRecord(step + 1, current_zone, current_name, &active_hop, header, full_rcode, .non_authoritative_cname_referral, null, deleg);
                     followed_hop.cname_followed = target;
                     try json_rec.appendHop(opts, &display, followed_hop);
                 } else {
@@ -328,11 +402,11 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                     &json_rec,
                     opts,
                     &display,
-                    makeHopRecord(step + 1, current_zone, &active_hop, header, full_rcode, if (is_cname_referral) .non_authoritative_cname_referral else .non_authoritative_answer, cname_target, deleg),
+                    makeHopRecord(step + 1, current_zone, current_name, &active_hop, header, full_rcode, if (is_cname_referral) .non_authoritative_cname_referral else .non_authoritative_answer, cname_target, deleg),
                     false,
                     if (is_cname_referral) .non_authoritative_cname_referral else .non_authoritative_answer,
                     if (is_cname_referral) "non-authoritative CNAME referral (target not followed)" else "non-authoritative answer; recursive resolver or DNS interception",
-                    query_count,
+                    budget.requests_sent,
                     trace_started,
                 );
             }
@@ -356,9 +430,38 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
             return false;
         }
 
+        // Non-authoritative empty response without any NS records is not a referral.
+        if (referral.ns_names.items.len == 0) {
+            if (json_mode) {
+                return finishJsonWithHop(
+                    io,
+                    stdout,
+                    &json_rec,
+                    opts,
+                    &display,
+                    makeHopRecord(step + 1, current_zone, current_name, &active_hop, header, full_rcode, .non_authoritative_answer, null, null),
+                    false,
+                    .no_delegation,
+                    "non-authoritative response contained no NS delegation",
+                    budget.requests_sent,
+                    trace_started,
+                );
+            }
+            try printHopHeader(stdout, opts, step + 1, current_zone, &active_hop, full_rcode, "non-authoritative response (no delegation)", null);
+            try printHopBody(stdout, allocator, opts, &display, &active_hop, true);
+            try trace_output.printStopped(stdout, opts.color_enabled, false, "non-authoritative response contained no NS delegation");
+            return false;
+        }
+
         // Validate delegation scope and forward progress to prevent infinite loops or off-path referrals.
         if (referral.owner) |owner| {
-            if (!iterative.isSubdomainOf(current_name, owner) or !iterative.isStrictDescendant(owner, current_zone)) {
+            // DS records live at the parent zone; never follow a referral to qname itself for qtype == DS.
+            const ds_self_referral = opts.qtype == 43 and std.ascii.eqlIgnoreCase(iterative.trimDot(owner), iterative.trimDot(current_name));
+            if (ds_self_referral or !iterative.isSubdomainOf(current_name, owner) or !iterative.isStrictDescendant(owner, current_zone)) {
+                const stop_reason = if (ds_self_referral)
+                    "DS query received referral to child zone instead of parent authoritative answer"
+                else
+                    "referral did not make delegation progress";
                 if (json_mode) {
                     return finishJsonWithHop(
                         io,
@@ -366,7 +469,7 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                         &json_rec,
                         opts,
                         &display,
-                        makeHopRecord(step + 1, current_zone, &active_hop, header, full_rcode, .referral, null, .{
+                        makeHopRecord(step + 1, current_zone, current_name, &active_hop, header, full_rcode, .referral, null, .{
                             .zone = owner,
                             .ns_names = referral.ns_names.items,
                             .addresses = referral.servers.items,
@@ -375,15 +478,15 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                         }),
                         false,
                         .no_delegation_progress,
-                        "referral did not make delegation progress",
-                        query_count,
+                        stop_reason,
+                        budget.requests_sent,
                         trace_started,
                     );
                 }
                 try printHopHeader(stdout, opts, step + 1, current_zone, &active_hop, full_rcode, "referral", owner);
                 try trace_output.printDelegation(stdout, opts.color_enabled, referral.ns_names.items.len, referral.servers.items.len, null);
                 if (opts.verbose) try printHopVerbose(stdout, allocator, &display, &active_hop);
-                try trace_output.printStopped(stdout, opts.color_enabled, false, "referral did not make delegation progress");
+                try trace_output.printStopped(stdout, opts.color_enabled, false, stop_reason);
                 return false;
             }
         }
@@ -394,46 +497,21 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
 
         var resolved_via_system = false;
         if (next.items.len == 0) {
-            if (referral.ns_names.items.len == 0) {
-                if (json_mode) {
-                    return finishJsonWithHop(
-                        io,
-                        stdout,
-                        &json_rec,
-                        opts,
-                        &display,
-                        makeHopRecord(step + 1, current_zone, &active_hop, header, full_rcode, .referral, null, .{
-                            .zone = referral.owner,
-                            .ns_names = &.{},
-                            .addresses = &.{},
-                            .next = null,
-                            .resolved_via_system = false,
-                        }),
-                        false,
-                        .no_usable_glue,
-                        "referral contained no usable glue addresses",
-                        query_count,
-                        trace_started,
-                    );
-                }
-                try printHopHeader(stdout, opts, step + 1, current_zone, &active_hop, full_rcode, "referral", referral.owner);
-                try trace_output.printDelegation(stdout, opts.color_enabled, 0, 0, null);
-                if (opts.verbose) try printHopVerbose(stdout, allocator, &display, &active_hop);
-                try trace_output.printStopped(stdout, opts.color_enabled, false, "referral contained no usable glue addresses");
-                return false;
-            }
-            var resolved = try resolveNsNames(io, allocator, opts, referral.ns_names.items, &query_count);
+            var resolved = if (opts.trace_roots.items.len != 0)
+                try resolveNsViaCustomRoots(io, allocator, opts, &budget, session_cookie, referral.ns_names.items, effective_family)
+            else
+                try resolveNsNames(io, allocator, opts, referral.ns_names.items, effective_family, &budget);
             if (resolved.items.len == 0) {
                 freeServerList(allocator, &resolved);
                 if (json_mode) {
-                    const maxed = query_count >= opts.max_queries;
+                    const maxed = remaining_requests == 0;
                     return finishJsonWithHop(
                         io,
                         stdout,
                         &json_rec,
                         opts,
                         &display,
-                        makeHopRecord(step + 1, current_zone, &active_hop, header, full_rcode, .referral, null, .{
+                        makeHopRecord(step + 1, current_zone, current_name, &active_hop, header, full_rcode, .referral, null, .{
                             .zone = referral.owner,
                             .ns_names = referral.ns_names.items,
                             .addresses = &.{},
@@ -443,14 +521,14 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                         false,
                         if (maxed) .max_queries_reached else .no_usable_glue,
                         if (maxed) "max queries reached" else "referral contained no usable glue addresses",
-                        query_count,
+                        budget.requests_sent,
                         trace_started,
                     );
                 }
                 try printHopHeader(stdout, opts, step + 1, current_zone, &active_hop, full_rcode, "referral", referral.owner);
                 try trace_output.printDelegation(stdout, opts.color_enabled, referral.ns_names.items.len, 0, null);
                 if (opts.verbose) try printHopVerbose(stdout, allocator, &display, &active_hop);
-                if (query_count >= opts.max_queries) {
+                if (remaining_requests == 0) {
                     try trace_output.printStopped(stdout, opts.color_enabled, false, "max queries reached");
                 } else {
                     try trace_output.printStopped(stdout, opts.color_enabled, false, "referral contained no usable glue addresses");
@@ -458,7 +536,7 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                 return false;
             }
             next = resolved;
-            resolved_via_system = true;
+            resolved_via_system = opts.trace_roots.items.len == 0;
         }
 
         const selected = next.items[0];
@@ -466,6 +544,7 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
             try json_rec.appendHop(opts, &display, makeHopRecord(
                 step + 1,
                 current_zone,
+                current_name,
                 &active_hop,
                 header,
                 full_rcode,
@@ -497,7 +576,24 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
         next = .empty;
     }
     if (json_mode) {
-        try json_rec.finish(stdout, opts, false, .no_usable_glue, "no servers available", null, query_count, elapsedMs(io, trace_started));
+        try json_rec.finish(stdout, opts, false, .no_usable_glue, "no servers available", null, budget.requests_sent, elapsedMs(io, trace_started));
+    }
+    return false;
+}
+
+fn finishParseFailure(
+    io: std.Io,
+    stdout: *std.Io.Writer,
+    json_rec: *trace_output.JsonRecorder,
+    opts: *const Options,
+    err: anyerror,
+    query_count: u32,
+    trace_started: std.Io.Clock.Timestamp,
+) !bool {
+    if (opts.output == .json) {
+        try json_rec.finish(stdout, opts, false, .network_error, @errorName(err), err, query_count, elapsedMs(io, trace_started));
+    } else {
+        try trace_output.printStopped(stdout, opts.color_enabled, true, @errorName(err));
     }
     return false;
 }
@@ -527,6 +623,7 @@ fn elapsedMs(io: std.Io, started: std.Io.Clock.Timestamp) u64 {
 fn makeHopRecord(
     step: u32,
     zone: []const u8,
+    qname: []const u8,
     active_hop: *const HopResponse,
     header: dns.Header,
     full_rcode: u16,
@@ -537,6 +634,7 @@ fn makeHopRecord(
     return .{
         .step = step,
         .zone = zone,
+        .qname = qname,
         .server_name = active_hop.name,
         .server_host = active_hop.host,
         .server_port = active_hop.port,
@@ -549,6 +647,7 @@ fn makeHopRecord(
         .kind = kind,
         .cname_not_followed = cname_not_followed,
         .delegation = delegation,
+        .diagnostics = &active_hop.diagnostics,
     };
 }
 
@@ -631,15 +730,76 @@ fn unfollowedCnameTarget(summary: *const AnswerSummary, qtype: u16) ?[]const u8 
     return summary.last_cname_target;
 }
 
+/// Resolve NS hostnames iteratively via custom `--root` servers so private/split-horizon
+/// traces do not leak NS lookups to the host's system resolver.
+fn resolveNsViaCustomRoots(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    opts: *const Options,
+    budget: *execute.Budget,
+    session_cookie: ?[]const u8,
+    ns_names: []const []const u8,
+    family: AddressFamily,
+) !std.ArrayList(Server) {
+    var iter_resolver = iterative.IterativeResolver.init(allocator, opts) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return .empty,
+    };
+    defer iter_resolver.deinit();
+
+    var out: std.ArrayList(Server) = .empty;
+    errdefer freeServerList(allocator, &out);
+
+    const qtypes: []const u16 = switch (family) {
+        .any => &.{ 1, 28 },
+        .ipv4 => &.{1},
+        .ipv6 => &.{28},
+    };
+
+    for (ns_names) |ns_name| {
+        if (budget.remaining_requests.* == 0) break;
+        var per_ns_added: usize = 0;
+        for (qtypes) |qt| {
+            if (budget.remaining_requests.* == 0 or per_ns_added >= 2) break;
+            var resolved = iter_resolver.resolve(io, opts, budget, session_cookie, ns_name, qt, false, null, null) catch |err| {
+                if (err == error.OutOfMemory or err == error.Canceled) return err;
+                if (err == error.QueryLimitExceeded or err == error.DeadlineExceeded) return out;
+                continue;
+            };
+            defer resolved.deinit(allocator);
+
+            const hdr = dns.parseHeader(resolved.response) catch continue;
+            var pos: usize = 12;
+            dns.skipQuestions(resolved.response, &pos, hdr.qdcount) catch continue;
+            for (0..hdr.ancount) |_| {
+                const rr = dns.parseResourceRecord(resolved.response, &pos, allocator) catch break;
+                defer allocator.free(rr.name);
+                if (rr.rtype != qt) continue;
+                if (!std.ascii.eqlIgnoreCase(iterative.trimDot(rr.name), iterative.trimDot(ns_name))) continue;
+                const ip = (dns.extractIpFromRdata(rr.rtype, rr.rdata, allocator) catch continue) orelse continue;
+                errdefer allocator.free(ip);
+                const name_copy = try allocator.dupe(u8, ns_name);
+                errdefer allocator.free(name_copy);
+                try out.append(allocator, .{ .original = name_copy, .host = ip, .port = 53, .owned_host = true });
+                per_ns_added += 1;
+                if (out.items.len >= 4) return out;
+                if (per_ns_added >= 2) break;
+            }
+        }
+    }
+    return out;
+}
+
 /// Resolve NS hostnames to IP addresses using the system resolver when a referral lacks glue.
 fn resolveNsNames(
     io: std.Io,
     allocator: std.mem.Allocator,
     opts: *const Options,
     ns_names: []const []const u8,
-    query_count: *u32,
+    family: AddressFamily,
+    budget: *execute.Budget,
 ) !std.ArrayList(Server) {
-    var system_servers = compat_resolver.systemDnsServers(io, allocator, switch (opts.address_family) {
+    var system_servers = compat_resolver.systemDnsServers(io, allocator, switch (family) {
         .any => .any,
         .ipv4 => .ipv4,
         .ipv6 => .ipv6,
@@ -654,19 +814,22 @@ fn resolveNsNames(
     errdefer freeServerList(allocator, &out);
 
     for (ns_names) |ns_name| {
-        if (query_count.* >= opts.max_queries) break;
-        var ips = try resolveSingleName(io, allocator, opts, system_servers.items, ns_name, query_count);
+        if (budget.remaining_requests.* == 0) break;
+        var ips = try resolveSingleName(io, allocator, opts, system_servers.items, ns_name, family, budget);
         defer {
             for (ips.items) |ip| allocator.free(ip);
             ips.deinit(allocator);
         }
+        var per_ns_added: usize = 0;
         for (ips.items) |ip| {
             const name_copy = try allocator.dupe(u8, ns_name);
             errdefer allocator.free(name_copy);
             const ip_copy = try allocator.dupe(u8, ip);
             errdefer allocator.free(ip_copy);
             try out.append(allocator, .{ .original = name_copy, .host = ip_copy, .port = 53, .owned_host = true });
+            per_ns_added += 1;
             if (out.items.len >= 4) return out;
+            if (per_ns_added >= 2) break;
         }
     }
     return out;
@@ -678,7 +841,8 @@ fn resolveSingleName(
     opts: *const Options,
     system_servers: []const []const u8,
     name: []const u8,
-    query_count: *u32,
+    family: AddressFamily,
+    budget: *execute.Budget,
 ) !std.ArrayList([]u8) {
     var ips: std.ArrayList([]u8) = .empty;
     errdefer {
@@ -686,22 +850,31 @@ fn resolveSingleName(
         ips.deinit(allocator);
     }
 
-    const qtypes: []const u16 = switch (opts.address_family) {
+    const qtypes: []const u16 = switch (family) {
         .any => &.{ 1, 28 },
         .ipv4 => &.{1},
         .ipv6 => &.{28},
     };
     for (qtypes) |qtype| {
         for (system_servers) |server_host| {
-            if (query_count.* >= opts.max_queries) return ips;
-            const ok = resolveRecord(io, allocator, opts, server_host, name, qtype, &ips, query_count) catch |err| {
+            if (budget.remaining_requests.* == 0) return ips;
+            const ok = resolveRecord(io, allocator, opts, server_host, name, qtype, &ips, budget) catch |err| {
                 if (err == error.OutOfMemory or err == error.Canceled) return err;
+                if (err == error.QueryLimitExceeded or err == error.DeadlineExceeded) return ips;
                 continue;
             };
             if (ok) break;
         }
     }
     return ips;
+}
+
+fn isLoopbackLiteral(host: []const u8) bool {
+    const parsed = dns.ip_literal.parse(host) catch return false;
+    return switch (parsed) {
+        .ip4 => |ip| ip[0] == 127,
+        .ip6 => |ip| std.mem.eql(u8, &ip, &([15]u8{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 } ++ [1]u8{1})),
+    };
 }
 
 /// Returns true when the server answered cleanly (NOERROR or NXDOMAIN) so callers do not fail over.
@@ -713,16 +886,26 @@ fn resolveRecord(
     name: []const u8,
     qtype: u16,
     ips: *std.ArrayList([]u8),
-    query_count: *u32,
+    budget: *execute.Budget,
 ) !bool {
     var local = opts.*;
     local.servers = .empty;
     local.rd = true;
+    local.cd = false;
+    local.ad = false;
     local.name = name;
     local.qtype = qtype;
     local.qclass = 1;
     local.owned_name = false;
     local.edns = false;
+    if (local.proxy == null) {
+        if (local.bind_addr) |bind_addr| {
+            if (isLoopbackLiteral(server_host) and !isLoopbackLiteral(bind_addr)) {
+                local.bind_addr = null;
+                local.bind_port = 0;
+            }
+        }
+    }
 
     const host = try allocator.dupe(u8, server_host);
     errdefer allocator.free(host);
@@ -731,8 +914,7 @@ fn resolveRecord(
 
     const packet = try request.build(allocator, &local);
     defer allocator.free(packet);
-    query_count.* += 1;
-    var result = try execute.queryServer(io, allocator, &local, packet, 0);
+    var result = try execute.queryServerWithBudget(io, allocator, &local, packet, 0, budget);
     defer result.deinit(allocator);
 
     const header = try dns.parseHeader(result.response);
