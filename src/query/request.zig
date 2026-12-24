@@ -86,7 +86,10 @@ pub fn build(allocator: std.mem.Allocator, opts: *const Options) ![]u8 {
             });
         }
 
-        if (opts.padding != null and packetLenWithEdns(builder.sections.items.len, edns_options.items) > opts.udp_size) return error.PaddingTooLarge;
+        if (opts.padding != null) {
+            const max_len: usize = if (opts.protocol == .udp or opts.udp_size_set) opts.udp_size else std.math.maxInt(u16);
+            if (packetLenWithEdns(builder.sections.items.len, edns_options.items) > max_len) return error.PaddingTooLarge;
+        }
         const edns = dns.edns.EdnsOpt{
             .udp_size = opts.udp_size,
             .extended_rcode = 0,

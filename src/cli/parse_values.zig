@@ -309,21 +309,26 @@ fn parseServer(raw: []const u8, port_override: ?u16) !Server {
     if (text.len > 0 and text[0] == '[') {
         const end = std.mem.findScalar(u8, text, ']') orelse return error.InvalidServer;
         host = text[1..end];
+        const parsed = dns.ip_literal.parse(host) catch return error.InvalidServer;
+        if (parsed != .ip6) return error.InvalidServer;
         if (end + 1 < text.len) {
             if (text[end + 1] != ':') return error.InvalidServer;
-            const uri_port = try std.fmt.parseInt(u16, text[end + 2 ..], 10);
+            const uri_port = parseStrictPort(text[end + 2 ..]) orelse return error.InvalidServer;
             if (port_override == null) port = uri_port;
             port_explicit = true;
         }
     } else if (std.mem.findScalarLast(u8, text, ':')) |colon| {
         if (std.mem.findScalar(u8, text, ':') == colon) {
             host = text[0..colon];
-            const uri_port = try std.fmt.parseInt(u16, text[colon + 1 ..], 10);
+            const uri_port = parseStrictPort(text[colon + 1 ..]) orelse return error.InvalidServer;
             if (port_override == null) port = uri_port;
             port_explicit = true;
         }
     }
-    if (host.len == 0) return error.InvalidServer;
+    if (host.len == 0 or std.mem.findAny(u8, host, "[]?#@\\") != null) return error.InvalidServer;
+    for (host) |ch| {
+        if (ch <= ' ' or ch == 0x7f) return error.InvalidServer;
+    }
     return .{
         .original = raw,
         .host = host,
@@ -408,7 +413,7 @@ fn isReservedDohHeader(name: []const u8) bool {
 
 pub fn parseProxy(raw: []const u8) !options_mod.Proxy {
     const prefix = "socks5://";
-    if (!std.mem.startsWith(u8, raw, prefix)) return error.UnsupportedProxyScheme;
+    if (!std.ascii.startsWithIgnoreCase(raw, prefix)) return error.UnsupportedProxyScheme;
     var text = raw[prefix.len..];
 
     var username: ?[]const u8 = null;
@@ -428,17 +433,22 @@ pub fn parseProxy(raw: []const u8) !options_mod.Proxy {
     if (text.len > 0 and text[0] == '[') {
         const end = std.mem.findScalar(u8, text, ']') orelse return error.InvalidProxy;
         host = text[1..end];
+        const parsed = dns.ip_literal.parse(host) catch return error.InvalidProxy;
+        if (parsed != .ip6) return error.InvalidProxy;
         if (end + 1 < text.len) {
             if (text[end + 1] != ':') return error.InvalidProxy;
-            port = try std.fmt.parseInt(u16, text[end + 2 ..], 10);
+            port = parseStrictPort(text[end + 2 ..]) orelse return error.InvalidProxy;
         }
     } else if (std.mem.findScalarLast(u8, text, ':')) |colon| {
         if (std.mem.findScalar(u8, text, ':') == colon) {
             host = text[0..colon];
-            port = try std.fmt.parseInt(u16, text[colon + 1 ..], 10);
+            port = parseStrictPort(text[colon + 1 ..]) orelse return error.InvalidProxy;
         }
     }
-    if (host.len == 0 or port == null or port.? == 0) return error.InvalidProxy;
+    if (host.len == 0 or port == null or port.? == 0 or std.mem.findAny(u8, host, "[]/?#\\") != null) return error.InvalidProxy;
+    for (host) |ch| {
+        if (ch <= ' ' or ch == 0x7f) return error.InvalidProxy;
+    }
     return .{ .host = host, .port = port.?, .username = username, .password = password };
 }
 

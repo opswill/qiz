@@ -5,6 +5,7 @@ const bssl = @import("../platform/bindings/boringssl.zig");
 const net = @import("../platform/compat/net.zig");
 const tls_ca = @import("../platform/compat/tls_ca.zig");
 const dns = @import("../dns/wire.zig");
+const idn = @import("../dns/idn.zig");
 const diag_types = @import("../query_diagnostics.zig");
 
 pub const SSL = bssl.SSL;
@@ -205,8 +206,10 @@ pub fn configurePeer(comptime api: type, allocator: std.mem.Allocator, ssl: *api
         }
         return;
     }
-    // RFC 6066 §3 forbids trailing root dots in TLS SNI hostnames.
-    const name = if (raw_name.len > 1 and raw_name[raw_name.len - 1] == '.') raw_name[0 .. raw_name.len - 1] else raw_name;
+    // RFC 6066 §3 forbids trailing root dots and requires ASCII (Punycode) in TLS SNI hostnames.
+    const ascii = try idn.toAscii(allocator, raw_name);
+    defer ascii.deinit(allocator);
+    const name = if (ascii.text.len > 1 and ascii.text[ascii.text.len - 1] == '.') ascii.text[0 .. ascii.text.len - 1] else ascii.text;
     const name_z = try allocator.dupeSentinel(u8, name, 0);
     defer allocator.free(name_z);
     if (api.SSL_set_tlsext_host_name(ssl, name_z.ptr) != 1) return error.TlsHandshakeFailed;

@@ -1,5 +1,6 @@
 // Shared authority and request-path helpers for HTTPS and DoH protocol clients.
 const std = @import("std");
+const idn = @import("../../dns/idn.zig");
 const Options = @import("../../options.zig").Options;
 const Server = @import("../../options.zig").Server;
 
@@ -15,7 +16,10 @@ pub fn authorityForHost(allocator: std.mem.Allocator, host: []const u8, port: u1
 
 /// Builds the DoH Host / :authority value, honoring `--tls-server-name` consistently across H1/H2/H3.
 pub fn authorityValue(allocator: std.mem.Allocator, opts: *const Options, server: Server) ![]u8 {
-    return authorityForHost(allocator, opts.tls_server_name orelse server.host, server.port);
+    const raw_host = opts.tls_server_name orelse server.host;
+    const ascii = try idn.toAscii(allocator, raw_host);
+    defer ascii.deinit(allocator);
+    return authorityForHost(allocator, ascii.text, server.port);
 }
 
 /// Builds the :path header for a DoH request. When `get_packet` is non-null the

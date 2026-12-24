@@ -88,7 +88,7 @@ pub fn runWithEnv(
     };
 
     if (opts.command == .query or opts.command == .bench or (opts.command == .verify and !opts.verify_iterative)) try resolver.fillDefaultServer(io, allocator, &opts);
-    if (opts.command == .query and opts.search) try resolver.fillSearchConfig(io, allocator, &opts);
+    if (opts.command == .query and opts.search and !opts.reverse) try resolver.fillSearchConfig(io, allocator, &opts);
 
     switch (opts.command) {
         .bench => {
@@ -167,14 +167,14 @@ pub fn runWithEnv(
     }
 
     if (opts.query_types.items.len > 1) {
-        queryMultiTypes(io, allocator, &opts, stdout) catch |err| {
+        queryMultiTypes(io, allocator, &opts, stdout, stderr) catch |err| {
             if (err == error.QueryFailedPrinted) return 1;
             return err;
         };
         return 0;
     }
 
-    queryOnce(io, allocator, &opts, stdout) catch |err| {
+    queryOnce(io, allocator, &opts, stdout, stderr) catch |err| {
         if (err == error.QueryFailedPrinted) return 1;
         return err;
     };
@@ -255,7 +255,7 @@ fn readQueryInput(io: std.Io, allocator: std.mem.Allocator, path: []const u8) ![
     };
 }
 
-fn queryMultiTypes(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdout: *std.Io.Writer) !void {
+fn queryMultiTypes(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdout: *std.Io.Writer, stderr: *std.Io.Writer) !void {
     const original_qtype = opts.qtype;
     defer opts.qtype = original_qtype;
 
@@ -279,7 +279,7 @@ fn queryMultiTypes(io: std.Io, allocator: std.mem.Allocator, opts: *Options, std
     for (opts.query_types.items, 0..) |qtype, i| {
         if (i != 0 and opts.output != .short) try stdout.writeByte('\n');
         opts.qtype = qtype;
-        if (!try queryHumanValue(io, allocator, opts, stdout)) failed = true;
+        if (!try queryHumanValue(io, allocator, opts, stdout, stderr)) failed = true;
     }
     if (failed) return error.QueryFailedPrinted;
 }
@@ -328,7 +328,7 @@ fn queryFile(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdout: *
     for (queries.items, 0..) |line, i| {
         if (i != 0 and opts.output != .short) try stdout.writeByte('\n');
         setQueryLine(opts, line);
-        if (!try queryHumanValue(io, allocator, opts, stdout)) failed = true;
+        if (!try queryHumanValue(io, allocator, opts, stdout, stderr)) failed = true;
     }
     if (failed) return error.QueryFailedPrinted;
 }
@@ -357,15 +357,15 @@ fn setQueryLine(opts: *Options, line: QueryLine) void {
     opts.owned_name = false;
 }
 
-fn queryHumanValue(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdout: *std.Io.Writer) !bool {
-    queryOnce(io, allocator, opts, stdout) catch |err| {
+fn queryHumanValue(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdout: *std.Io.Writer, stderr: *std.Io.Writer) !bool {
+    queryOnce(io, allocator, opts, stdout, stderr) catch |err| {
         if (err == error.QueryFailedPrinted) return false;
         return err;
     };
     return true;
 }
 
-fn queryOnce(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdout: *std.Io.Writer) !void {
+fn queryOnce(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdout: *std.Io.Writer, stderr: *std.Io.Writer) !void {
     if (opts.search and !opts.reverse and opts.name != null and opts.search_domains.items.len != 0) {
         var candidates = try search_query.buildCandidates(allocator, opts.name.?, opts.search_domains.items, opts.effective_ndots);
         defer candidates.deinit(allocator);
@@ -379,11 +379,11 @@ fn queryOnce(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdout: *
             opts.name = candidate;
             opts.owned_name = false;
             const is_last = idx + 1 == candidates.items.items.len;
-            if (try queryOnceAttempt(io, allocator, opts, stdout, !is_last)) return;
+            if (try queryOnceAttempt(io, allocator, opts, stdout, stderr, !is_last)) return;
         }
         return;
     }
-    _ = try queryOnceAttempt(io, allocator, opts, stdout, false);
+    _ = try queryOnceAttempt(io, allocator, opts, stdout, stderr, false);
 }
 
 fn queryOnceAttempt(
@@ -391,32 +391,42 @@ fn queryOnceAttempt(
     allocator: std.mem.Allocator,
     opts: *const Options,
     stdout: *std.Io.Writer,
+    stderr: *std.Io.Writer,
     continue_on_nxdomain: bool,
 ) !bool {
     const packet = request.build(allocator, opts) catch |err| {
-        if (opts.output == .json and err != error.OutOfMemory) {
+        if (err == error.OutOfMemory) return err;
+        if (opts.output == .json) {
             try response_output.printJsonErrorValue(stdout, opts, null, err, 0, 0);
             try stdout.writeByte('\n');
             return error.QueryFailedPrinted;
         }
-        return err;
+        if (opts.output == .short) {
+            try printErrorLine(stderr, opts.stderr_color_enabled, @errorName(err), null, null);
+            return error.QueryFailedPrinted;
+        }
+        try response_output.printQueryFailureWithAttempts(stdout, opts, null, err, 0);
+        return error.QueryFailedPrinted;
     };
     defer allocator.free(packet);
 
     const started = std.Io.Clock.Timestamp.now(io, .awake);
-    var result = execute.query(io, allocator, opts, packet) catch |err| {
+    var failure: execute.FailureInfo = .{};
+    var result = execute.queryWithFailure(io, allocator, opts, packet, &failure) catch |err| {
         if (err == error.OutOfMemory or err == error.Canceled) return err;
+        const failed_server: ?usize = if (failure.attempts > 0) failure.server_index else null;
         if (opts.output == .json) {
-            try response_output.printJsonErrorValue(stdout, opts, null, err, elapsedMs(io, started), opts.retries);
+            try response_output.printJsonErrorValue(stdout, opts, failed_server, err, elapsedMs(io, started), failure.retries);
             try stdout.writeByte('\n');
             return error.QueryFailedPrinted;
         }
         if (opts.verbose) try response_output.printVerboseQueryWireStyled(stdout, opts.color_enabled, packet);
-        if (opts.output != .short) {
-            try response_output.printQueryFailure(stdout, opts, null, err);
+        if (opts.output == .short) {
+            try printErrorLine(stderr, opts.stderr_color_enabled, @errorName(err), null, null);
             return error.QueryFailedPrinted;
         }
-        return err;
+        try response_output.printQueryFailureWithAttempts(stdout, opts, failed_server, err, failure.attempts);
+        return error.QueryFailedPrinted;
     };
     defer result.deinit(allocator);
     if (continue_on_nxdomain and search_query.isNxdomainResponse(result.response)) return false;
@@ -470,9 +480,11 @@ fn queryOnceJsonAttempt(
     };
     defer allocator.free(packet);
     const started = std.Io.Clock.Timestamp.now(io, .awake);
-    var result = execute.query(io, allocator, opts, packet) catch |err| {
+    var failure: execute.FailureInfo = .{};
+    var result = execute.queryWithFailure(io, allocator, opts, packet, &failure) catch |err| {
         if (err == error.OutOfMemory or err == error.Canceled) return err;
-        try response_output.printJsonErrorValue(stdout, opts, null, err, elapsedMs(io, started), opts.retries);
+        const failed_server: ?usize = if (failure.attempts > 0) failure.server_index else null;
+        try response_output.printJsonErrorValue(stdout, opts, failed_server, err, elapsedMs(io, started), failure.retries);
         return .done_err;
     };
     defer result.deinit(allocator);

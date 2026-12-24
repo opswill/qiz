@@ -344,8 +344,8 @@ pub fn protocolLabel(http_version: HttpVersion, protocol: Protocol) []const u8 {
 }
 
 pub fn effectiveTlsSni(opts: *const Options, host: []const u8) ?[]const u8 {
-    if (opts.tls_server_name) |sni| return sni;
-    if (dns.ip_literal.parse(host)) |_| return null else |_| return host;
+    const target = opts.tls_server_name orelse host;
+    if (dns.ip_literal.parse(target)) |_| return null else |_| return target;
 }
 
 pub fn errorDescription(err: anyerror) []const u8 {

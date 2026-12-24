@@ -393,7 +393,7 @@ test "verbose query is printed when execution fails before response" {
     try std.testing.expect(std.mem.find(u8, text, "Wire\nQuery ") != null);
     try std.testing.expect(std.mem.find(u8, text, "Response ") == null);
     try std.testing.expect(std.mem.find(u8, text, "Query failed: HostNameTooLong") != null);
-    try std.testing.expect(std.mem.find(u8, text, "Attempts: 3") != null);
+    try std.testing.expect(std.mem.find(u8, text, "Attempts: 1") != null);
 }
 
 test "query, verify, and bench reject multiple servers" {
