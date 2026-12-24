@@ -23,8 +23,8 @@ const RECV_BATCH: usize = 64;
 const SEND_BATCH: usize = 64;
 const MAX_DRAIN_ROUNDS: usize = 16;
 const MIN_RESPONSE_BUF_LEN: usize = 4096;
-/// Upper bound for a cached UDP query template (supports large EDNS padding/options).
-pub const MAX_TEMPLATE_LEN: usize = 4096;
+/// Upper bound for a cached UDP query template (supports full 16-bit DNS/EDNS payloads).
+pub const MAX_TEMPLATE_LEN: usize = std.math.maxInt(u16);
 const RECV_BUFFER_BYTES: u32 = 4 << 20;
 
 pub const Config = struct {
@@ -109,6 +109,8 @@ const Worker = struct {
         start_gate: *start_gate.StartGate,
         shared: *Shared,
         refs: []const bench_transport.UdpSocketRef,
+        ref_offset: usize,
+        total_refs: usize,
         template: []const u8,
         window: usize,
         duration_ms: ?u64,
@@ -116,8 +118,9 @@ const Worker = struct {
     };
 
     pub fn init(self: *Worker, allocator: std.mem.Allocator, args: InitArgs) !void {
-        const table_size = std.math.ceilPowerOfTwoAssert(usize, args.window);
-        const id_epoch = random.u16Value() & ~@as(u16, @intCast(table_size - 1));
+        const concurrency: usize = @intCast(args.opts.bench_concurrency);
+        const max_table_size = std.math.ceilPowerOfTwoAssert(usize, args.window);
+        const id_epoch = random.u16Value() & ~@as(u16, @intCast(max_table_size - 1));
 
         self.base = .{
             .io = args.io,
@@ -148,7 +151,9 @@ const Worker = struct {
             .table_size = 0,
             .window = 0,
         };
-        for (socks, args.refs) |*sock, ref| {
+        for (socks, args.refs, 0..) |*sock, ref, local_index| {
+            const sock_window = pool_policy.windowForIndex(concurrency, args.total_refs, args.ref_offset + local_index, pool_policy.UDP_MULTIPLEX_MAX_WINDOW);
+            const table_size = std.math.ceilPowerOfTwoAssert(usize, sock_window);
             const slots = try allocator.alloc(Slot, table_size);
             sock.slots = slots;
             const free = try allocator.alloc(u16, table_size);
@@ -162,7 +167,7 @@ const Worker = struct {
             sock.free_len = table_size;
             sock.id_mask = @intCast(table_size - 1);
             sock.table_size = @intCast(table_size);
-            sock.window = args.window;
+            sock.window = sock_window;
         }
 
         const response_buf_len = @max(MIN_RESPONSE_BUF_LEN, @as(usize, args.opts.udp_size));

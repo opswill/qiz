@@ -380,7 +380,7 @@ qiz bench @quic://dns.adguard-dns.com example.com A --connections 4 --concurrenc
 **Key behavior:**
 
 - DoH benchmarks default to an HTTP/1.1 connection pool; pass `--http2` or `--http3` explicitly for multiplexed DoH2/DoH3.
-- First `Ctrl+C` (`SIGINT`/`SIGTERM`) stops dispatching new queries, drains in-flight requests, prints partial statistics (`"interrupted":true` in JSON), and exits `130`; a second signal terminates immediately.
+- First `Ctrl+C` (`SIGINT`/`SIGTERM`) stops dispatching new queries, prints partial statistics (`"interrupted":true` in JSON), and exits `130`; a second signal terminates immediately.
 - Latency percentiles are approximated with a fixed-memory histogram (`percentiles_approximate` in JSON); `qps` counts successful responses, `attempt_qps` counts all attempts, and a run with zero successes exits non-zero.
 
 ---

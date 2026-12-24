@@ -84,6 +84,8 @@ const Worker = struct {
         start_gate: *start_gate.StartGate,
         shared: *Shared,
         refs: []const bench_transport.TcpSocketRef,
+        ref_offset: usize,
+        total_refs: usize,
         template: []const u8,
         window: usize,
         duration_ms: ?u64,
@@ -91,8 +93,9 @@ const Worker = struct {
     };
 
     pub fn init(self: *Worker, allocator: std.mem.Allocator, args: InitArgs) !void {
-        const table_size = std.math.ceilPowerOfTwoAssert(usize, args.window);
-        const id_epoch = random.u16Value() & ~@as(u16, @intCast(table_size - 1));
+        const concurrency: usize = @intCast(args.opts.bench_concurrency);
+        const max_table_size = std.math.ceilPowerOfTwoAssert(usize, args.window);
+        const id_epoch = random.u16Value() & ~@as(u16, @intCast(max_table_size - 1));
 
         self.base = .{
             .io = args.io,
@@ -110,7 +113,9 @@ const Worker = struct {
 
         const conns = try allocator.alloc(ConnState, args.refs.len);
         self.conns = conns;
-        for (conns, args.refs) |*conn, ref| {
+        for (conns, args.refs, 0..) |*conn, ref, local_index| {
+            const conn_window = pool_policy.windowForIndex(concurrency, args.total_refs, args.ref_offset + local_index, MAX_WINDOW);
+            const table_size = std.math.ceilPowerOfTwoAssert(usize, conn_window);
             conn.* = .{
                 .fd = ref.fd,
                 .ssl = ref.ssl,
@@ -120,18 +125,19 @@ const Worker = struct {
                 .free_len = 0,
                 .id_mask = @intCast(table_size - 1),
                 .table_size = @intCast(table_size),
-                .window = args.window,
+                .window = conn_window,
                 .recv_buf = &.{},
                 .send_buf = &.{},
             };
         }
         for (conns) |*conn| {
+            const table_size: usize = conn.table_size;
             conn.slots = try allocator.alloc(Slot, table_size);
             conn.free = try allocator.alloc(u16, table_size);
             conn.recv_buf = try allocator.alloc(u8, RECV_BUF_LEN);
             conn.send_buf = try allocator.alloc(u8, SEND_BUF_LEN);
             for (conn.slots, conn.free, 0..) |*slot, *free_idx, index| {
-                slot.* = .{ .expect_id = id_epoch +% @as(u16, @intCast(index)) -% @as(u16, @intCast(table_size)) };
+                slot.* = .{ .expect_id = id_epoch +% @as(u16, @intCast(index)) -% conn.table_size };
                 free_idx.* = @intCast(index);
             }
             conn.free_len = table_size;

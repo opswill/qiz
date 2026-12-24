@@ -178,3 +178,37 @@ test "bench --fail accepts case-insensitive condition names" {
     try std.testing.expect(opts.fail_idmismatch);
     try std.testing.expect(opts.fail_validation);
 }
+
+test "bench validates zero warmup, zero random-label, empty jsonl, reverse+random-label, bind port, and seed combinations" {
+    var zero_warmup = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "example.com", "--warmup", "0" });
+    defer zero_warmup.deinit(std.testing.allocator);
+    try std.testing.expectError(error.InvalidCount, qiz.validate.options(&zero_warmup));
+
+    var zero_label = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "example.com", "--random-label", "0" });
+    defer zero_label.deinit(std.testing.allocator);
+    try std.testing.expectError(error.InvalidRandomLabelLength, qiz.validate.options(&zero_label));
+
+    var empty_jsonl = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "example.com", "--jsonl", "" });
+    defer empty_jsonl.deinit(std.testing.allocator);
+    try std.testing.expectError(error.InvalidJsonlPath, qiz.validate.options(&empty_jsonl));
+
+    var rev_label = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "-r", "1.1.1.1", "--random-label", "8" });
+    defer rev_label.deinit(std.testing.allocator);
+    try std.testing.expectError(error.UnsupportedFeature, qiz.validate.options(&rev_label));
+
+    var seed_only = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "example.com", "--seed", "7" });
+    defer seed_only.deinit(std.testing.allocator);
+    try std.testing.expectError(error.UnsupportedFeature, qiz.validate.options(&seed_only));
+
+    var seed_random_label = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "example.com", "--random-label", "8", "--seed", "7" });
+    defer seed_random_label.deinit(std.testing.allocator);
+    try qiz.validate.options(&seed_random_label);
+
+    var bind_port_multi = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "@127.0.0.1", "example.com", "--bind", "127.0.0.1:54321", "--concurrency", "2" });
+    defer bind_port_multi.deinit(std.testing.allocator);
+    try std.testing.expectError(error.UnsupportedFeature, qiz.validate.options(&bind_port_multi));
+
+    var bind_port_single_conn = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "@127.0.0.1", "example.com", "--bind", "127.0.0.1:54321", "--concurrency", "4", "--connections", "1" });
+    defer bind_port_single_conn.deinit(std.testing.allocator);
+    try qiz.validate.options(&bind_port_single_conn);
+}

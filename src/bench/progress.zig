@@ -134,7 +134,7 @@ pub const Progress = struct {
         if (self.total) |total| {
             try self.writer.print("{d}/{d}", .{ completed, total });
         } else if (self.duration_ms) |duration_ms| {
-            if (duration_ms < 1000) {
+            if (duration_ms < 1000 or duration_ms % 1000 != 0) {
                 try self.writer.print("{d}/{d}ms {d}", .{ elapsed_ms, duration_ms, completed });
             } else {
                 try self.writer.print("{d}/{d}s {d}", .{ elapsed_s, duration_ms / 1000, completed });
@@ -170,7 +170,7 @@ pub const Progress = struct {
         const fixed = if (self.total) |total|
             std.fmt.count("Bench [] {d: >3}% {d}/{d} {d} qps, {d} failed", .{ pct, completed, total, qps, failed })
         else if (self.duration_ms) |duration_ms|
-            if (duration_ms < 1000)
+            if (duration_ms < 1000 or duration_ms % 1000 != 0)
                 std.fmt.count("Bench [] {d: >3}% {d}/{d}ms {d} {d} qps, {d} failed", .{ pct, elapsed_ms, duration_ms, completed, qps, failed })
             else
                 std.fmt.count("Bench [] {d: >3}% {d}/{d}s {d} {d} qps, {d} failed", .{ pct, elapsed_s, duration_ms / 1000, completed, qps, failed })

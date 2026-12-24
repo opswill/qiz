@@ -510,6 +510,7 @@ fn parseInner(
         }
         if (try optionValue(args, &i, "--random-label", failing_value)) |val| {
             opts.bench_random_label_len = try std.fmt.parseInt(u8, val, 10);
+            opts.bench_random_label_set = true;
             opts.bench_options_set = true;
             continue;
         }
@@ -530,6 +531,7 @@ fn parseInner(
         }
         if (try optionValue(args, &i, "--warmup", failing_value)) |val| {
             try parse_values.parseWarmup(&opts, val);
+            opts.bench_warmup_set = true;
             opts.bench_options_set = true;
             continue;
         }

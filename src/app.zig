@@ -94,6 +94,22 @@ pub fn runWithEnv(
         .bench => {
             bench.runWithProgress(io, allocator, &opts, stdout, stderr) catch |err| switch (err) {
                 error.BenchInterrupted => return 130,
+                error.InvalidQueryFileLine,
+                error.BenchFileTypeConflict,
+                error.EcsClassConflict,
+                error.InvalidDnsName,
+                error.InvalidIdnName,
+                error.PaddingTooLarge,
+                error.UnknownType,
+                error.UnknownClass,
+                => {
+                    try printErrorLine(stderr, opts.stderr_color_enabled, @errorName(err), null, "qiz bench -h");
+                    return error.InvalidArguments;
+                },
+                error.UnsupportedFeature => {
+                    try printErrorLine(stderr, opts.stderr_color_enabled, @errorName(err), null, "qiz bench -h");
+                    return err;
+                },
                 else => return err,
             };
             return 0;

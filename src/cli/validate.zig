@@ -352,18 +352,36 @@ fn validateBench(opts: *const Options, diag: ?*Diagnostic) !void {
         return fail(diag, error.BenchCountDurationConflict, "--count cannot be combined with --duration", .{});
     }
     if (opts.bench_warmup_duration_ms == 0) return fail(diag, error.InvalidDuration, "--warmup duration must be greater than 0", .{});
+    if (opts.bench_warmup_set and opts.bench_warmup_count == 0 and opts.bench_warmup_duration_ms == null) {
+        return fail(diag, error.InvalidCount, "--warmup count must be greater than 0", .{});
+    }
     if (opts.bench_rate == 0) return fail(diag, error.InvalidRate, "--rate must be greater than 0", .{});
     if (opts.bench_connections == 0) return fail(diag, error.InvalidConnections, "--connections must be greater than 0", .{});
     if (opts.bench_connections != null and opts.proxy != null and opts.protocol == .udp) {
         return fail(diag, error.UnsupportedFeature, "UDP bench with --proxy does not support --connections", .{});
     }
     if (opts.bench_concurrency == 0) return fail(diag, error.InvalidCount, "--concurrency must be greater than 0", .{});
+    if (opts.bind_port != 0 and (opts.bench_connections orelse opts.bench_concurrency) > 1) {
+        return fail(diag, error.UnsupportedFeature, "--bind with an explicit port cannot be combined with multiple connections or concurrency (use --connections 1 or omit the port)", .{});
+    }
+    if (opts.bench_random_label_set and (opts.bench_random_label_len == 0 or opts.bench_random_label_len > 63)) {
+        return fail(diag, error.InvalidRandomLabelLength, "--random-label length must be between 1 and 63", .{});
+    }
     if (opts.bench_random_label_len > 63) return fail(diag, error.InvalidRandomLabelLength, "--random-label length cannot exceed 63", .{});
+    if (opts.reverse and opts.bench_random_label_len != 0) {
+        return fail(diag, error.UnsupportedFeature, "-r/--reverse cannot be combined with --random-label", .{});
+    }
+    if (opts.bench_jsonl) |path| {
+        if (path.len == 0) return fail(diag, error.InvalidJsonlPath, "--jsonl path cannot be empty", .{});
+    }
     if (opts.query_file != null and (opts.name != null or opts.qclass_explicit)) {
         return fail(diag, error.BenchFileConflict, "bench --file cannot be combined with a positional name or --class", .{});
     }
-    if (opts.query_file == null and (opts.bench_file_mode_set or opts.bench_shuffle or opts.bench_seed != null)) {
-        return fail(diag, error.UnsupportedFeature, "--file-mode, --shuffle, and --seed require --file", .{});
+    if (opts.query_file == null and (opts.bench_file_mode_set or opts.bench_shuffle)) {
+        return fail(diag, error.UnsupportedFeature, "--file-mode and --shuffle require --file", .{});
+    }
+    if (opts.query_file == null and opts.bench_random_label_len == 0 and opts.bench_seed != null) {
+        return fail(diag, error.UnsupportedFeature, "--seed requires --file or --random-label", .{});
     }
 }
 
