@@ -22,6 +22,7 @@ pub const CheckItem = struct {
 pub const GlueRecord = struct {
     ns_name: []u8,
     ip: []u8,
+    port: u16 = 53,
     family: u8, // 4 or 6
 
     pub fn deinit(self: *GlueRecord, allocator: std.mem.Allocator) void {
@@ -44,6 +45,7 @@ pub const NsProbeResult = struct {
     soa_serial: ?u32 = null,
     child_ns: std.ArrayList([]u8) = .empty,
     authoritative_glue_ips: std.ArrayList([]u8) = .empty,
+    glue_checked: bool = false,
     tcp_ok: ?bool = null,
     tcp_err: ?[]const u8 = null,
     edns_ok: ?bool = null,

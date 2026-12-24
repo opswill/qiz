@@ -47,6 +47,9 @@ pub fn optionsWithDiagnostic(opts: *const Options, diag: ?*Diagnostic) !void {
     }
     try validateBindAndServerFamily(opts, diag);
     if (opts.name == null and opts.query_file == null and !opts.help and !opts.version) {
+        if (opts.command == .check) {
+            return fail(diag, error.MissingName, "missing zone name", .{});
+        }
         return fail(diag, error.MissingName, "missing query name (or specify --file <path>)", .{});
     }
     if (opts.udp_size == 0) return fail(diag, error.InvalidBufsize, "--bufsize must be greater than 0", .{});
@@ -166,13 +169,13 @@ fn validateDiff(opts: *const Options, diag: ?*Diagnostic) !void {
 fn validateCheck(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.servers.items.len != 0) return fail(diag, error.UnsupportedFeature, "check does not accept @server/--server; use --root or --parent instead", .{});
     if (opts.port_override != null) return fail(diag, error.UnsupportedFeature, "check does not support --port", .{});
+    if (opts.tls_options_set or opts.doh_path_set or opts.doh_method_set or opts.http_version_set or opts.doh_headers.items.len != 0) {
+        return fail(diag, error.ProtocolConflict, "check does not support TLS or DoH options", .{});
+    }
     if (opts.protocol_set) return fail(diag, error.ProtocolConflict, "check manages UDP/TCP probing automatically and does not accept --protocol", .{});
     if (opts.dns_target_options_set) return fail(diag, error.UnsupportedFeature, "check does not support -r/--reverse, --type, --class, --port, or --file", .{});
     if (opts.dns_flags_set or opts.edns_options_set or opts.tcp_fallback_set) {
         return fail(diag, error.UnsupportedFeature, "check manages DNS flags, EDNS, and TCP probing automatically", .{});
-    }
-    if (opts.tls_options_set or opts.doh_path_set or opts.doh_method_set or opts.http_version_set or opts.doh_headers.items.len != 0) {
-        return fail(diag, error.ProtocolConflict, "check does not support TLS or DoH options", .{});
     }
     if (opts.short_option_set) return fail(diag, error.OutputConflict, "check does not support '--short' or '--no-short'", .{});
     if (opts.rdap_base != null) return fail(diag, error.UnsupportedFeature, "check does not support '--rdap-base'", .{});
@@ -455,6 +458,16 @@ fn validateBindAndServerFamily(opts: *const Options, diag: ?*Diagnostic) !void {
                     anyServerMatchesFamily(opts.servers.items, bind_family);
                 if (!family_ok) {
                     return fail(diag, error.AddressFamilyConflict, "--bind address '{s}' conflicts with @server IP address family", .{bind_addr});
+                }
+            }
+            if (opts.proxy == null and opts.trace_roots.items.len != 0) {
+                if (!anyServerMatchesFamily(opts.trace_roots.items, bind_family)) {
+                    return fail(diag, error.AddressFamilyConflict, "--bind address '{s}' conflicts with --root IP address family", .{bind_addr});
+                }
+            }
+            if (opts.proxy == null and opts.check_parents.items.len != 0) {
+                if (!anyServerMatchesFamily(opts.check_parents.items, bind_family)) {
+                    return fail(diag, error.AddressFamilyConflict, "--bind address '{s}' conflicts with --parent IP address family", .{bind_addr});
                 }
             }
         } else |_| {}

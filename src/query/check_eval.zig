@@ -63,58 +63,93 @@ pub fn evaluateChecks(allocator: std.mem.Allocator, result: *CheckResult) !void 
         try addCheck(allocator, result, "ns_redundancy", .pass, "{d} NS names across {d} unique IP addresses", .{ result.parent_ns.items.len, unique_ips.items.len });
     }
 
-    var missing_in_child: usize = 0;
-    var extra_in_child: usize = 0;
+    var missing_ns: std.ArrayList([]const u8) = .empty;
+    defer missing_ns.deinit(allocator);
+    var extra_ns: std.ArrayList([]const u8) = .empty;
+    defer extra_ns.deinit(allocator);
     var any_child_ns = false;
     for (result.probes.items) |probe| {
         if (!probe.reachable or !probe.aa or probe.rcode != 0) continue;
         any_child_ns = true;
         for (result.parent_ns.items) |pns| {
-            if (!containsCaseInsensitive(probe.child_ns.items, pns)) missing_in_child += 1;
+            if (!containsCaseInsensitive(probe.child_ns.items, pns) and !containsCaseInsensitiveConst(missing_ns.items, pns)) {
+                try missing_ns.append(allocator, pns);
+            }
         }
         for (probe.child_ns.items) |cns| {
-            if (!containsCaseInsensitive(result.parent_ns.items, cns)) extra_in_child += 1;
+            if (!containsCaseInsensitive(result.parent_ns.items, cns) and !containsCaseInsensitiveConst(extra_ns.items, cns)) {
+                try extra_ns.append(allocator, cns);
+            }
         }
     }
     if (!any_child_ns) {
         try addCheck(allocator, result, "ns_consistency", .fail, "could not retrieve authoritative child NS records", .{});
-    } else if (missing_in_child != 0) {
-        try addCheck(allocator, result, "ns_consistency", .fail, "parent delegated NS missing from child authoritative NS set ({d} mismatch(es))", .{missing_in_child});
-    } else if (extra_in_child != 0) {
-        try addCheck(allocator, result, "ns_consistency", .warn, "child authoritative NS set contains extra NS not delegated by parent ({d} extra)", .{extra_in_child});
+    } else if (missing_ns.items.len != 0) {
+        try addCheck(allocator, result, "ns_consistency", .fail, "parent delegated NS missing from child authoritative NS set ({d} missing)", .{missing_ns.items.len});
+    } else if (extra_ns.items.len != 0) {
+        try addCheck(allocator, result, "ns_consistency", .warn, "child authoritative NS set contains extra NS not delegated by parent ({d} extra)", .{extra_ns.items.len});
     } else {
         try addCheck(allocator, result, "ns_consistency", .pass, "parent and child NS sets match", .{});
     }
 
-    var missing_glue: usize = 0;
-    var glue_mismatch: usize = 0;
-    var in_bailiwick_count: usize = 0;
-    for (result.parent_ns.items) |pns| {
-        if (!iterative.isSubdomainOf(pns, result.zone)) continue;
-        in_bailiwick_count += 1;
-        var has_glue = false;
-        for (result.parent_glue.items) |g| {
-            if (std.ascii.eqlIgnoreCase(g.ns_name, pns)) {
-                has_glue = true;
-                break;
+    if (!std.mem.eql(u8, result.zone, ".")) {
+        var missing_glue: usize = 0;
+        var glue_mismatch: usize = 0;
+        var glue_missing_in_parent: usize = 0;
+        var in_bailiwick_count: usize = 0;
+        for (result.parent_ns.items) |pns| {
+            if (!iterative.isSubdomainOf(pns, result.zone)) continue;
+            in_bailiwick_count += 1;
+            var has_glue = false;
+            for (result.parent_glue.items) |g| {
+                if (std.ascii.eqlIgnoreCase(g.ns_name, pns)) {
+                    has_glue = true;
+                    break;
+                }
+            }
+            if (!has_glue) missing_glue += 1;
+
+            var auth_ips: std.ArrayList([]const u8) = .empty;
+            defer auth_ips.deinit(allocator);
+            var any_checked = false;
+            for (result.probes.items) |probe| {
+                if (!std.ascii.eqlIgnoreCase(probe.ns_name, pns)) continue;
+                if (!probe.glue_checked and probe.authoritative_glue_ips.items.len == 0) continue;
+                any_checked = true;
+                for (probe.authoritative_glue_ips.items) |ip| {
+                    if (!containsSlice(auth_ips.items, ip)) {
+                        try auth_ips.append(allocator, ip);
+                    }
+                }
+            }
+            if (any_checked) {
+                for (result.parent_glue.items) |g| {
+                    if (!std.ascii.eqlIgnoreCase(g.ns_name, pns)) continue;
+                    if (result.address_family == .ipv4 and g.family != 4) continue;
+                    if (result.address_family == .ipv6 and g.family != 6) continue;
+                    if (!containsSlice(auth_ips.items, g.ip)) glue_mismatch += 1;
+                }
+                for (auth_ips.items) |ip| {
+                    var in_parent = false;
+                    for (result.parent_glue.items) |g| {
+                        if (!std.ascii.eqlIgnoreCase(g.ns_name, pns)) continue;
+                        if (std.mem.eql(u8, g.ip, ip)) {
+                            in_parent = true;
+                            break;
+                        }
+                    }
+                    if (!in_parent) glue_missing_in_parent += 1;
+                }
             }
         }
-        if (!has_glue) missing_glue += 1;
-    }
-    for (result.probes.items) |probe| {
-        if (probe.authoritative_glue_ips.items.len == 0) continue;
-        for (result.parent_glue.items) |g| {
-            if (!std.ascii.eqlIgnoreCase(g.ns_name, probe.ns_name)) continue;
-            if (result.address_family == .ipv4 and g.family != 4) continue;
-            if (result.address_family == .ipv6 and g.family != 6) continue;
-            if (!containsSlice(probe.authoritative_glue_ips.items, g.ip)) glue_mismatch += 1;
-        }
-    }
-    if (in_bailiwick_count > 0) {
-        if (missing_glue != 0 or glue_mismatch != 0) {
-            try addCheck(allocator, result, "glue_consistency", .fail, "in-bailiwick glue error ({d} missing, {d} mismatching authoritative A/AAAA)", .{ missing_glue, glue_mismatch });
-        } else {
-            try addCheck(allocator, result, "glue_consistency", .pass, "parent glue matches child authoritative records for {d} in-bailiwick NS", .{in_bailiwick_count});
+        if (in_bailiwick_count > 0) {
+            if (missing_glue != 0 or glue_mismatch != 0) {
+                try addCheck(allocator, result, "glue_consistency", .fail, "in-bailiwick glue error ({d} missing, {d} mismatching authoritative A/AAAA)", .{ missing_glue, glue_mismatch });
+            } else if (glue_missing_in_parent != 0) {
+                try addCheck(allocator, result, "glue_consistency", .warn, "parent glue omits {d} authoritative A/AAAA address(es) for in-bailiwick NS", .{glue_missing_in_parent});
+            } else {
+                try addCheck(allocator, result, "glue_consistency", .pass, "parent glue matches child authoritative records for {d} in-bailiwick NS", .{in_bailiwick_count});
+            }
         }
     }
 
@@ -171,7 +206,7 @@ pub fn evaluateChecks(allocator: std.mem.Allocator, result: *CheckResult) !void 
             }
         }
         if (edns_bad != 0) {
-            try addCheck(allocator, result, "edns_support", .warn, "EDNS0 query returned FORMERR/BADVERS on {d}/{d} endpoint(s)", .{ edns_bad, edns_tested });
+            try addCheck(allocator, result, "edns_support", .warn, "EDNS0 failed or ignored on {d}/{d} endpoint(s)", .{ edns_bad, edns_tested });
         } else if (edns_tested != 0) {
             try addCheck(allocator, result, "edns_support", .pass, "EDNS0 accepted by all {d} responding endpoint(s)", .{edns_tested});
         }
@@ -206,6 +241,13 @@ pub fn addCheck(
 }
 
 fn containsCaseInsensitive(list: []const []u8, target: []const u8) bool {
+    for (list) |item| {
+        if (std.ascii.eqlIgnoreCase(item, target)) return true;
+    }
+    return false;
+}
+
+fn containsCaseInsensitiveConst(list: []const []const u8, target: []const u8) bool {
     for (list) |item| {
         if (std.ascii.eqlIgnoreCase(item, target)) return true;
     }

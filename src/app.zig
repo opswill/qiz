@@ -127,7 +127,16 @@ pub fn runWithEnv(
             return result.exitCode();
         },
         .check => {
-            var result = try check_query.run(io, allocator, &opts);
+            var result = check_query.run(io, allocator, &opts) catch |err| switch (err) {
+                error.InvalidDnsName,
+                error.InvalidIdnName,
+                error.UnsupportedFeature,
+                => {
+                    try printErrorLine(stderr, opts.stderr_color_enabled, @errorName(err), null, "qiz check -h");
+                    return error.InvalidArguments;
+                },
+                else => return err,
+            };
             defer result.deinit(allocator);
             try check_output.print(stdout, &opts, &result);
             return result.exitCode();
