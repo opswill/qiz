@@ -54,11 +54,12 @@ qiz bench [@server] <name> [type] [class] [options]  # DNS benchmark
 ### Examples
 
 ```sh
-# Basic and encrypted-transport queries
+# Basic, batch, and encrypted-transport queries
 qiz example.com
 qiz @1.1.1.1 example.com A
 qiz @8.8.8.8 example.com AAAA --short
 qiz -r 1.1.1.1 @8.8.8.8
+qiz @1.1.1.1 -f domains.txt -t A,AAAA
 qiz @https://dns.google/dns-query example.com A --http2
 qiz @https://dns.adguard-dns.com/dns-query example.com A --http3
 qiz @quic://dns.adguard-dns.com example.com A --tls-server-name dns.adguard-dns.com
@@ -151,7 +152,7 @@ Class names that are not built in require `CLASS<n>` or a number. For example, s
 
 | Option | Description |
 |---|---|
-| `@server`, `--server <server>` | Single DNS server (`@host`, `@host:port`, `@[::1]:53`, or URI; defaults to system resolver) |
+| `@server`, `--server <server>` | Single DNS server (`@host`, `@host:port`, `@[::1]:53`, or `<scheme>://host[:port][/path][#opts]`; defaults to system resolver) |
 | `-p, --port <port>` | Override server port |
 | `-t, --type <type>` | Query type, default `A` (repeatable or comma-separated in `query` and `bench`, e.g. `-t A,AAAA`) |
 | `--class <class>` | Query class, default `IN` |
@@ -178,7 +179,7 @@ Class names that are not built in require `CLASS<n>` or a number. For example, s
 | `--proxy <socks5://[user:pass@]host:port>` | SOCKS5 proxy (port required; UDP/DoH3/DoQ require UDP ASSOCIATE support) |
 | `--no-proxy` | Clear any earlier `--proxy` option |
 
-**Server URIs and default ports:**
+**Server URIs, default ports, and per-server `#fragment` overrides:**
 
 | URI | Protocol | Default Port |
 |---|---|---:|
@@ -188,7 +189,22 @@ Class names that are not built in require `CLASS<n>` or a number. For example, s
 | `https://host/path` | DoH | `443` |
 | `quic://host` | DoQ | `853` |
 
-Explicit-scheme `@server` URIs also accept per-server overrides in a trailing `#fragment` (`&`-separated, RFC 3986 `%XX` percent-decoded without treating `+` as space) reusing existing option names: `tls-server-name=<val>`, `tls-ca-file=<path>`, `insecure`, `http-version=<1.1|2|3>`, `http1`/`http2`/`http3`, `doh-method=<post|get>`, and repeatable `doh-header=<name:value>` (overrides same-name global `--doh-header`; `#fragment` is redacted from diagnostics to avoid leaking credentials).
+- URI schemes select the transport and default port automatically (no need to also pass `--dot`/`--doh`/`--doq`).
+- Explicit-scheme `@server` URIs accept trailing `#<opt>[=<val>][&...]` overrides (`&`-separated, RFC 3986 `%XX` percent-decoded without treating `+` as space) reusing existing option names:
+  - **TLS (DoT / DoH / DoQ)**: `tls-server-name=<name>`, `tls-ca-file=<path>`, `insecure`
+  - **DoH**: `http-version=<1.1|2|3>`, `http1` / `http2` / `http3`, `doh-method=<post|get>`, and repeatable `doh-header=<name:value>` (overrides same-name global `--doh-header`)
+- Precedence is **URI override > global CLI flag > default**; `#fragment` is redacted from diagnostics to avoid leaking credentials.
+
+```sh
+# Compare HTTP/2 vs HTTP/3 against the same DoH endpoint
+qiz diff @https://1.1.1.1/dns-query#http2 @https://1.1.1.1/dns-query#http3 example.com A
+
+# Per-server custom CA, SNI, and auth header for private DoH/DoT endpoints (encode literal '&' as %26)
+qiz diff \
+  '@https://10.0.0.1/dns-query#http2&tls-ca-file=/etc/pki/ca.pem&doh-header=Authorization: Bearer tok_a' \
+  '@tls://10.0.0.2#tls-server-name=dns.internal&insecure' \
+  example.com A
+```
 
 ### DoH, DoT, DoQ, and TLS
 
@@ -252,12 +268,13 @@ Queries two or more DNS servers concurrently and compares their responses. By de
 ```sh
 qiz diff @1.1.1.1 @8.8.8.8 example.com A
 qiz diff @192.168.1.1 @https://dns.google/dns-query example.com A --http2
-qiz diff @1.1.1.1 @8.8.8.8 example.com A --compare answer,flags --ttl-tolerance 10 --json
+qiz diff @https://1.1.1.1/dns-query#http2 @https://1.1.1.1/dns-query#http3 example.com A
+qiz diff @1.1.1.1 @8.8.8.8 example.com A --compare answer,flags --ttl-tolerance 10s --json
 ```
 
 | Option | Description |
 |---|---|
-| `@server`, `--server <server>` | DNS servers to compare (at least 2 required; supports `udp://`, `tcp://`, `tls://`, `https://`, `quic://`) |
+| `@server`, `--server <server>` | DNS servers to compare (at least 2 required; supports `udp://`, `tcp://`, `tls://`, `https://`, `quic://`, and `#fragment` per-server overrides) |
 | `--compare <section>` | Comparison scope: `answer`, `authority`, `additional`, `flags`, `ttl`, or `all` (`all` covers the first four, excluding `ttl`; repeatable or comma-separated; default `answer`) |
 | `--ttl-tolerance <sec\|duration>` | Maximum allowed TTL spread in seconds or `<n>[s\|m\|h\|d]` (implies `ttl` comparison) |
 
@@ -381,7 +398,7 @@ qiz bench @quic://dns.adguard-dns.com example.com A --connections 4 --concurrenc
 
 **Key behavior:**
 
-- DoH benchmarks default to an HTTP/1.1 connection pool; pass `--http2` or `--http3` explicitly for multiplexed DoH2/DoH3.
+- DoH benchmarks default to an HTTP/1.1 connection pool; pass `--http2` or `--http3` explicitly (or `#http2`/`#http3` in `@https://...`) for multiplexed DoH2/DoH3. In `--json` output, `bench.server.http_version` reports the active HTTP version.
 - First `Ctrl+C` (`SIGINT`/`SIGTERM`) stops dispatching new queries, prints partial statistics (`"interrupted":true` in JSON), and exits `130`; a second signal terminates immediately.
 - Latency percentiles are approximated with a fixed-memory histogram (`percentiles_approximate` in JSON); `qps` counts successful responses, `attempt_qps` counts all attempts, and a run with zero successes exits non-zero.
 
