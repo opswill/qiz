@@ -50,9 +50,15 @@ pub fn printFailure(
             try s.write(w, .muted, "; see 'qiz whois -h'");
             try w.writeByte('\n');
         },
+        error.InvalidIdnName => {
+            try w.print(": invalid internationalized domain name '{s}'", .{target});
+            try s.write(w, .muted, "; see 'qiz whois -h'");
+            try w.writeByte('\n');
+        },
+        error.InvalidRdapJson => try w.print(": RDAP server returned invalid JSON for '{s}'\n", .{target}),
         error.Timeout => try w.print(": RDAP lookup for '{s}' timed out after {d} ms (try increasing --timeout)\n", .{ target, opts.timeout_ms }),
         error.TooManyRedirects => try w.print(": RDAP lookup for '{s}' exceeded redirect limit\n", .{target}),
-        else => try w.print(": RDAP lookup for '{s}' failed\n", .{target}),
+        else => try w.print(": RDAP lookup for '{s}' failed ({s})\n", .{ target, dns_text.errorDescription(err) }),
     }
     if (opts.verbose and attempts.len != 0) {
         try printNavigation(w, s, attempts);
@@ -136,6 +142,10 @@ fn printJson(w: *std.Io.Writer, allocator: std.mem.Allocator, body: []const u8) 
 }
 
 fn printHuman(w: *std.Io.Writer, allocator: std.mem.Allocator, opts: *const Options, result: *const rdap_types.Result) !void {
+    const parsed = std.json.parseFromSlice(std.json.Value, allocator, result.body, .{}) catch return error.InvalidRdapJson;
+    defer parsed.deinit();
+    const root = parsed.value;
+
     const s = Style.init(opts.color_enabled);
     try s.write(w, .label, "RDAP");
     try w.writeByte(' ');
@@ -151,14 +161,6 @@ fn printHuman(w: *std.Io.Writer, allocator: std.mem.Allocator, opts: *const Opti
     try w.print(" {s}", .{result.service});
     try s.print(w, .muted, ", {d} ms", .{result.elapsed_ms});
     try w.writeAll("\n\n");
-
-    const parsed = std.json.parseFromSlice(std.json.Value, allocator, result.body, .{}) catch {
-        try w.writeAll(result.body);
-        try w.writeByte('\n');
-        return;
-    };
-    defer parsed.deinit();
-    const root = parsed.value;
 
     try printField(w, s, "Object", string(root, "objectClassName"));
     try printField(w, s, "Handle", string(root, "handle"));

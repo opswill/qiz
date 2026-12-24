@@ -104,16 +104,33 @@ test "rdap json output formats original body" {
     try std.testing.expectEqualStrings("{\"objectClassName\":\"autnum\",\"handle\":\"AS15169\"}\n", text);
 }
 
-test "rdap json output rejects a non json success body" {
+test "rdap json and human output reject a non json success body" {
     var result = try makeResult("AS15169", "RDAP.org", "https://rdap.example/autnum/15169", "upstream error", 1);
     defer result.deinit(std.testing.allocator);
 
-    var opts: qiz.options.Options = .{ .command = .rdap, .name = "AS15169", .output = .json, .json_requested = true };
-    defer opts.deinit(std.testing.allocator);
-    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
-    defer out.deinit();
-    try std.testing.expectError(error.InvalidRdapJson, qiz.rdap_output.print(&out.writer, std.testing.allocator, &opts, &result));
-    try std.testing.expectEqual(@as(usize, 0), out.written().len);
+    var json_opts: qiz.options.Options = .{ .command = .rdap, .name = "AS15169", .output = .json, .json_requested = true };
+    defer json_opts.deinit(std.testing.allocator);
+    var json_out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer json_out.deinit();
+    try std.testing.expectError(error.InvalidRdapJson, qiz.rdap_output.print(&json_out.writer, std.testing.allocator, &json_opts, &result));
+    try std.testing.expectEqual(@as(usize, 0), json_out.written().len);
+
+    var human_opts: qiz.options.Options = .{ .command = .rdap, .name = "AS15169" };
+    defer human_opts.deinit(std.testing.allocator);
+    var human_out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer human_out.deinit();
+    try std.testing.expectError(error.InvalidRdapJson, qiz.rdap_output.print(&human_out.writer, std.testing.allocator, &human_opts, &result));
+    try std.testing.expectEqual(@as(usize, 0), human_out.written().len);
+
+    var invalid_json_err: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer invalid_json_err.deinit();
+    try qiz.rdap_output.printFailure(&invalid_json_err.writer, &human_opts, error.InvalidRdapJson, .autnum, 200, &.{});
+    try std.testing.expect(std.mem.find(u8, invalid_json_err.written(), "returned invalid JSON") != null);
+
+    var idn_err: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer idn_err.deinit();
+    try qiz.rdap_output.printFailure(&idn_err.writer, &human_opts, error.InvalidIdnName, .domain, 0, &.{});
+    try std.testing.expect(std.mem.find(u8, idn_err.written(), "invalid internationalized domain name") != null);
 }
 
 test "rdap failure output explains 404, HTTP status, timeout, and verbose navigation" {

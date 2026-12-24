@@ -48,9 +48,29 @@ test "whois command parses target and rejects dns routing options" {
     try std.testing.expectEqualStrings("https://rdap.example/registry", base_equals.rdap_base.?);
     try qiz.validate.options(&base_equals);
 
+    var base_upper = try qiz.cli.parse(std.testing.allocator, &.{ "whois", "--rdap-base=HTTPS://rdap.example/registry", "8.8.8.8" });
+    defer base_upper.deinit(std.testing.allocator);
+    try qiz.validate.options(&base_upper);
+
     var invalid_base = try qiz.cli.parse(std.testing.allocator, &.{ "whois", "--rdap-base", "http://rdap.example", "8.8.8.8" });
     defer invalid_base.deinit(std.testing.allocator);
     try std.testing.expectError(error.InvalidRdapBase, qiz.validate.options(&invalid_base));
+
+    var query_string_base = try qiz.cli.parse(std.testing.allocator, &.{ "whois", "--rdap-base=https://rdap.example?foo=1", "8.8.8.8" });
+    defer query_string_base.deinit(std.testing.allocator);
+    try std.testing.expectError(error.InvalidRdapBase, qiz.validate.options(&query_string_base));
+
+    var path_query_base = try qiz.cli.parse(std.testing.allocator, &.{ "whois", "--rdap-base=https://rdap.example/registry?foo=1", "8.8.8.8" });
+    defer path_query_base.deinit(std.testing.allocator);
+    try std.testing.expectError(error.InvalidRdapBase, qiz.validate.options(&path_query_base));
+
+    var bad_ipv6_base = try qiz.cli.parse(std.testing.allocator, &.{ "whois", "--rdap-base=https://[not-ip]/", "8.8.8.8" });
+    defer bad_ipv6_base.deinit(std.testing.allocator);
+    try std.testing.expectError(error.InvalidRdapBase, qiz.validate.options(&bad_ipv6_base));
+
+    var bad_host_base = try qiz.cli.parse(std.testing.allocator, &.{ "whois", "--rdap-base=https://bad]host/", "8.8.8.8" });
+    defer bad_host_base.deinit(std.testing.allocator);
+    try std.testing.expectError(error.InvalidRdapBase, qiz.validate.options(&bad_host_base));
 
     var injected_base = try qiz.cli.parse(std.testing.allocator, &.{ "whois", "--rdap-base=https://rdap.example/\r\nHost:evil.example", "8.8.8.8" });
     defer injected_base.deinit(std.testing.allocator);
@@ -59,6 +79,34 @@ test "whois command parses target and rejects dns routing options" {
     var fragment_base = try qiz.cli.parse(std.testing.allocator, &.{ "whois", "--rdap-base=https://rdap.example/#fragment", "8.8.8.8" });
     defer fragment_base.deinit(std.testing.allocator);
     try std.testing.expectError(error.InvalidRdapBase, qiz.validate.options(&fragment_base));
+
+    var bind_v4_conflict = try qiz.cli.parse(std.testing.allocator, &.{ "whois", "8.8.8.8", "-4", "--bind", "::1" });
+    defer bind_v4_conflict.deinit(std.testing.allocator);
+    try std.testing.expectError(error.AddressFamilyConflict, qiz.validate.options(&bind_v4_conflict));
+
+    var bind_v6_conflict = try qiz.cli.parse(std.testing.allocator, &.{ "whois", "8.8.8.8", "-6", "--bind", "127.0.0.1" });
+    defer bind_v6_conflict.deinit(std.testing.allocator);
+    try std.testing.expectError(error.AddressFamilyConflict, qiz.validate.options(&bind_v6_conflict));
+
+    var base_family_conflict = try qiz.cli.parse(std.testing.allocator, &.{ "whois", "8.8.8.8", "--rdap-base=https://127.0.0.1/", "-6" });
+    defer base_family_conflict.deinit(std.testing.allocator);
+    try std.testing.expectError(error.AddressFamilyConflict, qiz.validate.options(&base_family_conflict));
+
+    var base_bind_conflict = try qiz.cli.parse(std.testing.allocator, &.{ "whois", "8.8.8.8", "--rdap-base=https://[::1]/", "--bind", "127.0.0.1" });
+    defer base_bind_conflict.deinit(std.testing.allocator);
+    try std.testing.expectError(error.AddressFamilyConflict, qiz.validate.options(&base_bind_conflict));
+
+    var base_proxy_ok = try qiz.cli.parse(std.testing.allocator, &.{ "whois", "8.8.8.8", "--rdap-base=https://127.0.0.1/", "-6", "--proxy", "socks5://127.0.0.1:1080" });
+    defer base_proxy_ok.deinit(std.testing.allocator);
+    try qiz.validate.options(&base_proxy_ok);
+
+    var http2_opt = try qiz.cli.parse(std.testing.allocator, &.{ "whois", "8.8.8.8", "--http2" });
+    defer http2_opt.deinit(std.testing.allocator);
+    try std.testing.expectError(error.ProtocolConflict, qiz.validate.options(&http2_opt));
+
+    var doh_and_udp = try qiz.cli.parse(std.testing.allocator, &.{ "whois", "8.8.8.8", "--doh-header", "X-Test: 1", "--udp" });
+    defer doh_and_udp.deinit(std.testing.allocator);
+    try std.testing.expectError(error.UnsupportedFeature, qiz.validate.options(&doh_and_udp));
 
     var query_base = try qiz.cli.parse(std.testing.allocator, &.{ "--rdap-base", "https://rdap.example", "example.com" });
     defer query_base.deinit(std.testing.allocator);
@@ -276,7 +324,7 @@ test "doh-header validates syntax, trims OWS, rejects reserved and non-doh usage
     {
         var whois = try qiz.cli.parse(std.testing.allocator, &.{ "whois", "8.8.8.8", "--doh-header", "X-Test: 1" });
         defer whois.deinit(std.testing.allocator);
-        try std.testing.expectError(error.UnsupportedFeature, qiz.validate.options(&whois));
+        try std.testing.expectError(error.ProtocolConflict, qiz.validate.options(&whois));
     }
     // Bench with DoH accepts --doh-header.
     {

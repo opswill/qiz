@@ -387,11 +387,34 @@ fn validateRdap(opts: *const Options, diag: ?*Diagnostic) !void {
         return fail(diag, error.ProtocolConflict, "whois does not support DoH options or --tls-server-name", .{});
     }
     if (opts.timeout_ms == 0) return fail(diag, error.InvalidTimeout, "--timeout must be greater than 0", .{});
+    try validateBindAndServerFamily(opts, diag);
     if (opts.tls_ca_file) |path| {
         if (path.len == 0) return fail(diag, error.InvalidTlsCaFile, "--tls-ca-file path cannot be empty", .{});
     }
     if (opts.rdap_base) |base| {
-        if (!validRdapBaseUrl(base)) return fail(diag, error.InvalidRdapBase, "--rdap-base '{s}' must be a valid https:// URL", .{base});
+        const base_host = parseRdapBaseHost(base) orelse return fail(diag, error.InvalidRdapBase, "--rdap-base '{s}' must be a valid https:// URL without query or fragment", .{base});
+        if (opts.proxy == null) {
+            if (dns.ip_literal.parse(base_host)) |parsed| {
+                const base_family: options_mod.AddressFamily = switch (parsed) {
+                    .ip4 => .ipv4,
+                    .ip6 => .ipv6,
+                };
+                if (opts.address_family != .any and base_family != opts.address_family) {
+                    return fail(diag, error.AddressFamilyConflict, "--rdap-base address '{s}' conflicts with requested IP address family", .{base_host});
+                }
+                if (opts.bind_addr) |bind_addr| {
+                    if (dns.ip_literal.parse(bind_addr)) |bind_parsed| {
+                        const bind_family: options_mod.AddressFamily = switch (bind_parsed) {
+                            .ip4 => .ipv4,
+                            .ip6 => .ipv6,
+                        };
+                        if (bind_family != base_family) {
+                            return fail(diag, error.AddressFamilyConflict, "--bind address '{s}' conflicts with --rdap-base IP address family", .{bind_addr});
+                        }
+                    } else |_| {}
+                }
+            } else |_| {}
+        }
     }
     if (opts.name) |name| {
         if (idn.hasNonAscii(name)) {
@@ -406,29 +429,36 @@ fn fail(diag: ?*Diagnostic, err: anyerror, comptime fmt: []const u8, args: anyty
     return err;
 }
 
-fn validRdapBaseUrl(url: []const u8) bool {
+fn parseRdapBaseHost(url: []const u8) ?[]const u8 {
     const prefix = "https://";
-    if (!std.mem.startsWith(u8, url, prefix) or hasUnsafeHttpByte(url)) return false;
+    if (!std.ascii.startsWithIgnoreCase(url, prefix) or hasUnsafeHttpByte(url)) return null;
+    if (std.mem.findScalar(u8, url, '?') != null) return null;
     const rest = url[prefix.len..];
-    const authority_end = std.mem.findAny(u8, rest, "/?") orelse rest.len;
+    const authority_end = std.mem.findScalar(u8, rest, '/') orelse rest.len;
     const authority = rest[0..authority_end];
-    if (authority.len == 0 or std.mem.findScalar(u8, authority, '@') != null) return false;
+    if (authority.len == 0 or std.mem.findScalar(u8, authority, '@') != null) return null;
     if (authority[0] == '[') {
-        const close = std.mem.findScalar(u8, authority, ']') orelse return false;
-        if (close <= 1) return false;
+        const close = std.mem.findScalar(u8, authority, ']') orelse return null;
+        if (close <= 1) return null;
+        const host = authority[1..close];
+        const parsed = dns.ip_literal.parse(host) catch return null;
+        if (parsed != .ip6) return null;
         if (close + 1 < authority.len) {
-            if (authority[close + 1] != ':') return false;
-            const port = std.fmt.parseInt(u16, authority[close + 2 ..], 10) catch return false;
-            if (port == 0) return false;
+            if (authority[close + 1] != ':') return null;
+            const port = std.fmt.parseInt(u16, authority[close + 2 ..], 10) catch return null;
+            if (port == 0) return null;
         }
-        return true;
+        return host;
     }
+    var host = authority;
     if (std.mem.findScalarLast(u8, authority, ':')) |colon| {
-        if (colon == 0 or std.mem.findScalar(u8, authority, ':') != colon) return false;
-        const port = std.fmt.parseInt(u16, authority[colon + 1 ..], 10) catch return false;
-        if (port == 0) return false;
+        if (colon == 0 or std.mem.findScalar(u8, authority, ':') != colon) return null;
+        const port = std.fmt.parseInt(u16, authority[colon + 1 ..], 10) catch return null;
+        if (port == 0) return null;
+        host = authority[0..colon];
     }
-    return true;
+    if (host.len == 0 or std.mem.findAny(u8, host, "[]\\") != null) return null;
+    return host;
 }
 
 fn validRequestTarget(path: []const u8) bool {
