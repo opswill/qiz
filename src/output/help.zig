@@ -236,6 +236,7 @@ const check_help =
     \\Delegation check:
     \\  -R, --root <server>                   Custom starting root (<ip|host>[:port]); repeatable
     \\  --parent <server>                     Direct parent server (<ip|host>[:port]); repeatable
+    \\                                        Skips root walk; --root still resolves out-of-bailiwick NS
     \\  --max-queries <n>                     Maximum DNS requests, including retries, default 128
     \\  --no-tcp-check                        Skip TCP SOA connectivity check
     \\  --no-edns-check                       Skip EDNS0 compatibility check

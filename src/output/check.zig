@@ -37,6 +37,10 @@ fn printHuman(w: *std.Io.Writer, opts: *const Options, result: *const CheckResul
             try s.print(w, .muted, " (via {s})", .{ps});
         }
         try w.writeByte('\n');
+    } else if (result.parent_server) |ps| {
+        try s.write(w, .label, "Parent:   ");
+        try w.writeAll(ps);
+        try w.writeByte('\n');
     }
 
     if (opts.verbose) {
@@ -92,6 +96,12 @@ fn printHuman(w: *std.Io.Writer, opts: *const Options, result: *const CheckResul
                 }
                 if (opts.verbose) {
                     try s.print(w, .muted, "  {d}ms  child_ns={d}", .{ probe.elapsed_ms, probe.child_ns.items.len });
+                    if (probe.edns_ok) |ok| {
+                        if (!ok) try s.write(w, .warn, "  edns=fail");
+                    }
+                    if (probe.authoritative_glue_ips.items.len != 0) {
+                        try s.print(w, .muted, "  auth_glue={d}", .{probe.authoritative_glue_ips.items.len});
+                    }
                 }
             }
             try w.writeByte('\n');
@@ -181,10 +191,20 @@ fn printJson(w: *std.Io.Writer, result: *const CheckResult) !void {
         if (probe.edns_ok) |ok| {
             try w.print(",\"edns_ok\":{}", .{ok});
         }
+        if (probe.edns_rcode) |erc| {
+            try w.print(",\"edns_rcode\":{d}", .{erc});
+        }
         try w.writeAll(",\"child_ns\":[");
         for (probe.child_ns.items, 0..) |cns, cidx| {
             if (cidx != 0) try w.writeByte(',');
             try dns_text.writeJsonString(w, cns);
+        }
+        if (probe.authoritative_glue_ips.items.len != 0) {
+            try w.writeAll("],\"authoritative_glue_ips\":[");
+            for (probe.authoritative_glue_ips.items, 0..) |ip, gidx| {
+                if (gidx != 0) try w.writeByte(',');
+                try dns_text.writeJsonString(w, ip);
+            }
         }
         try w.writeAll("]}");
     }

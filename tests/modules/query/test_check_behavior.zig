@@ -27,6 +27,9 @@ test "check cli accepts delegation options and rejects unsupported flags" {
         .{ .args = &.{ "check", "example.com", "-V" }, .err = error.UnsupportedFeature },
         .{ .args = &.{ "check", "example.com", "--max-queries=0" }, .err = error.InvalidCount },
         .{ .args = &.{ "check", "example.com", "--parent", "127.0.0.1", "-6" }, .err = error.AddressFamilyConflict },
+        .{ .args = &.{ "check", "example.com", "--bind", "127.0.0.1", "--parent", "2001:db8::1" }, .err = error.AddressFamilyConflict },
+        .{ .args = &.{ "check", "example.com", "--bind", "127.0.0.1", "--root", "2001:db8::1" }, .err = error.AddressFamilyConflict },
+        .{ .args = &.{ "check", "example.com", "--doh-path", "/dns-query" }, .err = error.ProtocolConflict },
         .{ .args = &.{ "@1.1.1.1", "example.com", "--parent", "192.5.6.30" }, .err = error.UnsupportedFeature },
         .{ .args = &.{ "diff", "@1.1.1.1", "@8.8.8.8", "example.com", "--no-tcp-check" }, .err = error.UnsupportedFeature },
     };
@@ -113,7 +116,7 @@ test "check evaluation passes healthy delegation and exits 0 on warn-only" {
     }
 }
 
-test "check evaluation flags lame delegation, glue mismatch, and SOA serial divergence as FAIL" {
+test "check evaluation flags lame delegation, glue mismatch, and TCP failure as FAIL" {
     const a = std.testing.allocator;
     var res: qiz.check_types.CheckResult = .{
         .zone = try a.dupe(u8, "broken.example"),
@@ -259,5 +262,143 @@ test "check evaluation warns on SOA serial divergence and IPv6-only missing fami
         try qiz.check_query.evaluateChecks(a, &res);
         try std.testing.expectEqual(qiz.check_types.CheckStatus.warn, res.status);
         try std.testing.expectEqual(@as(u8, 0), res.exitCode());
+    }
+}
+
+test "check evaluation detects deleted authoritative glue, parent glue omissions, and deduplicates NS mismatches" {
+    const a = std.testing.allocator;
+
+    // 1. Authoritative zone deleted A record for in-bailiwick NS (glue_checked=true, empty ips) -> FAIL.
+    {
+        var res: qiz.check_types.CheckResult = .{
+            .zone = try a.dupe(u8, "deleted-glue.example"),
+            .parent_zone = try a.dupe(u8, "example"),
+        };
+        defer res.deinit(a);
+        try res.parent_ns.append(a, try a.dupe(u8, "ns1.deleted-glue.example"));
+        try res.parent_ns.append(a, try a.dupe(u8, "ns2.deleted-glue.example"));
+        try res.parent_glue.append(a, .{ .ns_name = try a.dupe(u8, "ns1.deleted-glue.example"), .ip = try a.dupe(u8, "192.0.2.1"), .family = 4 });
+        try res.parent_glue.append(a, .{ .ns_name = try a.dupe(u8, "ns2.deleted-glue.example"), .ip = try a.dupe(u8, "192.0.2.2"), .family = 4 });
+
+        for ([_][2][]const u8{
+            .{ "ns1.deleted-glue.example", "192.0.2.1" },
+            .{ "ns2.deleted-glue.example", "192.0.2.2" },
+        }) |pair| {
+            var p: qiz.check_types.NsProbeResult = .{
+                .ns_name = try a.dupe(u8, pair[0]),
+                .ip = try a.dupe(u8, pair[1]),
+                .from_glue = true,
+                .reachable = true,
+                .aa = true,
+                .rcode = 0,
+                .soa_serial = 1,
+                .glue_checked = true,
+                .tcp_ok = true,
+                .edns_ok = true,
+            };
+            try p.child_ns.append(a, try a.dupe(u8, "ns1.deleted-glue.example"));
+            try p.child_ns.append(a, try a.dupe(u8, "ns2.deleted-glue.example"));
+            // ns1 has no authoritative A record (deleted); ns2 matches.
+            if (std.mem.eql(u8, pair[0], "ns2.deleted-glue.example")) {
+                try p.authoritative_glue_ips.append(a, try a.dupe(u8, pair[1]));
+            }
+            try res.probes.append(a, p);
+        }
+
+        try qiz.check_query.evaluateChecks(a, &res);
+        try std.testing.expectEqual(qiz.check_types.CheckStatus.fail, res.status);
+        var found_glue_fail = false;
+        for (res.checks.items) |item| {
+            if (std.mem.eql(u8, item.id, "glue_consistency") and item.status == .fail) found_glue_fail = true;
+        }
+        try std.testing.expect(found_glue_fail);
+    }
+
+    // 2. Child authoritative zone has extra IP not present in parent glue -> WARN (exit 0).
+    {
+        var res: qiz.check_types.CheckResult = .{
+            .zone = try a.dupe(u8, "extra-glue.example"),
+            .parent_zone = try a.dupe(u8, "example"),
+        };
+        defer res.deinit(a);
+        try res.parent_ns.append(a, try a.dupe(u8, "ns1.extra-glue.example"));
+        try res.parent_ns.append(a, try a.dupe(u8, "ns2.extra-glue.example"));
+        try res.parent_glue.append(a, .{ .ns_name = try a.dupe(u8, "ns1.extra-glue.example"), .ip = try a.dupe(u8, "192.0.2.1"), .family = 4 });
+        try res.parent_glue.append(a, .{ .ns_name = try a.dupe(u8, "ns2.extra-glue.example"), .ip = try a.dupe(u8, "192.0.2.2"), .family = 4 });
+
+        for ([_][2][]const u8{
+            .{ "ns1.extra-glue.example", "192.0.2.1" },
+            .{ "ns2.extra-glue.example", "192.0.2.2" },
+        }) |pair| {
+            var p: qiz.check_types.NsProbeResult = .{
+                .ns_name = try a.dupe(u8, pair[0]),
+                .ip = try a.dupe(u8, pair[1]),
+                .from_glue = true,
+                .reachable = true,
+                .aa = true,
+                .rcode = 0,
+                .soa_serial = 1,
+                .glue_checked = true,
+                .tcp_ok = true,
+                .edns_ok = true,
+            };
+            try p.child_ns.append(a, try a.dupe(u8, "ns1.extra-glue.example"));
+            try p.child_ns.append(a, try a.dupe(u8, "ns2.extra-glue.example"));
+            try p.authoritative_glue_ips.append(a, try a.dupe(u8, pair[1]));
+            if (std.mem.eql(u8, pair[0], "ns1.extra-glue.example")) {
+                try p.authoritative_glue_ips.append(a, try a.dupe(u8, "192.0.2.99"));
+            }
+            try res.probes.append(a, p);
+        }
+
+        try qiz.check_query.evaluateChecks(a, &res);
+        try std.testing.expectEqual(qiz.check_types.CheckStatus.warn, res.status);
+        try std.testing.expectEqual(@as(u8, 0), res.exitCode());
+        var found_glue_warn = false;
+        for (res.checks.items) |item| {
+            if (std.mem.eql(u8, item.id, "glue_consistency") and item.status == .warn) found_glue_warn = true;
+        }
+        try std.testing.expect(found_glue_warn);
+    }
+
+    // 3. Missing child NS across multiple probes is deduplicated to 1 missing NS.
+    {
+        var res: qiz.check_types.CheckResult = .{
+            .zone = try a.dupe(u8, "dedup.example"),
+            .parent_zone = try a.dupe(u8, "example"),
+        };
+        defer res.deinit(a);
+        try res.parent_ns.append(a, try a.dupe(u8, "ns1.ext.test"));
+        try res.parent_ns.append(a, try a.dupe(u8, "ns2.ext.test"));
+
+        for ([_][2][]const u8{
+            .{ "ns1.ext.test", "198.51.100.1" },
+            .{ "ns1.ext.test", "2001:db8::1" },
+            .{ "ns2.ext.test", "198.51.100.2" },
+        }) |pair| {
+            var p: qiz.check_types.NsProbeResult = .{
+                .ns_name = try a.dupe(u8, pair[0]),
+                .ip = try a.dupe(u8, pair[1]),
+                .reachable = true,
+                .aa = true,
+                .rcode = 0,
+                .soa_serial = 1,
+                .tcp_ok = true,
+                .edns_ok = true,
+            };
+            try p.child_ns.append(a, try a.dupe(u8, "ns1.ext.test"));
+            try res.probes.append(a, p);
+        }
+
+        try qiz.check_query.evaluateChecks(a, &res);
+        var found = false;
+        for (res.checks.items) |item| {
+            if (std.mem.eql(u8, item.id, "ns_consistency")) {
+                found = true;
+                try std.testing.expectEqual(qiz.check_types.CheckStatus.fail, item.status);
+                try std.testing.expect(std.mem.find(u8, item.message, "(1 missing)") != null);
+            }
+        }
+        try std.testing.expect(found);
     }
 }
