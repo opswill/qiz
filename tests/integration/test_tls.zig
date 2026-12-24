@@ -186,7 +186,13 @@ fn run(fixture: *tls.Fixture, s: Scenario) !void {
             try std.testing.expectEqual(@as(i64, @intCast(s.count)), stats.get("total").?.integer);
             try std.testing.expectEqual(@as(i64, @intCast(s.count)), stats.get("success").?.integer);
             try std.testing.expectEqual(@as(i64, 0), stats.get("failed").?.integer);
-            if (s.framing == .dot) try std.testing.expectEqual(@as(i64, 65535), stats.get("response_max_bytes").?.integer);
+            const srv_obj = stats.get("server").?.object;
+            if (s.framing == .dot) {
+                try std.testing.expect(srv_obj.get("http_version") == null);
+                try std.testing.expectEqual(@as(i64, 65535), stats.get("response_max_bytes").?.integer);
+            } else {
+                try std.testing.expectEqualStrings("1.1", srv_obj.get("http_version").?.string);
+            }
         } else {
             try std.testing.expect(std.mem.find(u8, result.stdout, "Resolved IP: 127.0.0.1") != null);
             try std.testing.expect(std.mem.find(u8, result.stdout, "TLS version: TLSv1.") != null);
@@ -349,6 +355,7 @@ fn runH2(fixture: *tls.Fixture, opts: struct {
         try std.testing.expectEqual(@as(i64, @intCast(opts.count)), stats.get("total").?.integer);
         try std.testing.expectEqual(@as(i64, @intCast(opts.count)), stats.get("success").?.integer);
         try std.testing.expectEqual(@as(i64, 0), stats.get("failed").?.integer);
+        try std.testing.expectEqualStrings("2", stats.get("server").?.object.get("http_version").?.string);
         try std.testing.expectEqual(opts.count, server.served.load(.acquire));
     } else {
         try std.testing.expect(std.mem.find(u8, result.stdout, "HTTP version: DoH2") != null);
@@ -405,4 +412,91 @@ test "DoH2 ALPN negotiation, POST/GET queries, and multiplexed sliding-window be
     });
     try runH2(&fixture, .{ .bench = true, .count = 64, .concurrency = 24, .connections = 2 });
     try runH2(&fixture, .{ .bench = true, .get_method = true, .count = 32, .concurrency = 16, .connections = 1 });
+}
+
+test "diff applies per-server URI #fragment TLS and DoH overrides across DoH1 and DoH2" {
+    var h1_tls = try tls.Fixture.init(.h1_or_dot);
+    defer h1_tls.deinit();
+    var h2_tls = try tls.Fixture.init(.h2);
+    defer h2_tls.deinit();
+
+    const address = try std.Io.net.IpAddress.parse("127.0.0.1", 0);
+    var h1_server: Server = .{
+        .listener = try address.listen(io, .{}),
+        .fixture = &h1_tls,
+        .scenario = .{
+            .framing = .length,
+            .get_method = true,
+            .doh_headers = &.{ "Authorization: Bearer tok-h1", "X-Shared: global" },
+        },
+    };
+    defer h1_server.listener.deinit(io);
+    const h1_port = h1_server.listener.socket.address.getPort();
+    const h1_thread = try std.Thread.spawn(.{}, Server.run, .{&h1_server});
+    var h1_joined = false;
+    defer if (!h1_joined) h1_thread.join();
+
+    var h2_server: H2Server = .{
+        .listener = try address.listen(io, .{}),
+        .fixture = &h2_tls,
+        .accepts = 1,
+        .expected_headers = &.{
+            .{ .name = "authorization", .value = "Bearer tok-h2+plus=" },
+            .{ .name = "x-shared", .value = "override&val" },
+        },
+    };
+    defer h2_server.listener.deinit(io);
+    const h2_port = h2_server.listener.socket.address.getPort();
+    const h2_thread = try std.Thread.spawn(.{}, H2Server.run, .{&h2_server});
+    var h2_joined = false;
+    defer if (!h2_joined) h2_thread.join();
+
+    const s1 = try a.print("@https://127.0.0.1:{d}/dns-query#http1&doh-method=get&doh-header=Authorization: Bearer tok-h1&tls-ca-file={s}", .{ h1_port, h1_tls.cert_path });
+    defer a.free(s1);
+    const s2 = try a.print("@https://127.0.0.1:{d}/dns-query#http2&doh-header=Authorization: Bearer tok-h2+plus=&doh-header=X-Shared: override%26val&insecure", .{h2_port});
+    defer a.free(s2);
+
+    const args = [_][]const u8{
+        binary,
+        "diff",
+        s1,
+        s2,
+        "example.com",
+        "A",
+        "--doh-header",
+        "X-Shared: global",
+        "--retries=0",
+        "--timeout=5000",
+        "--json",
+    };
+    const result = try process.capture(a, io, .{
+        .argv = &args,
+        .timeout = .{ .duration = .{ .raw = .fromSeconds(10), .clock = .awake } },
+        .stdout_limit = .limited(1024 * 1024),
+        .stderr_limit = .limited(1024 * 1024),
+    });
+    defer a.free(result.stdout);
+    defer a.free(result.stderr);
+
+    h1_thread.join();
+    h1_joined = true;
+    h2_thread.join();
+    h2_joined = true;
+    if (h1_server.failure) |err| return err;
+    if (h2_server.failure) |err| return err;
+
+    if (!process.succeeded(result.term)) std.debug.print("{s}{s}\n", .{ result.stdout, result.stderr });
+    try process.check(result.term, &args);
+    try std.testing.expect(std.mem.find(u8, result.stdout, "tok-h1") == null);
+    try std.testing.expect(std.mem.find(u8, result.stdout, "tok-h2") == null);
+
+    const parsed = try std.json.parseFromSlice(std.json.Value, a, result.stdout, .{});
+    defer parsed.deinit();
+    const diff_obj = parsed.value.object.get("diff").?.object;
+    try std.testing.expect(diff_obj.get("equal").?.bool);
+    try std.testing.expect(diff_obj.get("all_succeeded").?.bool);
+    const servers = diff_obj.get("servers").?.array.items;
+    try std.testing.expectEqual(@as(usize, 2), servers.len);
+    try std.testing.expectEqualStrings("1.1", servers[0].object.get("server").?.object.get("http_version").?.string);
+    try std.testing.expectEqualStrings("2", servers[1].object.get("server").?.object.get("http_version").?.string);
 }

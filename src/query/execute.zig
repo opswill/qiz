@@ -2,6 +2,7 @@
 const std = @import("std");
 const dns = @import("../dns/wire.zig");
 const Options = @import("../options.zig").Options;
+const EffectiveServerOptions = @import("../options.zig").EffectiveServerOptions;
 const Protocol = @import("../options.zig").Protocol;
 const HttpVersion = @import("../options.zig").HttpVersion;
 const udp_compat = @import("../transport/udp.zig");
@@ -103,12 +104,18 @@ pub fn queryServerWithBudget(io: std.Io, allocator: std.mem.Allocator, opts: *co
 
 fn queryServerInternal(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, server_index: usize, budget: ?*Budget, failure: ?*FailureInfo) !Result {
     _ = io;
-    return switch (opts.protocol) {
-        .udp => udp(allocator, opts, packet, server_index, budget, failure),
-        .tcp => tcpResult(allocator, opts, packet, server_index, budget, failure),
-        .dot => dotResult(allocator, opts, packet, server_index, budget, failure),
-        .doh => dohResult(allocator, opts, packet, server_index, budget, failure),
-        .doq => doqResult(allocator, opts, packet, server_index, budget, failure),
+    var eff_storage: ?EffectiveServerOptions = null;
+    defer if (eff_storage) |*eff| eff.deinit(allocator);
+    const active_opts: *const Options = if (server_index < opts.servers.items.len and opts.servers.items[server_index].hasOverrides()) blk: {
+        eff_storage = try EffectiveServerOptions.init(allocator, opts, opts.servers.items[server_index]);
+        break :blk &eff_storage.?.opts;
+    } else opts;
+    return switch (active_opts.protocol) {
+        .udp => udp(allocator, active_opts, packet, server_index, budget, failure),
+        .tcp => tcpResult(allocator, active_opts, packet, server_index, budget, failure),
+        .dot => dotResult(allocator, active_opts, packet, server_index, budget, failure),
+        .doh => dohResult(allocator, active_opts, packet, server_index, budget, failure),
+        .doq => doqResult(allocator, active_opts, packet, server_index, budget, failure),
     };
 }
 

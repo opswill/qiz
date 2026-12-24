@@ -165,7 +165,7 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 | `-v, --verbose` | 输出完整 header、section、EDNS、transport/TLS/HTTP 诊断与 wire hex |
 
 > [!NOTE]
-> 普通 query 中 `--file` 不能与位置 `name` 或显式 `--type`/`--class` 同时使用。
+> 普通 query 中 `--file` 不能与位置 `name` 或显式 `--class` 同时使用；可搭配单个、重复或逗号分隔的 `-t/--type` 为未写类型的文件行指定查询类型（若文件行已自带类型，则与 `--type` 冲突报错）。
 
 ### 协议与网络
 
@@ -176,7 +176,7 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 | `-4, --ipv4`, `-6, --ipv6` | 强制 IPv4 或 IPv6 |
 | `--bind <addr>` | 绑定本地源地址和可选端口（支持 `addr[#port]`、`ipv4:port`、`[ipv6]:port`） |
 | `--proxy <socks5://[user:pass@]host:port>` | 使用 SOCKS5 代理（端口必填；UDP/DoH3/DoQ 需代理支持 UDP ASSOCIATE） |
-| `--no-proxy` | 禁用代理 |
+| `--no-proxy` | 清除此前指定的 `--proxy` 选项 |
 
 **Server URI 与默认端口：**
 
@@ -187,6 +187,8 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 | `tls://host` | DoT | `853` |
 | `https://host/path` | DoH | `443` |
 | `quic://host` | DoQ | `853` |
+
+显式 scheme 的 `@server` URI 末尾支持通过 `#fragment`（`&` 分隔，RFC 3986 `%XX` 解码，不将 `+` 视为空格）指定逐 server 覆盖项，直接复用现有参数名：`tls-server-name=<val>`、`tls-ca-file=<path>`、`insecure`、`http-version=<1.1|2|3>`、`http1`/`http2`/`http3`、`doh-method=<post|get>`、`doh-header=<name:value>`（可重复，同名头覆盖全局 `--doh-header`；诊断错误自动剥离 `#fragment` 防凭证泄漏）。
 
 ### DoH、DoT、DoQ 与 TLS
 
@@ -257,7 +259,7 @@ qiz diff @1.1.1.1 @8.8.8.8 example.com A --compare answer,flags --ttl-tolerance 
 |---|---|
 | `@server`, `--server <server>` | 待对比的 DNS server（至少 2 个，支持 `udp://`/`tcp://`/`tls://`/`https://`/`quic://`） |
 | `--compare <section>` | 比对维度：`answer`、`authority`、`additional`、`flags`、`ttl`、`all`（`all` 等价于前四项，不含 `ttl`；可重复或逗号分隔，默认 `answer`） |
-| `--ttl-tolerance <seconds>` | 允许的 TTL 最大偏差秒数（隐式开启 `ttl` 比对） |
+| `--ttl-tolerance <sec\|duration>` | 允许的 TTL 最大偏差，支持纯秒数或 `<n>[s\|m\|h\|d]`（隐式开启 `ttl` 比对） |
 
 - 支持 `-r/--reverse`、`-v/--verbose`、`--json` 及全局传输/TLS/DoH/DNS/EDNS 参数；拒绝 `--file`、多 `-t/--type`、`--short`、`--search`/`--ndots` 与 `-V`。
 - 退出码：`0` = 所有 server 均响应且在选定维度下完全一致；`1` = 存在差异或任一 server 查询失败；`2` = 参数错误。
@@ -374,7 +376,7 @@ qiz bench @quic://dns.adguard-dns.com example.com A --connections 4 --concurrenc
 | `--shuffle` / `--seed <n>` | 启动时打乱查询文件 / 指定随机种子 |
 | `--random-label <len>` | 每次查询追加随机最左 label（最长 63） |
 | `--progress` | 每 500 ms 向 stderr 输出实时进度、窗口 QPS 与失败数 |
-| `--fail <condition>` | 失败判定条件（可重复）：`timeout`、`network`、`rcode`、`negative`、`idmismatch`、`validation` |
+| `--fail <condition>` | 失败判定条件（可重复或逗号分隔）：`timeout`、`network`、`rcode`、`negative`、`idmismatch`、`validation` |
 | `-j, --json` / `--jsonl <path>` | 输出汇总 JSON / 逐查询 JSON Lines |
 
 **关键行为：**

@@ -46,9 +46,10 @@ test "plain query file mode validates without positional name" {
     defer conflict.deinit(std.testing.allocator);
     try std.testing.expectError(error.QueryFileConflict, qiz.validate.options(&conflict));
 
-    var type_conflict = try qiz.cli.parse(std.testing.allocator, &.{ "--file", "queries.txt", "--type", "AAAA" });
-    defer type_conflict.deinit(std.testing.allocator);
-    try std.testing.expectError(error.QueryFileConflict, qiz.validate.options(&type_conflict));
+    var with_types = try qiz.cli.parse(std.testing.allocator, &.{ "--file", "queries.txt", "--type", "AAAA", "-t", "MX" });
+    defer with_types.deinit(std.testing.allocator);
+    try qiz.validate.options(&with_types);
+    try std.testing.expectEqual(@as(usize, 2), with_types.query_types.items.len);
 
     var class_conflict = try qiz.cli.parse(std.testing.allocator, &.{ "--file", "queries.txt", "--class", "CLASS3" });
     defer class_conflict.deinit(std.testing.allocator);
@@ -179,4 +180,64 @@ test "plain query file continues after per-line build failure in short and human
         try std.testing.expect(std.mem.find(u8, stdout.written(), "good.example. A ->") != null);
     }
     try std.testing.expectEqual(@as(u32, 2), server.queries.load(.seq_cst));
+}
+
+test "plain query file applies -t/--type to untyped lines and rejects typed lines" {
+    var untyped_file = try fake_dns.TempPath.init("untyped.txt", "# plain domains\none.example\ntwo.example\n");
+    defer untyped_file.deinit();
+
+    var server: FakeTcpDns = .{ .expected_accepts = 8 };
+    try server.init();
+    defer server.deinit();
+
+    const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
+    defer std.testing.allocator.free(server_arg);
+
+    {
+        var stdout: std.Io.Writer.Allocating = .init(std.testing.allocator);
+        defer stdout.deinit();
+        var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
+        defer stderr.deinit();
+        try std.testing.expectEqual(@as(u8, 0), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ server_arg, "--tcp", "--file", untyped_file.path, "-t", "A,AAAA", "--timeout", "500" }, &stdout.writer, &stderr.writer));
+        const text = stdout.written();
+        try std.testing.expect(std.mem.find(u8, text, "one.example. A ->") != null);
+        try std.testing.expect(std.mem.find(u8, text, "one.example. AAAA ->") != null);
+        try std.testing.expect(std.mem.find(u8, text, "two.example. A ->") != null);
+        try std.testing.expect(std.mem.find(u8, text, "two.example. AAAA ->") != null);
+    }
+
+    {
+        var stdout: std.Io.Writer.Allocating = .init(std.testing.allocator);
+        defer stdout.deinit();
+        var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
+        defer stderr.deinit();
+        try std.testing.expectEqual(@as(u8, 0), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ server_arg, "--tcp", "--file", untyped_file.path, "-t", "A", "-t", "AAAA", "--json", "--timeout", "500" }, &stdout.writer, &stderr.writer));
+        const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, stdout.written(), .{});
+        defer parsed.deinit();
+        const responses = parsed.value.object.get("responses").?.array.items;
+        try std.testing.expectEqual(@as(usize, 4), responses.len);
+        try std.testing.expectEqualStrings("one.example", responses[0].object.get("query").?.object.get("name").?.string);
+        try std.testing.expectEqualStrings("A", responses[0].object.get("query").?.object.get("type").?.string);
+        try std.testing.expectEqualStrings("one.example", responses[1].object.get("query").?.object.get("name").?.string);
+        try std.testing.expectEqualStrings("AAAA", responses[1].object.get("query").?.object.get("type").?.string);
+        try std.testing.expectEqualStrings("two.example", responses[2].object.get("query").?.object.get("name").?.string);
+        try std.testing.expectEqualStrings("A", responses[2].object.get("query").?.object.get("type").?.string);
+        try std.testing.expectEqualStrings("two.example", responses[3].object.get("query").?.object.get("name").?.string);
+        try std.testing.expectEqualStrings("AAAA", responses[3].object.get("query").?.object.get("type").?.string);
+    }
+
+    try std.testing.expectEqual(@as(u32, 8), server.queries.load(.seq_cst));
+
+    var typed_file = try fake_dns.TempPath.init("typed.txt", "one.example\ntwo.example A\n");
+    defer typed_file.deinit();
+    {
+        var stdout: std.Io.Writer.Allocating = .init(std.testing.allocator);
+        defer stdout.deinit();
+        var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
+        defer stderr.deinit();
+        try std.testing.expectError(error.InvalidArguments, qiz.app.run(std.testing.io, std.testing.allocator, &.{ server_arg, "--tcp", "--file", typed_file.path, "-t", "AAAA", "--timeout", "500" }, &stdout.writer, &stderr.writer));
+        try std.testing.expectEqual(@as(usize, 0), stdout.written().len);
+        try std.testing.expect(std.mem.find(u8, stderr.written(), "QueryFileTypeConflict") != null);
+        try std.testing.expectEqual(@as(u32, 8), server.queries.load(.seq_cst));
+    }
 }

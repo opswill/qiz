@@ -1,6 +1,7 @@
 // Benchmark command runner and transport-mode dispatch.
 const std = @import("std");
 const Options = @import("../options.zig").Options;
+const EffectiveServerOptions = @import("../options.zig").EffectiveServerOptions;
 const idn = @import("../dns/idn.zig");
 const compat_signal = @import("../platform/compat/signal.zig");
 const compat_terminal = @import("../platform/compat/terminal.zig");
@@ -26,7 +27,13 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
     return runWithProgress(io, allocator, opts, stdout, null);
 }
 
-pub fn runWithProgress(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdout: *std.Io.Writer, stderr: ?*std.Io.Writer) !void {
+pub fn runWithProgress(io: std.Io, allocator: std.mem.Allocator, base_opts: *const Options, stdout: *std.Io.Writer, stderr: ?*std.Io.Writer) !void {
+    var eff_storage: ?EffectiveServerOptions = null;
+    defer if (eff_storage) |*eff| eff.deinit(allocator);
+    const opts: *const Options = if (base_opts.servers.items.len == 1 and base_opts.servers.items[0].hasOverrides()) blk: {
+        eff_storage = try EffectiveServerOptions.init(allocator, base_opts, base_opts.servers.items[0]);
+        break :blk &eff_storage.?.opts;
+    } else base_opts;
     var file_content: ?[]u8 = null;
     defer if (file_content) |content| allocator.free(content);
 
@@ -153,7 +160,11 @@ pub fn runWithProgress(io: std.Io, allocator: std.mem.Allocator, opts: *const Op
             const server = opts.servers.items[0];
             try stdout.writeAll("\"server\":{\"address\":");
             try bench_stats.writeJsonString(stdout, server.host);
-            try stdout.print(",\"port\":{d},\"protocol\":\"{s}\"}},", .{ server.port, @tagName(opts.protocol) });
+            try stdout.print(",\"port\":{d},\"protocol\":\"{s}\"", .{ server.port, @tagName(opts.protocol) });
+            if (opts.protocol == .doh) {
+                try stdout.print(",\"http_version\":\"{s}\"", .{bench_stats.jsonHttpVersion(opts.http_version)});
+            }
+            try stdout.writeAll("},");
         }
         try bench_stats.writeJson(stdout, &stats, elapsed_ns);
         try stdout.writeAll("}}\n");

@@ -156,18 +156,15 @@ test "bench connections accept udp tcp dot doh and doq" {
     try qiz.validate.options(&concurrent);
 }
 
-test "bench --fail accepts case-insensitive condition names" {
+test "bench --fail accepts case-insensitive and comma-separated condition names" {
     var opts = try qiz.cli.parse(std.testing.allocator, &.{
         "bench",
         "@1.1.1.1",
         "example.com",
         "--fail",
-        "TIMEOUT",
-        "--fail=Network",
-        "--fail=RCODE",
-        "--fail=Negative",
-        "--fail=IdMismatch",
-        "--fail=VALIDATION",
+        "TIMEOUT,Network",
+        "--fail=RCODE,Negative",
+        "--fail=IdMismatch,VALIDATION",
     });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
@@ -177,6 +174,10 @@ test "bench --fail accepts case-insensitive condition names" {
     try std.testing.expect(opts.fail_negative);
     try std.testing.expect(opts.fail_idmismatch);
     try std.testing.expect(opts.fail_validation);
+
+    try std.testing.expectError(error.UnknownFailCondition, qiz.cli.parse(std.testing.allocator, &.{ "bench", "example.com", "--fail=" }));
+    try std.testing.expectError(error.UnknownFailCondition, qiz.cli.parse(std.testing.allocator, &.{ "bench", "example.com", "--fail=timeout," }));
+    try std.testing.expectError(error.UnknownFailCondition, qiz.cli.parse(std.testing.allocator, &.{ "bench", "example.com", "--fail=,network" }));
 }
 
 test "bench validates zero warmup, zero random-label, empty jsonl, reverse+random-label, bind port, and seed combinations" {

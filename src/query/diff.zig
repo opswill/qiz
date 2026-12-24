@@ -102,22 +102,22 @@ fn executeSingleServer(io: std.Io, allocator: std.mem.Allocator, opts: *const Op
     const server = opts.servers.items[server_index];
     const effective_proto = server.effectiveProtocol(opts.protocol);
 
+    var eff = try options_mod.EffectiveServerOptions.init(allocator, opts, server);
+    defer eff.deinit(allocator);
+    eff.opts.servers = .empty;
+    defer eff.opts.servers.deinit(allocator);
+    try eff.opts.servers.append(allocator, server);
+
     var entry: ServerResult = .{
         .server_index = server_index,
         .host = try allocator.dupe(u8, server.host),
         .port = server.port,
         .protocol = effective_proto,
-        .http_version = opts.http_version,
+        .http_version = eff.opts.http_version,
     };
     errdefer entry.deinit(allocator);
 
-    var local = opts.*;
-    local.protocol = effective_proto;
-    local.servers = .empty;
-    defer local.servers.deinit(allocator);
-    try local.servers.append(allocator, server);
-
-    const packet = request.build(allocator, &local) catch |err| {
+    const packet = request.build(allocator, &eff.opts) catch |err| {
         if (err == error.OutOfMemory) return err;
         entry.err_name = @errorName(err);
         return entry;
@@ -126,7 +126,7 @@ fn executeSingleServer(io: std.Io, allocator: std.mem.Allocator, opts: *const Op
 
     const started = std.Io.Clock.Timestamp.now(io, .awake);
     var failure: execute.FailureInfo = .{};
-    var exec_res = execute.queryServerWithFailure(io, allocator, &local, packet, 0, &failure) catch |err| {
+    var exec_res = execute.queryServerWithFailure(io, allocator, &eff.opts, packet, 0, &failure) catch |err| {
         if (err == error.OutOfMemory or err == error.Canceled) return err;
         entry.elapsed_ms = @intCast(@max(0, started.durationTo(std.Io.Clock.Timestamp.now(io, .awake)).raw.toMilliseconds()));
         entry.retries = failure.retries;

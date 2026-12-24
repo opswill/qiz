@@ -19,6 +19,8 @@ test "default help describes query and navigates to commands" {
     try std.testing.expect(std.mem.find(u8, text, "--count, --duration, --concurrency") != null);
     try std.testing.expect(std.mem.find(u8, text, "--tls-server-name") != null);
     try std.testing.expect(std.mem.find(u8, text, "@server, --server <server>            DNS server (single server; defaults to system resolver)") != null);
+    try std.testing.expect(std.mem.find(u8, text, "udp/tcp/tls/https/quic:// URI") != null);
+    try std.testing.expect(std.mem.find(u8, text, "Clear any earlier --proxy option") != null);
     try std.testing.expect(std.mem.find(u8, text, "DoH only (implies --doh):") != null);
     try std.testing.expect(std.mem.find(u8, text, "--doh-header <name:value>             Custom HTTP header; repeatable") != null);
     try std.testing.expect(std.mem.find(u8, text, "-s, --short, --no-short") != null);
@@ -75,6 +77,7 @@ test "bench help lists workload and shared option groups" {
     try std.testing.expect(std.mem.find(u8, text, "may be repeated") == null);
     try std.testing.expect(std.mem.find(u8, text, "-C, --concurrency <n>") != null);
     try std.testing.expect(std.mem.find(u8, text, "--fail <condition>") != null);
+    try std.testing.expect(std.mem.find(u8, text, "repeatable or comma-separated") != null);
     try std.testing.expect(std.mem.find(u8, text, "-c, --count <n>") != null);
     try std.testing.expect(std.mem.find(u8, text, "-d, --duration <n>[ms|s|m|h]") != null);
     try std.testing.expect(std.mem.find(u8, text, "-P, --protocol <udp|tcp|dot|doh|doq>") != null);

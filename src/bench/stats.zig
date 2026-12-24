@@ -472,6 +472,14 @@ fn dohMethodName(method: DohMethod) []const u8 {
     };
 }
 
+pub fn jsonHttpVersion(version: HttpVersion) []const u8 {
+    return switch (version) {
+        .http1 => "1.1",
+        .http2 => "2",
+        .http3 => "3",
+    };
+}
+
 fn httpVersionName(version: HttpVersion) []const u8 {
     return switch (version) {
         .http1 => "HTTP/1.1",

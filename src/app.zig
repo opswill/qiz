@@ -22,6 +22,7 @@ const verify_query = @import("query/verify.zig");
 const rdap = @import("query/rdap.zig");
 const bench = @import("bench/runner.zig");
 const ColorMode = @import("options.zig").ColorMode;
+const EffectiveServerOptions = @import("options.zig").EffectiveServerOptions;
 const Options = @import("options.zig").Options;
 const idn = @import("dns/idn.zig");
 
@@ -90,9 +91,16 @@ pub fn runWithEnv(
     if (opts.command == .query or opts.command == .bench) try resolver.fillDefaultServer(io, allocator, &opts);
     if (opts.command == .query and opts.search and !opts.reverse) try resolver.fillSearchConfig(io, allocator, &opts);
 
-    switch (opts.command) {
+    var eff_storage: ?EffectiveServerOptions = null;
+    defer if (eff_storage) |*eff| eff.deinit(allocator);
+    const active_opts: *Options = if (opts.command != .diff and opts.servers.items.len == 1 and opts.servers.items[0].hasOverrides()) blk: {
+        eff_storage = try EffectiveServerOptions.init(allocator, &opts, opts.servers.items[0]);
+        break :blk &eff_storage.?.opts;
+    } else &opts;
+
+    switch (active_opts.command) {
         .bench => {
-            bench.runWithProgress(io, allocator, &opts, stdout, stderr) catch |err| switch (err) {
+            bench.runWithProgress(io, allocator, active_opts, stdout, stderr) catch |err| switch (err) {
                 error.BenchInterrupted => return 130,
                 error.InvalidQueryFileLine,
                 error.BenchFileTypeConflict,
@@ -103,11 +111,11 @@ pub fn runWithEnv(
                 error.UnknownType,
                 error.UnknownClass,
                 => {
-                    try printErrorLine(stderr, opts.stderr_color_enabled, @errorName(err), null, "qiz bench -h");
+                    try printErrorLine(stderr, active_opts.stderr_color_enabled, @errorName(err), null, "qiz bench -h");
                     return error.InvalidArguments;
                 },
                 error.UnsupportedFeature => {
-                    try printErrorLine(stderr, opts.stderr_color_enabled, @errorName(err), null, "qiz bench -h");
+                    try printErrorLine(stderr, active_opts.stderr_color_enabled, @errorName(err), null, "qiz bench -h");
                     return err;
                 },
                 else => return err,
@@ -117,23 +125,23 @@ pub fn runWithEnv(
         .rdap => {
             var failure: rdap.FailureInfo = .{};
             defer failure.deinit(allocator);
-            var result = rdap.lookupWithFailure(io, allocator, &opts, &failure) catch |err| {
+            var result = rdap.lookupWithFailure(io, allocator, active_opts, &failure) catch |err| {
                 if (err == error.OutOfMemory or err == error.Canceled) return err;
                 const is_input_err = err == error.InvalidRdapTarget or err == error.InvalidIdnName;
-                if (opts.output == .json and !is_input_err) {
-                    try rdap_output.printJsonFailure(stdout, &opts, err, failure.target_kind, failure.last_status, failure.attempts.items);
+                if (active_opts.output == .json and !is_input_err) {
+                    try rdap_output.printJsonFailure(stdout, active_opts, err, failure.target_kind, failure.last_status, failure.attempts.items);
                     return 1;
                 }
-                try rdap_output.printFailure(stderr, &opts, err, failure.target_kind, failure.last_status, failure.attempts.items);
+                try rdap_output.printFailure(stderr, active_opts, err, failure.target_kind, failure.last_status, failure.attempts.items);
                 return if (is_input_err) error.InvalidArguments else 1;
             };
             defer result.deinit(allocator);
-            rdap_output.print(stdout, allocator, &opts, &result) catch |err| {
+            rdap_output.print(stdout, allocator, active_opts, &result) catch |err| {
                 if (err == error.InvalidRdapJson) {
-                    if (opts.output == .json) {
-                        try rdap_output.printJsonFailure(stdout, &opts, err, result.target.kind, result.status, result.attempts.items);
+                    if (active_opts.output == .json) {
+                        try rdap_output.printJsonFailure(stdout, active_opts, err, result.target.kind, result.status, result.attempts.items);
                     } else {
-                        try rdap_output.printFailure(stderr, &opts, err, result.target.kind, result.status, result.attempts.items);
+                        try rdap_output.printFailure(stderr, active_opts, err, result.target.kind, result.status, result.attempts.items);
                     }
                     return 1;
                 }
@@ -142,34 +150,34 @@ pub fn runWithEnv(
             return 0;
         },
         .diff => {
-            var result = try diff_query.run(io, allocator, &opts);
+            var result = try diff_query.run(io, allocator, active_opts);
             defer result.deinit(allocator);
-            try diff_output.print(stdout, allocator, &opts, &result);
+            try diff_output.print(stdout, allocator, active_opts, &result);
             return result.exitCode();
         },
         .check => {
-            var result = check_query.run(io, allocator, &opts) catch |err| switch (err) {
+            var result = check_query.run(io, allocator, active_opts) catch |err| switch (err) {
                 error.InvalidDnsName,
                 error.InvalidIdnName,
                 error.UnsupportedFeature,
                 => {
-                    try printErrorLine(stderr, opts.stderr_color_enabled, @errorName(err), null, "qiz check -h");
+                    try printErrorLine(stderr, active_opts.stderr_color_enabled, @errorName(err), null, "qiz check -h");
                     return error.InvalidArguments;
                 },
                 else => return err,
             };
             defer result.deinit(allocator);
-            try check_output.print(stdout, &opts, &result);
+            try check_output.print(stdout, active_opts, &result);
             return result.exitCode();
         },
         .trace => {
-            const ok = trace.run(io, allocator, &opts, stdout) catch |err| switch (err) {
+            const ok = trace.run(io, allocator, active_opts, stdout) catch |err| switch (err) {
                 error.InvalidDnsName,
                 error.InvalidIdnName,
                 error.PaddingTooLarge,
                 error.UnsupportedFeature,
                 => {
-                    try printErrorLine(stderr, opts.stderr_color_enabled, @errorName(err), null, "qiz trace -h");
+                    try printErrorLine(stderr, active_opts.stderr_color_enabled, @errorName(err), null, "qiz trace -h");
                     return error.InvalidArguments;
                 },
                 else => return err,
@@ -177,7 +185,7 @@ pub fn runWithEnv(
             return if (ok) 0 else 1;
         },
         .verify => {
-            var result = verify_query.run(io, allocator, &opts) catch |err| switch (err) {
+            var result = verify_query.run(io, allocator, active_opts) catch |err| switch (err) {
                 error.InvalidTrustAnchor,
                 error.TrustAnchorFileReadFailed,
                 error.TrustAnchorFileTooBig,
@@ -189,34 +197,34 @@ pub fn runWithEnv(
                 error.InvalidIdnName,
                 error.UnsupportedFeature,
                 => {
-                    try printErrorLine(stderr, opts.stderr_color_enabled, @errorName(err), null, "qiz verify -h");
+                    try printErrorLine(stderr, active_opts.stderr_color_enabled, @errorName(err), null, "qiz verify -h");
                     return error.InvalidArguments;
                 },
                 else => return err,
             };
             defer result.deinit(allocator);
-            try verify_output.print(stdout, allocator, &opts, &result);
+            try verify_output.print(stdout, allocator, active_opts, &result);
             return result.exitCode();
         },
         .query => {},
     }
-    if (opts.query_file != null) {
-        queryFile(io, allocator, &opts, stdout, stderr) catch |err| {
+    if (active_opts.query_file != null) {
+        queryFile(io, allocator, active_opts, stdout, stderr) catch |err| {
             if (err == error.QueryFailedPrinted) return 1;
             return err;
         };
         return 0;
     }
 
-    if (opts.query_types.items.len > 1) {
-        queryMultiTypes(io, allocator, &opts, stdout, stderr) catch |err| {
+    if (active_opts.query_types.items.len > 1) {
+        queryMultiTypes(io, allocator, active_opts, stdout, stderr) catch |err| {
             if (err == error.QueryFailedPrinted) return 1;
             return err;
         };
         return 0;
     }
 
-    queryOnce(io, allocator, &opts, stdout, stderr) catch |err| {
+    queryOnce(io, allocator, active_opts, stdout, stderr) catch |err| {
         if (err == error.QueryFailedPrinted) return 1;
         return err;
     };
@@ -335,6 +343,15 @@ fn queryFile(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdout: *
     try request.parseQueryFile(allocator, content, &queries);
     if (queries.items.len == 0) return error.EmptyQueryFile;
 
+    if (opts.query_types.items.len != 0) {
+        for (queries.items) |line| {
+            if (line.has_type) {
+                try printErrorLine(stderr, opts.stderr_color_enabled, "QueryFileTypeConflict", "query file lines with explicit types cannot be combined with -t/--type", "qiz -h");
+                return error.InvalidArguments;
+            }
+        }
+    }
+
     for (queries.items) |line| {
         try validateQueryLine(opts, line, stderr);
     }
@@ -350,15 +367,22 @@ fn queryFile(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdout: *
         opts.owned_name = original_owned;
     }
 
+    const has_override_types = opts.query_types.items.len != 0;
+
     if (opts.output == .json) {
         var buffer: std.Io.Writer.Allocating = .init(allocator);
         defer buffer.deinit();
         var any_failed = false;
+        var emitted: usize = 0;
         try buffer.writer.writeAll("{\"responses\":[");
-        for (queries.items, 0..) |line, i| {
-            if (i != 0) try buffer.writer.writeByte(',');
-            setQueryLine(opts, line);
-            if (!try queryOnceJsonValue(io, allocator, opts, &buffer.writer)) any_failed = true;
+        for (queries.items) |line| {
+            const types: []const u16 = if (has_override_types) opts.query_types.items else &.{line.qtype};
+            for (types) |qtype| {
+                if (emitted != 0) try buffer.writer.writeByte(',');
+                emitted += 1;
+                setQueryLine(opts, line, qtype);
+                if (!try queryOnceJsonValue(io, allocator, opts, &buffer.writer)) any_failed = true;
+            }
         }
         try buffer.writer.writeAll("]}\n");
         try stdout.writeAll(buffer.written());
@@ -367,10 +391,15 @@ fn queryFile(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdout: *
     }
 
     var failed = false;
-    for (queries.items, 0..) |line, i| {
-        if (i != 0 and opts.output != .short) try stdout.writeByte('\n');
-        setQueryLine(opts, line);
-        if (!try queryHumanValue(io, allocator, opts, stdout, stderr)) failed = true;
+    var emitted: usize = 0;
+    for (queries.items) |line| {
+        const types: []const u16 = if (has_override_types) opts.query_types.items else &.{line.qtype};
+        for (types) |qtype| {
+            if (emitted != 0 and opts.output != .short) try stdout.writeByte('\n');
+            emitted += 1;
+            setQueryLine(opts, line, qtype);
+            if (!try queryHumanValue(io, allocator, opts, stdout, stderr)) failed = true;
+        }
     }
     if (failed) return error.QueryFailedPrinted;
 }
@@ -392,9 +421,9 @@ fn validateQueryLine(opts: *const Options, line: QueryLine, stderr: *std.Io.Writ
     }
 }
 
-fn setQueryLine(opts: *Options, line: QueryLine) void {
+fn setQueryLine(opts: *Options, line: QueryLine, qtype: u16) void {
     opts.name = line.name;
-    opts.qtype = line.qtype;
+    opts.qtype = qtype;
     opts.qclass = line.qclass;
     opts.owned_name = false;
 }

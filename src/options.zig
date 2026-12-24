@@ -28,6 +28,12 @@ pub const HttpHeader = struct {
     name: []const u8,
     lower_name: []u8,
     value: []const u8,
+    owned_raw: ?[]u8 = null,
+
+    pub fn deinit(self: HttpHeader, allocator: std.mem.Allocator) void {
+        allocator.free(self.lower_name);
+        if (self.owned_raw) |raw| allocator.free(raw);
+    }
 };
 
 pub const Server = struct {
@@ -39,9 +45,96 @@ pub const Server = struct {
     doh_path: []const u8 = "/dns-query",
     doh_path_explicit: bool = false,
     owned_host: bool = false,
+    tls_server_name: ?[]const u8 = null,
+    owned_tls_server_name: bool = false,
+    tls_ca_file: ?[]const u8 = null,
+    owned_tls_ca_file: bool = false,
+    insecure: ?bool = null,
+    http_version: ?HttpVersion = null,
+    doh_method: ?DohMethod = null,
+    doh_headers: std.ArrayList(HttpHeader) = .empty,
 
     pub fn effectiveProtocol(self: Server, default_protocol: Protocol) Protocol {
         return self.protocol_hint orelse default_protocol;
+    }
+
+    pub fn hasTlsOverrides(self: Server) bool {
+        return self.tls_server_name != null or self.tls_ca_file != null or self.insecure != null;
+    }
+
+    pub fn hasDohOverrides(self: Server) bool {
+        return self.http_version != null or self.doh_method != null or self.doh_headers.items.len != 0;
+    }
+
+    pub fn hasOverrides(self: Server) bool {
+        return self.hasTlsOverrides() or self.hasDohOverrides();
+    }
+
+    pub fn deinit(self: *Server, allocator: std.mem.Allocator) void {
+        if (self.owned_host) allocator.free(self.host);
+        if (self.owned_tls_server_name) {
+            if (self.tls_server_name) |s| allocator.free(s);
+        }
+        if (self.owned_tls_ca_file) {
+            if (self.tls_ca_file) |p| allocator.free(p);
+        }
+        for (self.doh_headers.items) |hdr| hdr.deinit(allocator);
+        self.doh_headers.deinit(allocator);
+    }
+};
+
+/// Scoped view of `Options` with a single `Server`'s URI #fragment overrides applied.
+/// Borrows all string slices from `base` and `server`; caller must keep both alive.
+pub const EffectiveServerOptions = struct {
+    opts: Options,
+    merged_headers: std.ArrayList(HttpHeader) = .empty,
+
+    pub fn init(allocator: std.mem.Allocator, base: *const Options, server: Server) !EffectiveServerOptions {
+        var self: EffectiveServerOptions = .{ .opts = base.* };
+        self.opts.protocol = server.effectiveProtocol(base.protocol);
+        if (server.tls_server_name) |sni| {
+            self.opts.tls_server_name = sni;
+            self.opts.tls_options_set = true;
+        }
+        if (server.tls_ca_file) |ca| {
+            self.opts.tls_ca_file = ca;
+            self.opts.tls_options_set = true;
+        }
+        if (server.insecure) |ins| {
+            self.opts.insecure = ins;
+            self.opts.tls_options_set = true;
+        }
+        if (server.http_version) |hv| {
+            self.opts.http_version = hv;
+            self.opts.http_version_set = true;
+        }
+        if (server.doh_method) |m| {
+            self.opts.doh_method = m;
+            self.opts.doh_method_set = true;
+        }
+        if (server.doh_headers.items.len != 0) {
+            errdefer self.merged_headers.deinit(allocator);
+            try self.merged_headers.ensureTotalCapacity(allocator, base.doh_headers.items.len + server.doh_headers.items.len);
+            for (base.doh_headers.items) |global_hdr| {
+                var overridden = false;
+                for (server.doh_headers.items) |local_hdr| {
+                    if (std.mem.eql(u8, global_hdr.lower_name, local_hdr.lower_name)) {
+                        overridden = true;
+                        break;
+                    }
+                }
+                if (!overridden) self.merged_headers.appendAssumeCapacity(global_hdr);
+            }
+            for (server.doh_headers.items) |local_hdr| {
+                self.merged_headers.appendAssumeCapacity(local_hdr);
+            }
+            self.opts.doh_headers = self.merged_headers;
+        }
+        return self;
+    }
+
+    pub fn deinit(self: *EffectiveServerOptions, allocator: std.mem.Allocator) void {
+        self.merged_headers.deinit(allocator);
     }
 };
 
@@ -186,16 +279,10 @@ pub const Options = struct {
 
     pub fn deinit(self: *Options, allocator: std.mem.Allocator) void {
         self.clearOwnedName(allocator);
-        for (self.servers.items) |server| {
-            if (server.owned_host) allocator.free(server.host);
-        }
-        for (self.trace_roots.items) |server| {
-            if (server.owned_host) allocator.free(server.host);
-        }
-        for (self.check_parents.items) |server| {
-            if (server.owned_host) allocator.free(server.host);
-        }
-        for (self.doh_headers.items) |hdr| allocator.free(hdr.lower_name);
+        for (self.servers.items) |*server| server.deinit(allocator);
+        for (self.trace_roots.items) |*server| server.deinit(allocator);
+        for (self.check_parents.items) |*server| server.deinit(allocator);
+        for (self.doh_headers.items) |hdr| hdr.deinit(allocator);
         for (self.raw_edns_options.items) |opt| allocator.free(opt.data);
         for (self.search_domains.items) |domain| allocator.free(domain);
         self.servers.deinit(allocator);

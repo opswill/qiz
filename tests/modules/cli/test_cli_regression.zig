@@ -116,6 +116,9 @@ test "multi-type query parsing and command restrictions" {
     try std.testing.expectError(error.MultipleTypesUnsupported, qiz.cli.parse(std.testing.allocator, &.{ "trace", "example.com", "-t", "A", "-t", "AAAA" }));
     try std.testing.expectError(error.MultipleTypesUnsupported, qiz.cli.parse(std.testing.allocator, &.{ "verify", "@1.1.1.1", "example.com", "A,AAAA" }));
     try std.testing.expectError(error.UnknownType, qiz.cli.parse(std.testing.allocator, &.{ "@1.1.1.1", "example.com", "A," }));
+    try std.testing.expectError(error.TypeConflict, qiz.cli.parse(std.testing.allocator, &.{ "@1.1.1.1", "example.com", "A", "-t", "AAAA" }));
+    try std.testing.expectError(error.TypeConflict, qiz.cli.parse(std.testing.allocator, &.{ "bench", "@1.1.1.1", "example.com", "A", "-t", "AAAA" }));
+    try std.testing.expectError(error.ClassConflict, qiz.cli.parse(std.testing.allocator, &.{ "@1.1.1.1", "example.com", "A", "IN", "--class", "CH" }));
 }
 
 test "trace --follow-cname is only allowed on trace command" {
