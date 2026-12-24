@@ -544,24 +544,66 @@ fn isValidVerifyTimeSyntax(text: []const u8) bool {
     if (text.len == 0) return false;
     if (text[0] == '+' or text[0] == '-') {
         if (text.len < 3) return false;
-        switch (text[text.len - 1]) {
-            's', 'm', 'h', 'd' => {},
+        const mult: i64 = switch (text[text.len - 1]) {
+            's' => 1,
+            'm' => 60,
+            'h' => 3600,
+            'd' => 86400,
             else => return false,
-        }
-        for (text[1 .. text.len - 1]) |c| if (!std.ascii.isDigit(c)) return false;
-        _ = std.fmt.parseInt(i64, text[1 .. text.len - 1], 10) catch return false;
+        };
+        const digits = text[1 .. text.len - 1];
+        for (digits) |c| if (!std.ascii.isDigit(c)) return false;
+        const mag = std.fmt.parseInt(i64, digits, 10) catch return false;
+        const delta = std.math.mul(i64, mag, mult) catch return false;
+        // Guard against overflow when added to or subtracted from realistic Unix epoch timestamps.
+        if (delta > 300_000_000_000) return false;
         return true;
     }
     if (std.mem.findScalar(u8, text, 'T') != null or std.mem.findScalar(u8, text, 't') != null) {
-        if (text.len < 20) return false;
-        if (text[4] != '-' or text[7] != '-' or text[13] != ':' or text[16] != ':') return false;
+        if (text.len != 20 and text.len != 25) return false;
+        if (text[4] != '-' or text[7] != '-' or (text[10] != 'T' and text[10] != 't') or text[13] != ':' or text[16] != ':') return false;
+        const year = parseVerifyDigits(u32, text[0..4]) orelse return false;
+        const month = parseVerifyDigits(u32, text[5..7]) orelse return false;
+        const day = parseVerifyDigits(u32, text[8..10]) orelse return false;
+        const hour = parseVerifyDigits(u32, text[11..13]) orelse return false;
+        const minute = parseVerifyDigits(u32, text[14..16]) orelse return false;
+        const second = parseVerifyDigits(u32, text[17..19]) orelse return false;
+        if (!isValidUtcCivilDateTime(year, month, day, hour, minute, second)) return false;
         const tz = text[19..];
-        const tz_ok = std.mem.eql(u8, tz, "Z") or std.mem.eql(u8, tz, "z") or
-            (tz.len == 6 and (tz[0] == '+' or tz[0] == '-') and tz[3] == ':');
-        if (!tz_ok) return false;
-        return std.ascii.isDigit(text[0]) and std.ascii.isDigit(text[18]);
+        if (tz.len == 1) return tz[0] == 'Z' or tz[0] == 'z';
+        if (tz.len != 6 or (tz[0] != '+' and tz[0] != '-') or tz[3] != ':') return false;
+        const off_h = parseVerifyDigits(u32, tz[1..3]) orelse return false;
+        const off_m = parseVerifyDigits(u32, tz[4..6]) orelse return false;
+        return off_h <= 23 and off_m <= 59;
     }
     for (text) |c| if (!std.ascii.isDigit(c)) return false;
+    if (text.len == 14) {
+        const year = parseVerifyDigits(u32, text[0..4]) orelse return false;
+        const month = parseVerifyDigits(u32, text[4..6]) orelse return false;
+        const day = parseVerifyDigits(u32, text[6..8]) orelse return false;
+        const hour = parseVerifyDigits(u32, text[8..10]) orelse return false;
+        const minute = parseVerifyDigits(u32, text[10..12]) orelse return false;
+        const second = parseVerifyDigits(u32, text[12..14]) orelse return false;
+        return isValidUtcCivilDateTime(year, month, day, hour, minute, second);
+    }
     _ = std.fmt.parseInt(i64, text, 10) catch return false;
     return true;
+}
+
+fn parseVerifyDigits(comptime T: type, text: []const u8) ?T {
+    if (text.len == 0) return null;
+    for (text) |c| if (!std.ascii.isDigit(c)) return null;
+    return std.fmt.parseInt(T, text, 10) catch null;
+}
+
+fn isValidUtcCivilDateTime(year: u32, month: u32, day: u32, hour: u32, minute: u32, second: u32) bool {
+    if (year < 1970 or year > 9999) return false;
+    if (month < 1 or month > 12 or hour > 23 or minute > 59 or second > 59) return false;
+    const max_day: u32 = switch (month) {
+        1, 3, 5, 7, 8, 10, 12 => 31,
+        4, 6, 9, 11 => 30,
+        2 => if ((year % 4 == 0 and year % 100 != 0) or (year % 400 == 0)) 29 else 28,
+        else => 0,
+    };
+    return day >= 1 and day <= max_day;
 }

@@ -685,6 +685,26 @@ test "qiz verify end-to-end offline suite covers SECURE, NXDOMAIN, INSECURE, BOG
         defer parsed.deinit();
         try std.testing.expectEqualStrings("ERROR", parsed.value.object.get("status").?.string);
         try std.testing.expectEqualStrings("QUERY_LIMIT_EXCEEDED", parsed.value.object.get("reason").?.string);
+
+        const no_fb = try runQiz(&.{
+            "verify",
+            server_arg,
+            "tc.signed.test",
+            "A",
+            "--no-default-anchors",
+            "--trust-anchor",
+            root_anchor_str,
+            "--no-tcp-fallback",
+            "--json",
+            "--retries=0",
+            "--timeout=2000",
+        });
+        defer freeResult(no_fb);
+        try std.testing.expectEqual(std.process.Child.Term{ .exited = 1 }, no_fb.term);
+        const no_fb_parsed = try std.json.parseFromSlice(std.json.Value, a, no_fb.stdout, .{});
+        defer no_fb_parsed.deinit();
+        const err_obj = no_fb_parsed.value.object.get("error").?.object;
+        try std.testing.expect(std.mem.find(u8, err_obj.get("message").?.string, "truncated DNS response (TC=1)") != null);
     }
 
     // 3. SECURE (NXDOMAIN) -> exit code 0
@@ -957,6 +977,7 @@ test "qiz verify end-to-end offline suite covers SECURE, NXDOMAIN, INSECURE, BOG
         &.{ "verify", server_arg, "www.signed.test", "--no-default-anchors" },
         &.{ "verify", server_arg, "www.signed.test", "--trust-anchor", "bad anchor syntax" },
         &.{ "verify", server_arg, "www.signed.test", "--trust-anchor-file", missing_anchors },
+        &.{ "verify", server_arg, "www.signed.test", "--padding", "1200" },
         &.{ "verify", server_arg, "www.signed.test", "A", "CH" },
         &.{ "verify", "--iterative", server_arg, "www.signed.test" },
         &.{ "verify", "--iterative", "--doh", "www.signed.test" },

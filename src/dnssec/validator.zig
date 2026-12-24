@@ -75,8 +75,12 @@ const Validator = struct {
             };
             defer self.allocator.free(packet_bytes);
 
-            var resp = packet_mod.ParsedResponse.parse(self.allocator, packet_bytes) catch {
-                return self.finishError(.upstream_error, "malformed DNS response packet");
+            var resp = packet_mod.ParsedResponse.parse(self.allocator, packet_bytes) catch |err| {
+                const detail = if (err == error.TruncatedDnsResponse)
+                    "truncated DNS response (TC=1); enable TCP fallback or use --tcp"
+                else
+                    "malformed DNS response packet";
+                return self.finishError(.upstream_error, detail);
             };
             defer resp.deinit(self.allocator);
 
@@ -439,7 +443,11 @@ const Validator = struct {
 
     fn finishFetchError(self: *Validator, ferr: FetchError) !void {
         const reason = chain_mod.mapFetchError(ferr);
-        try self.finishError(reason, reason.description());
+        self.result.status = .@"error";
+        self.result.reason = reason;
+        if (self.result.error_detail == null) {
+            try self.result.setErrorDetail(self.allocator, reason.description());
+        }
     }
 };
 

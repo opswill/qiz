@@ -7,6 +7,7 @@ const Protocol = @import("../options.zig").Protocol;
 const Server = @import("../options.zig").Server;
 const request = @import("request.zig");
 const execute = @import("execute.zig");
+const resolver_config = @import("resolver_config.zig");
 const dns_text = @import("../output/dns_text.zig");
 const diag_types = @import("../query_diagnostics.zig");
 
@@ -116,13 +117,14 @@ pub fn parseReferral(
 pub fn initialServers(allocator: std.mem.Allocator, opts: *const Options) !std.ArrayList(Server) {
     var out: std.ArrayList(Server) = .empty;
     errdefer freeServerList(allocator, &out);
+    const family = resolver_config.effectiveAddressFamily(opts);
     if (opts.trace_roots.items.len != 0) {
         for (opts.trace_roots.items) |root| {
-            if (opts.address_family != .any) {
+            if (family != .any) {
                 if (dns.ip_literal.parse(root.host)) |parsed| {
                     const matches = switch (parsed) {
-                        .ip4 => opts.address_family == .ipv4,
-                        .ip6 => opts.address_family == .ipv6,
+                        .ip4 => family == .ipv4,
+                        .ip6 => family == .ipv6,
                     };
                     if (!matches) continue;
                 } else |_| {}
@@ -139,8 +141,8 @@ pub fn initialServers(allocator: std.mem.Allocator, opts: *const Options) !std.A
         }
         return out;
     }
-    const want_v6 = opts.address_family != .ipv4;
-    const want_v4 = opts.address_family != .ipv6;
+    const want_v6 = family != .ipv4;
+    const want_v4 = family != .ipv6;
     const family_count = root_hints.len / 2;
     for (0..family_count) |index| {
         if (want_v6) try appendRootHint(allocator, &out, root_hints[index]);
@@ -364,7 +366,7 @@ pub const IterativeResolver = struct {
                 return hop_res.output;
             }
 
-            var referral = parseReferral(self.allocator, hop_res.output.response, opts.address_family, current_zone) catch |err| {
+            var referral = parseReferral(self.allocator, hop_res.output.response, resolver_config.effectiveAddressFamily(opts), current_zone) catch |err| {
                 try emitHopEvent(cb_ctx, cb, qname_fqdn, qtype, &hop_res, null);
                 return err;
             };
@@ -573,13 +575,15 @@ pub const IterativeResolver = struct {
         var out: std.ArrayList(Server) = .empty;
         errdefer freeServerList(self.allocator, &out);
 
-        const qtypes: []const u16 = switch (opts.address_family) {
+        const qtypes: []const u16 = switch (resolver_config.effectiveAddressFamily(opts)) {
             .any => &.{ 1, 28 },
             .ipv4 => &.{1},
             .ipv6 => &.{28},
         };
 
+        var resolved_ns_count: usize = 0;
         for (ns_names) |ns_name| {
+            const before_len = out.items.len;
             for (qtypes) |qt| {
                 var resolved = self.resolveInner(io, opts, budget, session_cookie, ns_name, qt, false, cb_ctx, cb, depth) catch |err| {
                     if (err == error.OutOfMemory or err == error.Canceled or err == error.QueryLimitExceeded or err == error.DeadlineExceeded) {
@@ -605,7 +609,10 @@ pub const IterativeResolver = struct {
                     if (out.items.len >= 4) return out;
                 }
             }
-            if (out.items.len != 0) break;
+            if (out.items.len > before_len) {
+                resolved_ns_count += 1;
+                if (resolved_ns_count >= 2) break;
+            }
         }
         return out;
     }

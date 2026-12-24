@@ -151,6 +151,23 @@ pub const AnchorStore = struct {
     pub fn appendUnique(self: *AnchorStore, allocator: std.mem.Allocator, anchor: TrustAnchor) !void {
         for (self.items.items) |*existing| {
             if (existing.equalsContent(&anchor)) {
+                if (existing.source == .builtin and anchor.source != .builtin) {
+                    // Explicit user anchor (--trust-anchor / --trust-anchor-file) overrides built-in metadata.
+                    existing.deinit(allocator);
+                    existing.* = anchor;
+                    return;
+                }
+                if (existing.source != .builtin or anchor.source == .builtin) {
+                    // Merge validity windows to the union so duplicate explicit declarations never narrow validity.
+                    existing.valid_from = if (existing.valid_from == null or anchor.valid_from == null)
+                        null
+                    else
+                        @min(existing.valid_from.?, anchor.valid_from.?);
+                    existing.valid_until = if (existing.valid_until == null or anchor.valid_until == null)
+                        null
+                    else
+                        @max(existing.valid_until.?, anchor.valid_until.?);
+                }
                 var owned = anchor;
                 owned.deinit(allocator);
                 return;
@@ -692,6 +709,9 @@ fn decodeValidatedDsDigest(allocator: std.mem.Allocator, hex_text: []const u8, d
 }
 
 fn decodeDnskeyRdata(allocator: std.mem.Allocator, flags: u16, protocol: u8, algorithm: u8, b64_text: []const u8) ![]u8 {
+    if (protocol != 3 or (flags & records.dnskey_flag_zone_key) == 0 or (flags & records.dnskey_flag_revoke) != 0) {
+        return error.InvalidTrustAnchor;
+    }
     if (b64_text.len == 0) return error.InvalidTrustAnchor;
     const decoded_len = std.base64.standard.Decoder.calcSizeForSlice(b64_text) catch return error.InvalidTrustAnchor;
     if (decoded_len == 0) return error.InvalidTrustAnchor;

@@ -68,6 +68,11 @@ test "verify command parses all 5 validation options and validates conflicts" {
         .{ .args = &.{ "verify", "example.com", "--no-default-anchors" }, .err = error.MissingTrustAnchors },
         .{ .args = &.{ "verify", "example.com", "--max-queries=0" }, .err = error.InvalidCount },
         .{ .args = &.{ "verify", "example.com", "--verify-time=not-a-time" }, .err = error.InvalidVerifyTime },
+        .{ .args = &.{ "verify", "example.com", "--verify-time=2025-99-99T00:00:00Z" }, .err = error.InvalidVerifyTime },
+        .{ .args = &.{ "verify", "example.com", "--verify-time=2025-02-29T00:00:00Z" }, .err = error.InvalidVerifyTime },
+        .{ .args = &.{ "verify", "example.com", "--verify-time=2025-ab-cdTef:gh:i9Z" }, .err = error.InvalidVerifyTime },
+        .{ .args = &.{ "verify", "example.com", "--verify-time=20259999000000" }, .err = error.InvalidVerifyTime },
+        .{ .args = &.{ "verify", "example.com", "--verify-time=+9999999999999999d" }, .err = error.InvalidVerifyTime },
         .{ .args = &.{ "verify", "example.com", "--root", "1.1.1.1" }, .err = error.UnsupportedFeature },
         .{ .args = &.{ "verify", "--iterative", "@1.1.1.1", "example.com" }, .err = error.UnsupportedFeature },
         .{ .args = &.{ "verify", "--iterative", "--port", "5353", "example.com" }, .err = error.UnsupportedFeature },
@@ -269,5 +274,46 @@ test "verify human, verbose, and JSON Schema v1 output formats match specificati
         const parsed = try std.json.parseFromSlice(std.json.Value, a, out_j.written(), .{});
         defer parsed.deinit();
         try std.testing.expectEqualStrings("iterative", parsed.value.object.get("validation").?.object.get("mode").?.string);
+    }
+
+    // 5. JSON includes resolved_ip & verbose diagnostics; unnegotiated DoH reports "DoH" / null version; human verbose shows proxy
+    {
+        var doh_opts = try qiz.cli.parse(a, &.{
+            "verify",
+            "@https://dns.example/dns-query",
+            "example.com",
+            "--proxy",
+            "socks5://127.0.0.1:1080",
+            "-v",
+        });
+        defer doh_opts.deinit(a);
+
+        res.protocol = .doh;
+        res.http_version = .http1;
+        res.http_version_known = false;
+        res.resolved_ip = try a.dupe(u8, "198.51.100.1");
+        res.diagnostics.timing.connect_ms = 5;
+        res.diagnostics.tls = .{ .version = try a.dupe(u8, "TLSv1.3") };
+
+        var out_h: std.Io.Writer.Allocating = .init(a);
+        defer out_h.deinit();
+        try qiz.verify_output.print(&out_h.writer, a, &doh_opts, &res);
+        try std.testing.expect(std.mem.find(u8, out_h.written(), "via 198.51.100.1:53 DoH,") != null);
+        try std.testing.expect(std.mem.find(u8, out_h.written(), "DoH/1.1") == null);
+        try std.testing.expect(std.mem.find(u8, out_h.written(), "Proxy: socks5://127.0.0.1:1080\n") != null);
+
+        doh_opts.output = .json;
+        var out_j: std.Io.Writer.Allocating = .init(a);
+        defer out_j.deinit();
+        try qiz.verify_output.print(&out_j.writer, a, &doh_opts, &res);
+        const parsed = try std.json.parseFromSlice(std.json.Value, a, out_j.written(), .{});
+        defer parsed.deinit();
+        const obj = parsed.value.object;
+        const srv = obj.get("server").?.object;
+        try std.testing.expectEqualStrings("198.51.100.1", srv.get("resolved_ip").?.string);
+        try std.testing.expect(srv.get("http").?.object.get("version").? == .null);
+        const diag = obj.get("diagnostics").?.object;
+        try std.testing.expectEqual(@as(i64, 5), diag.get("timing").?.object.get("connect_ms").?.integer);
+        try std.testing.expectEqualStrings("TLSv1.3", diag.get("tls").?.object.get("version").?.string);
     }
 }

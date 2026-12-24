@@ -170,6 +170,51 @@ test "built-in root anchors, text DS/DNSKEY parsing, IANA XML parsing, and longe
         .inline_arg,
     ));
 
+    // Unusable DNSKEY anchors (wrong protocol, missing ZONE flag, or REVOKED flag) rejected at parse time
+    try std.testing.expectError(error.InvalidTrustAnchor, anchors.parseTextRecord(
+        a,
+        "sub.example. 300 IN DNSKEY 257 2 15 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        .inline_arg,
+    ));
+    try std.testing.expectError(error.InvalidTrustAnchor, anchors.parseTextRecord(
+        a,
+        "sub.example. 300 IN DNSKEY 1 3 15 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        .inline_arg,
+    ));
+    try std.testing.expectError(error.InvalidTrustAnchor, anchors.parseTextRecord(
+        a,
+        "sub.example. 300 IN DNSKEY 385 3 15 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        .inline_arg,
+    ));
+
+    // Explicit user anchor overrides built-in root anchor metadata (including validUntil)
+    var override_store: anchors.AnchorStore = .{};
+    defer override_store.deinit(a);
+    try override_store.addBuiltinRootAnchors(a);
+    const manual_2017 = try anchors.parseTextRecord(
+        a,
+        ". DS 20326 8 2 E06D44B80B8F1D39A95C0B0D7C65D08458E880409BBC683457104237C7F8EC8D",
+        .inline_arg,
+    );
+    try override_store.appendUnique(a, manual_2017);
+    const future_sel = try override_store.selectForTarget(a, canonical.WireName.root.slice(), 1, 1830297600); // 2028-01-01T00:00:00Z
+    switch (future_sel) {
+        .matched => |sel| {
+            var owned = sel;
+            defer owned.deinit(a);
+            var found_2017 = false;
+            for (owned.anchors) |ta| {
+                if (ta.key_tag == 20326) {
+                    found_2017 = true;
+                    try std.testing.expectEqual(anchors.AnchorSource.inline_arg, ta.source);
+                    try std.testing.expect(ta.valid_until == null);
+                }
+            }
+            try std.testing.expect(found_2017);
+        },
+        else => return error.TestUnexpectedResult,
+    }
+
     // BIND 9 trust-anchors block parsing (initial-ds, static-ds, initial-key, static-key, comments)
     var bind_store: anchors.AnchorStore = .{};
     defer bind_store.deinit(a);
