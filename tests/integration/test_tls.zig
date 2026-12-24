@@ -27,6 +27,7 @@ const Server = struct {
     listener: std.Io.net.Server,
     fixture: *tls.Fixture,
     scenario: Scenario,
+    stage: []const u8 = "init",
     failure: ?anyerror = null,
 
     fn run(self: *Server) void {
@@ -40,8 +41,10 @@ const Server = struct {
         const dot = s.framing == .dot;
         const accepts = if (dot) 1 else s.count;
         for (0..accepts) |_| {
+            self.stage = "accept";
             var conn = try tls.Connection.accept(&self.listener, self.fixture.ctx);
             defer conn.deinit();
+            self.stage = "handshake";
             conn.handshake() catch |err| {
                 if (s.reject and (err == error.TlsIoFailed or net.isPeerGone(err))) return;
                 return err;
@@ -53,6 +56,7 @@ const Server = struct {
                 try std.testing.expectEqualStrings(name, std.mem.span(sni));
             } else try std.testing.expect(sni == null);
             if (dot) {
+                self.stage = "dot";
                 if (s.pause) try std.Io.sleep(io, .fromMilliseconds(200), .awake);
                 for (0..s.count) |_| {
                     var frame: [65537]u8 = undefined;
@@ -67,6 +71,7 @@ const Server = struct {
                     } else try conn.writeAll(&frame);
                 }
             } else {
+                self.stage = "read_header";
                 var header: [8192]u8 = undefined;
                 var used: usize = 0;
                 while (used < header.len) {
@@ -114,6 +119,7 @@ const Server = struct {
                 defer a.free(body);
                 const n = body.len;
                 body[2] |= 0x80;
+                self.stage = "write_response";
                 try conn.writeAll(if (s.http10) "HTTP/1.0" else "HTTP/1.1");
                 try conn.writeAll(" 200 OK\r\nContent-Type: application/dns-message\r\n");
                 var buf: [128]u8 = undefined;
@@ -489,11 +495,24 @@ test "diff applies per-server URI #fragment TLS and DoH overrides across DoH1 an
     h2_thread.join();
     h2_joined = true;
     if (h1_server.failure) |err| {
-        std.debug.print("DoH1 fixture: {s}\n{s}{s}\n", .{ @errorName(err), result.stdout, result.stderr });
+        std.debug.print(
+            "DoH1 fixture ({s}): {s}, term={any}, h2_served={d}, h2_err={?s}, stdout_len={d}, stderr_len={d}\n{s}{s}\n",
+            .{
+                h1_server.stage,
+                @errorName(err),
+                result.term,
+                h2_server.served.load(.acquire),
+                if (h2_server.failure) |h2_err| @errorName(h2_err) else null,
+                result.stdout.len,
+                result.stderr.len,
+                result.stdout,
+                result.stderr,
+            },
+        );
         return err;
     }
     if (h2_server.failure) |err| {
-        std.debug.print("DoH2 fixture: {s}\n{s}{s}\n", .{ @errorName(err), result.stdout, result.stderr });
+        std.debug.print("DoH2 fixture: {s}, term={any}\n{s}{s}\n", .{ @errorName(err), result.term, result.stdout, result.stderr });
         return err;
     }
 
