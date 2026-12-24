@@ -102,9 +102,15 @@ pub fn optionsWithDiagnostic(opts: *const Options, diag: ?*Diagnostic) !void {
         return fail(diag, error.ProtocolConflict, "DoH options (--doh-path, --doh-method, --doh-header, --http-version) require a DoH server or --doh", .{});
     }
     if (opts.tls_options_set and !hasAnyTlsProtocol(opts)) {
+        if (opts.command == .diff) {
+            return fail(diag, error.ProtocolConflict, "TLS options (--tls-server-name, --tls-ca-file, --insecure) require at least one DoT, DoH, or DoQ server", .{});
+        }
         return fail(diag, error.ProtocolConflict, "TLS options (--tls-server-name, --tls-ca-file, --insecure) are only valid for DoT, DoH, or DoQ (not '{s}')", .{@tagName(opts.protocol)});
     }
     if (opts.tcp_fallback_set and !hasAnyProtocol(opts, .udp)) {
+        if (opts.command == .diff) {
+            return fail(diag, error.ProtocolConflict, "--tcp-fallback/--no-tcp-fallback requires at least one UDP server", .{});
+        }
         return fail(diag, error.ProtocolConflict, "--tcp-fallback/--no-tcp-fallback is only valid for UDP (not '{s}')", .{@tagName(opts.protocol)});
     }
     if (opts.command != .diff and opts.protocol != .udp and opts.protocol != .tcp and opts.servers.items.len == 0) {
@@ -143,6 +149,9 @@ fn validateDiff(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.bench_options_set) return fail(diag, error.UnsupportedFeature, "diff does not support benchmark options", .{});
     if (opts.check_options_set) return fail(diag, error.UnsupportedFeature, "diff does not support check options", .{});
     if (opts.search_options_set) return fail(diag, error.UnsupportedFeature, "diff does not support --search/--no-search/--ndots", .{});
+    if (opts.diff_compare.ttl and !opts.diff_compare.answer and !opts.diff_compare.authority and !opts.diff_compare.additional) {
+        return fail(diag, error.CompareConflict, "TTL comparison requires at least one RR section (answer, authority, or additional)", .{});
+    }
     if (opts.protocol_set) {
         for (opts.servers.items) |server| {
             if (server.protocol_hint) |hint| {
@@ -440,14 +449,22 @@ fn validateBindAndServerFamily(opts: *const Options, diag: ?*Diagnostic) !void {
                 return fail(diag, error.AddressFamilyConflict, "--bind address '{s}' conflicts with requested IP address family", .{bind_addr});
             }
             if (opts.proxy == null and opts.servers.items.len != 0) {
-                if (!anyServerMatchesFamily(opts.servers.items, bind_family)) {
+                const family_ok = if (opts.command == .diff)
+                    allServersMatchFamily(opts.servers.items, bind_family)
+                else
+                    anyServerMatchesFamily(opts.servers.items, bind_family);
+                if (!family_ok) {
                     return fail(diag, error.AddressFamilyConflict, "--bind address '{s}' conflicts with @server IP address family", .{bind_addr});
                 }
             }
         } else |_| {}
     }
     if (opts.address_family != .any and opts.servers.items.len != 0) {
-        if (!anyServerMatchesFamily(opts.servers.items, opts.address_family)) {
+        const family_ok = if (opts.command == .diff)
+            allServersMatchFamily(opts.servers.items, opts.address_family)
+        else
+            anyServerMatchesFamily(opts.servers.items, opts.address_family);
+        if (!family_ok) {
             return fail(diag, error.AddressFamilyConflict, "@server addresses do not match requested IP address family", .{});
         }
     }
@@ -463,6 +480,18 @@ fn anyServerMatchesFamily(servers: []const Server, family: options_mod.AddressFa
         if (matches) return true;
     }
     return false;
+}
+
+fn allServersMatchFamily(servers: []const Server, family: options_mod.AddressFamily) bool {
+    for (servers) |server| {
+        const parsed = dns.ip_literal.parse(server.host) catch continue;
+        const matches = switch (parsed) {
+            .ip4 => family == .ipv4,
+            .ip6 => family == .ipv6,
+        };
+        if (!matches) return false;
+    }
+    return true;
 }
 
 fn hasUnsafeHttpByte(text: []const u8) bool {

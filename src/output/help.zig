@@ -194,7 +194,8 @@ const diff_help =
     \\Comparison:
     \\  @server, --server <server>            DNS server; repeatable (at least 2 required)
     \\  --compare <section>                   answer, authority, additional, flags, ttl, or all
-    \\                                        Repeatable or comma-separated; default answer
+    \\                                        all covers the first four (excluding ttl);
+    \\                                        repeatable or comma-separated; default answer
     \\  --ttl-tolerance <seconds>             Maximum allowed TTL spread (implies ttl comparison)
     \\
     \\Target, transport, DNS, EDNS, and runtime:
@@ -204,12 +205,13 @@ const diff_help =
     \\  --tls-server-name, --tls-ca-file, --insecure, --doh-*, --http*
     \\  --rd/--cd/--ad, --dnssec/--no-dnssec, --edns/--no-edns, --bufsize, --edns-option
     \\  --ecs, --cookie, --nsid, --padding
-    \\  Run qiz -h for transport, TLS, DoH, DNS flags, and EDNS argument details.
+    \\  Note: DoH options do not imply --doh in diff; -p and --doh-path only apply to servers
+    \\  without an explicit URI port or path. Run qiz -h for full option details.
     \\
     \\Output:
     \\  -j, --json                            Structured comparison report in JSON
     \\  --color <auto|always|never>           Terminal color, default auto (respects NO_COLOR)
-    \\  -v, --verbose                         Show all sections, resolved IPs, and flags
+    \\  -v, --verbose                         Show all sections, resolved IPs, flags, and diagnostics
     \\  -h, --help                            Show diff help
     \\
     \\Exit codes:

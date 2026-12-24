@@ -2,7 +2,9 @@
 const std = @import("std");
 const Options = @import("../options.zig").Options;
 const diff_types = @import("../diff_types.zig");
+const diag_types = @import("../query_diagnostics.zig");
 const dns_text = @import("dns_text.zig");
+const json_output = @import("json.zig");
 const rr_text = @import("rr_text.zig");
 const Style = @import("style.zig").Style;
 
@@ -76,6 +78,7 @@ fn printHuman(w: *std.Io.Writer, allocator: std.mem.Allocator, opts: *const Opti
                 if (srv.resolved_ip) |ip| {
                     try s.print(w, .muted, "  ip={s}", .{ip});
                 }
+                try writeHumanDiagnosticsInline(w, s, &srv.diagnostics);
             }
         }
         try w.writeByte('\n');
@@ -180,8 +183,8 @@ fn printSectionComparison(
             continue;
         }
         for (recs) |*rec| {
-            const in_all = recordPresentInAll(result.servers, kind, rec);
-            if (in_all) {
+            const matches_all = recordMatchesAcrossServers(result, kind, rec);
+            if (matches_all) {
                 try s.write(w, .muted, "    = ");
             } else {
                 try s.write(w, .warn, "    * ");
@@ -191,19 +194,47 @@ fn printSectionComparison(
     }
 }
 
-fn recordPresentInAll(servers: []const ServerResult, kind: SectionKind, target: *const Record) bool {
-    for (servers) |*srv| {
-        if (srv.err_name != null) return false;
-        var found = false;
+fn recordMatchesAcrossServers(result: *const DiffResult, kind: SectionKind, target: *const Record) bool {
+    var ok_servers: usize = 0;
+    var expected_count: ?usize = null;
+    var min_ttl: u32 = std.math.maxInt(u32);
+    var max_ttl: u32 = 0;
+    for (result.servers) |*srv| {
+        if (srv.err_name != null) continue;
+        ok_servers += 1;
+        var count: usize = 0;
         for (sectionRecords(srv, kind)) |*rec| {
             if (rec.keyEql(target)) {
-                found = true;
-                break;
+                count += 1;
+                if (rec.ttl < min_ttl) min_ttl = rec.ttl;
+                if (rec.ttl > max_ttl) max_ttl = rec.ttl;
             }
         }
-        if (!found) return false;
+        if (count == 0) return false;
+        if (expected_count) |exp| {
+            if (count != exp) return false;
+        } else {
+            expected_count = count;
+        }
+    }
+    if (ok_servers < 2) return false;
+    if (result.compare.ttl) {
+        const tol = result.ttl_tolerance orelse 0;
+        if (max_ttl - min_ttl > tol) return false;
     }
     return true;
+}
+
+fn writeHumanDiagnosticsInline(w: *std.Io.Writer, s: Style, diag: *const diag_types.QueryDiagnostics) !void {
+    if (diag.tls) |*tls_info| {
+        if (tls_info.version) |v| try s.print(w, .muted, "  tls={s}", .{v});
+        if (tls_info.alpn) |alpn| try s.print(w, .muted, "  alpn={s}", .{alpn});
+    }
+    if (diag.http) |*http_info| {
+        if (http_info.status != 0) try s.print(w, .muted, "  http={d}", .{http_info.status});
+    }
+    if (diag.timing.connect_ms) |ms| try s.print(w, .muted, "  connect={d}ms", .{ms});
+    if (diag.timing.tls_ms) |ms| try s.print(w, .muted, "  tls_ms={d}ms", .{ms});
 }
 
 fn writeRecordLine(
@@ -349,6 +380,9 @@ fn printJson(w: *std.Io.Writer, allocator: std.mem.Allocator, opts: *const Optio
             try writeJsonRecords(w, allocator, opts, srv, srv.authority.items);
             try w.writeAll(",\"additional\":");
             try writeJsonRecords(w, allocator, opts, srv, srv.additional.items);
+            if (opts.verbose) {
+                try json_output.printDiagnostics(w, &srv.diagnostics);
+            }
         }
         try w.writeByte('}');
     }
@@ -378,11 +412,16 @@ fn writeJsonRecords(
 
         var rdata_buf: std.Io.Writer.Allocating = .init(allocator);
         defer rdata_buf.deinit();
+        var rendered = false;
         if (srv.response) |packet| {
             const end = rec.rdata_offset + rec.rdata_len;
             if (end <= packet.len) {
                 try rr_text.print(&rdata_buf.writer, allocator, opts, packet, rec.rtype, packet[rec.rdata_offset..end]);
+                rendered = true;
             }
+        }
+        if (!rendered) {
+            try dns_text.writeHex(&rdata_buf.writer, rec.canonical_rdata);
         }
         const trimmed = std.mem.trimEnd(u8, rdata_buf.written(), "\r\n");
         try dns_text.writeJsonString(w, trimmed);

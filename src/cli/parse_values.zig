@@ -7,13 +7,17 @@ const Protocol = options_mod.Protocol;
 const Server = options_mod.Server;
 
 pub fn appendServer(allocator: std.mem.Allocator, opts: *Options, raw: []const u8, port_override: ?u16) !void {
-    const server = try parseServer(raw, port_override);
+    const server = try parseServer(raw, port_override, opts.command == .diff);
     var fixed = server;
-    if (opts.doh_path_set) fixed.doh_path = opts.doh_path;
+    if (opts.doh_path_set and (opts.command != .diff or !fixed.doh_path_explicit)) {
+        fixed.doh_path = opts.doh_path;
+    }
     if (opts.command != .diff) {
         if (server.protocol_hint) |hint| try setProtocol(opts, hint);
     }
-    if (!fixed.port_explicit and fixed.protocol_hint == null and opts.protocol_set) fixed.port = defaultPort(opts.protocol);
+    if (!fixed.port_explicit and fixed.protocol_hint == null and opts.protocol_set and port_override == null) {
+        fixed.port = defaultPort(opts.protocol);
+    }
     try opts.servers.append(allocator, fixed);
 }
 
@@ -184,7 +188,9 @@ pub fn setProtocol(opts: *Options, protocol: Protocol) !void {
     opts.protocol = protocol;
     opts.protocol_set = true;
     for (opts.servers.items) |*server| {
-        if (!server.port_explicit and server.protocol_hint == null) server.port = defaultPort(protocol);
+        if (!server.port_explicit and server.protocol_hint == null and opts.port_override == null) {
+            server.port = defaultPort(protocol);
+        }
     }
 }
 
@@ -273,11 +279,12 @@ pub fn parseHttpVersion(text: []const u8) !options_mod.HttpVersion {
     return error.UnknownHttpVersion;
 }
 
-fn parseServer(raw: []const u8, port_override: ?u16) !Server {
+fn parseServer(raw: []const u8, port_override: ?u16, prefer_uri_port: bool) !Server {
     var text = raw;
     var hint: ?Protocol = null;
     var default_port: u16 = 53;
     var doh_path: []const u8 = "/dns-query";
+    var doh_path_explicit = false;
 
     inline for (.{
         .{ "udp://", Protocol.udp, 53 },
@@ -297,6 +304,7 @@ fn parseServer(raw: []const u8, port_override: ?u16) !Server {
     if (hint == .doh) {
         if (std.mem.findScalar(u8, text, '/')) |slash| {
             doh_path = text[slash..];
+            doh_path_explicit = true;
             text = text[0..slash];
         }
     } else if (std.mem.findScalar(u8, text, '/') != null) {
@@ -305,7 +313,7 @@ fn parseServer(raw: []const u8, port_override: ?u16) !Server {
 
     var host = text;
     var port = port_override orelse default_port;
-    var port_explicit = port_override != null;
+    var port_explicit = !prefer_uri_port and port_override != null;
     if (text.len > 0 and text[0] == '[') {
         const end = std.mem.findScalar(u8, text, ']') orelse return error.InvalidServer;
         host = text[1..end];
@@ -314,14 +322,14 @@ fn parseServer(raw: []const u8, port_override: ?u16) !Server {
         if (end + 1 < text.len) {
             if (text[end + 1] != ':') return error.InvalidServer;
             const uri_port = parseStrictPort(text[end + 2 ..]) orelse return error.InvalidServer;
-            if (port_override == null) port = uri_port;
+            if (prefer_uri_port or port_override == null) port = uri_port;
             port_explicit = true;
         }
     } else if (std.mem.findScalarLast(u8, text, ':')) |colon| {
         if (std.mem.findScalar(u8, text, ':') == colon) {
             host = text[0..colon];
             const uri_port = parseStrictPort(text[colon + 1 ..]) orelse return error.InvalidServer;
-            if (port_override == null) port = uri_port;
+            if (prefer_uri_port or port_override == null) port = uri_port;
             port_explicit = true;
         }
     }
@@ -336,6 +344,7 @@ fn parseServer(raw: []const u8, port_override: ?u16) !Server {
         .port_explicit = port_explicit,
         .protocol_hint = hint,
         .doh_path = doh_path,
+        .doh_path_explicit = doh_path_explicit,
     };
 }
 

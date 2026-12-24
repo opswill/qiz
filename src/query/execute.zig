@@ -93,6 +93,10 @@ pub fn queryServer(io: std.Io, allocator: std.mem.Allocator, opts: *const Option
     return queryServerInternal(io, allocator, opts, packet, server_index, null, null);
 }
 
+pub fn queryServerWithFailure(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, server_index: usize, failure: *FailureInfo) !Result {
+    return queryServerInternal(io, allocator, opts, packet, server_index, null, failure);
+}
+
 pub fn queryServerWithBudget(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, packet: []const u8, server_index: usize, budget: *Budget) !Result {
     return queryServerInternal(io, allocator, opts, packet, server_index, budget, null);
 }
