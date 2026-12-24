@@ -54,11 +54,12 @@ qiz bench [@server] <name> [type] [class] [options]  # DNS 压测
 ### 常用示例
 
 ```sh
-# 基础与加密传输查询
+# 基础、批量与加密传输查询
 qiz example.com
 qiz @1.1.1.1 example.com A
 qiz @8.8.8.8 example.com AAAA --short
 qiz -r 1.1.1.1 @8.8.8.8
+qiz @1.1.1.1 -f domains.txt -t A,AAAA
 qiz @https://dns.google/dns-query example.com A --http2
 qiz @https://dns.adguard-dns.com/dns-query example.com A --http3
 qiz @quic://dns.adguard-dns.com example.com A --tls-server-name dns.adguard-dns.com
@@ -151,7 +152,7 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 
 | 参数 | 说明 |
 |---|---|
-| `@server`, `--server <server>` | 指定单个 DNS server（`@host`、`@host:port`、`@[::1]:53` 或 URI；省略时使用系统 resolver） |
+| `@server`, `--server <server>` | 指定单个 DNS server（`@host`、`@host:port`、`@[::1]:53` 或 `<scheme>://host[:port][/path][#opts]`；省略时使用系统 resolver） |
 | `-p, --port <port>` | 覆盖 server 端口 |
 | `-t, --type <type>` | 查询类型，默认 `A`（普通 `query` 与 `bench` 下可重复或逗号分隔，如 `-t A,AAAA`） |
 | `--class <class>` | 查询 class，默认 `IN` |
@@ -178,7 +179,7 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 | `--proxy <socks5://[user:pass@]host:port>` | 使用 SOCKS5 代理（端口必填；UDP/DoH3/DoQ 需代理支持 UDP ASSOCIATE） |
 | `--no-proxy` | 清除此前指定的 `--proxy` 选项 |
 
-**Server URI 与默认端口：**
+**Server URI、默认端口与 `#fragment` 逐 Server 覆盖：**
 
 | URI | 协议 | 默认端口 |
 |---|---|---:|
@@ -188,7 +189,22 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 | `https://host/path` | DoH | `443` |
 | `quic://host` | DoQ | `853` |
 
-显式 scheme 的 `@server` URI 末尾支持通过 `#fragment`（`&` 分隔，RFC 3986 `%XX` 解码，不将 `+` 视为空格）指定逐 server 覆盖项，直接复用现有参数名：`tls-server-name=<val>`、`tls-ca-file=<path>`、`insecure`、`http-version=<1.1|2|3>`、`http1`/`http2`/`http3`、`doh-method=<post|get>`、`doh-header=<name:value>`（可重复，同名头覆盖全局 `--doh-header`；诊断错误自动剥离 `#fragment` 防凭证泄漏）。
+- URI scheme 会自动选择传输协议与默认端口，无需再额外指定 `--dot`/`--doh`/`--doq`。
+- 显式 scheme 的 `@server` URI 末尾支持 `#<opt>[=<val>][&...]`（`&` 分隔，纯 RFC 3986 `%XX` 解码，不将 `+` 视为空格），直接复用现有参数名：
+  - **TLS（DoT / DoH / DoQ）**：`tls-server-name=<name>`、`tls-ca-file=<path>`、`insecure`
+  - **DoH**：`http-version=<1.1|2|3>`、`http1` / `http2` / `http3`、`doh-method=<post|get>`、`doh-header=<name:value>`（可重复，同名头覆盖全局 `--doh-header`）
+- 优先级遵循 **URI 局部 > 全局 CLI > 默认值**；错误诊断与日志会自动剥离 `#fragment`，避免凭证泄漏。
+
+```sh
+# 对比同一 DoH 节点的 HTTP/2 与 HTTP/3
+qiz diff @https://1.1.1.1/dns-query#http2 @https://1.1.1.1/dns-query#http3 example.com A
+
+# 私有 DoH/DoT 按 server 指定自定义 CA、SNI 与鉴权头（含 & 时编码为 %26）
+qiz diff \
+  '@https://10.0.0.1/dns-query#http2&tls-ca-file=/etc/pki/ca.pem&doh-header=Authorization: Bearer tok_a' \
+  '@tls://10.0.0.2#tls-server-name=dns.internal&insecure' \
+  example.com A
+```
 
 ### DoH、DoT、DoQ 与 TLS
 
@@ -252,12 +268,13 @@ EDNS 默认开启，默认 UDP payload size 为 `1232`；遇 `BADVERS`/`FORMERR`
 ```sh
 qiz diff @1.1.1.1 @8.8.8.8 example.com A
 qiz diff @192.168.1.1 @https://dns.google/dns-query example.com A --http2
-qiz diff @1.1.1.1 @8.8.8.8 example.com A --compare answer,flags --ttl-tolerance 10 --json
+qiz diff @https://1.1.1.1/dns-query#http2 @https://1.1.1.1/dns-query#http3 example.com A
+qiz diff @1.1.1.1 @8.8.8.8 example.com A --compare answer,flags --ttl-tolerance 10s --json
 ```
 
 | 参数 | 说明 |
 |---|---|
-| `@server`, `--server <server>` | 待对比的 DNS server（至少 2 个，支持 `udp://`/`tcp://`/`tls://`/`https://`/`quic://`） |
+| `@server`, `--server <server>` | 待对比的 DNS server（至少 2 个，支持 `udp://`/`tcp://`/`tls://`/`https://`/`quic://` 及 `#fragment` 逐 server 覆盖） |
 | `--compare <section>` | 比对维度：`answer`、`authority`、`additional`、`flags`、`ttl`、`all`（`all` 等价于前四项，不含 `ttl`；可重复或逗号分隔，默认 `answer`） |
 | `--ttl-tolerance <sec\|duration>` | 允许的 TTL 最大偏差，支持纯秒数或 `<n>[s\|m\|h\|d]`（隐式开启 `ttl` 比对） |
 
@@ -381,7 +398,7 @@ qiz bench @quic://dns.adguard-dns.com example.com A --connections 4 --concurrenc
 
 **关键行为：**
 
-- DoH 压测默认走 HTTP/1.1 连接池；HTTP/2、HTTP/3 压测需显式指定 `--http2`/`--http3`。
+- DoH 压测默认走 HTTP/1.1 连接池；HTTP/2、HTTP/3 压测需显式指定 `--http2`/`--http3`（或在 `@https://...` URI 中加 `#http2`/`#http3`）；`--json` 输出中的 `bench.server.http_version` 会标明实际使用的 HTTP 版本。
 - 按下一次 `Ctrl+C`（`SIGINT`/`SIGTERM`）停止继续派发新请求并输出已完成统计（JSON 附带 `"interrupted":true`），退出码 `130`；再次按下立即退出。
 - 延迟百分位由固定内存直方图近似计算（JSON 中标记 `percentiles_approximate`）；`qps` 统计成功响应，`attempt_qps` 统计全部尝试；零成功响应返回非零退出码。
 
