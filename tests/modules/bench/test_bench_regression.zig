@@ -247,7 +247,7 @@ test "bench interrupt takes precedence over fail conditions" {
 }
 
 test "TCP mux caps effective connections to concurrency and avoids exceeding concurrency" {
-    var server: fake_dns.FakeTcpDns = .{ .expected_accepts = 2, .expected_queries = 1 };
+    var server: fake_dns.FakeTcpDns = .{ .expected_accepts = 2, .expected_queries = 2 };
     try server.init();
     defer server.deinit();
 

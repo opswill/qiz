@@ -142,12 +142,62 @@ pub const FakeTcpDns = struct {
     }
 
     fn run(self: *FakeTcpDns) anyerror!void {
-        while (self.accepts.load(.seq_cst) < self.expected_accepts) {
+        if (self.expected_accepts <= 1) {
+            if (self.expected_accepts == 0) return;
             const conn = try self.listener.accept(io);
             defer conn.close(io);
             _ = self.accepts.fetchAdd(1, .seq_cst);
-            try handle(conn, self.expected_queries, &self.queries, self.response_server_cookie, self.response_header_rcode, self.response_extended_rcode, self.response_padding_len, self.response_delay_ms, self.expected_cookie_lens, self.split_last_byte);
+            try self.handleConn(conn);
+            return;
         }
+
+        const tasks = try std.heap.page_allocator.alloc(?net.Task, self.expected_accepts);
+        defer std.heap.page_allocator.free(tasks);
+        @memset(tasks, null);
+        var spawned: usize = 0;
+        defer for (tasks[0..spawned]) |*task| {
+            if (task.*) |*running| running.cancel(io) catch {};
+            task.* = null;
+        };
+
+        while (spawned < self.expected_accepts) {
+            const conn = try self.listener.accept(io);
+            errdefer conn.close(io);
+            _ = self.accepts.fetchAdd(1, .seq_cst);
+            tasks[spawned] = try std.Io.concurrent(io, handleConnAndClose, .{ self, conn });
+            spawned += 1;
+        }
+
+        var first_err: ?anyerror = null;
+        for (tasks[0..spawned]) |*task| {
+            if (task.*) |*running| {
+                running.await(io) catch |err| {
+                    if (first_err == null and err != error.Canceled and !net.isPeerGone(err)) first_err = err;
+                };
+                task.* = null;
+            }
+        }
+        if (first_err) |err| return err;
+    }
+
+    fn handleConnAndClose(self: *FakeTcpDns, conn: std.Io.net.Stream) anyerror!void {
+        defer conn.close(io);
+        try self.handleConn(conn);
+    }
+
+    fn handleConn(self: *FakeTcpDns, conn: std.Io.net.Stream) !void {
+        return handle(
+            conn,
+            self.expected_queries,
+            &self.queries,
+            self.response_server_cookie,
+            self.response_header_rcode,
+            self.response_extended_rcode,
+            self.response_padding_len,
+            self.response_delay_ms,
+            self.expected_cookie_lens,
+            self.split_last_byte,
+        );
     }
 
     fn handle(conn: std.Io.net.Stream, expected_queries: u32, queries: *std.atomic.Value(u32), response_server_cookie: []const u8, response_header_rcode: u4, response_extended_rcode: u8, response_padding_len: usize, response_delay_ms: u32, expected_cookie_lens: []const u8, split_last_byte: bool) !void {
