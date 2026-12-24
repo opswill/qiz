@@ -7,13 +7,13 @@ const Protocol = options_mod.Protocol;
 const Server = options_mod.Server;
 
 pub fn appendServer(allocator: std.mem.Allocator, opts: *Options, raw: []const u8, port_override: ?u16) !void {
-    const server = try parseServer(raw, port_override, opts.command == .diff);
-    var fixed = server;
+    var fixed = try parseServer(allocator, raw, port_override, opts.command == .diff);
+    errdefer fixed.deinit(allocator);
     if (opts.doh_path_set and (opts.command != .diff or !fixed.doh_path_explicit)) {
         fixed.doh_path = opts.doh_path;
     }
     if (opts.command != .diff) {
-        if (server.protocol_hint) |hint| try setProtocol(opts, hint);
+        if (fixed.protocol_hint) |hint| try setProtocol(opts, hint);
     }
     if (!fixed.port_explicit and fixed.protocol_hint == null and opts.protocol_set and port_override == null) {
         fixed.port = defaultPort(opts.protocol);
@@ -33,6 +33,16 @@ pub fn appendCheckParent(allocator: std.mem.Allocator, opts: *Options, raw: []co
 }
 
 pub fn appendDohHeader(allocator: std.mem.Allocator, opts: *Options, raw: []const u8) !void {
+    try appendDohHeaderToList(allocator, &opts.doh_headers, raw, null);
+}
+
+fn appendDohHeaderToList(
+    allocator: std.mem.Allocator,
+    list: *std.ArrayList(options_mod.HttpHeader),
+    raw: []const u8,
+    owned_raw: ?[]u8,
+) !void {
+    errdefer if (owned_raw) |buf| allocator.free(buf);
     const colon = std.mem.findScalar(u8, raw, ':') orelse return error.InvalidDohHeader;
     const name = raw[0..colon];
     if (name.len == 0) return error.InvalidDohHeader;
@@ -50,10 +60,11 @@ pub fn appendDohHeader(allocator: std.mem.Allocator, opts: *Options, raw: []cons
     errdefer allocator.free(lower_name);
     for (name, 0..) |ch, idx| lower_name[idx] = std.ascii.toLower(ch);
 
-    try opts.doh_headers.append(allocator, .{
+    try list.append(allocator, .{
         .name = name,
         .lower_name = lower_name,
         .value = value,
+        .owned_raw = owned_raw,
     });
 }
 
@@ -138,21 +149,46 @@ pub fn parseBind(opts: *Options, text: []const u8) !void {
 }
 
 pub fn addFailCondition(opts: *Options, text: []const u8) !void {
-    if (std.ascii.eqlIgnoreCase(text, "timeout")) {
-        opts.fail_timeout = true;
-    } else if (std.ascii.eqlIgnoreCase(text, "network")) {
-        opts.fail_network = true;
-    } else if (std.ascii.eqlIgnoreCase(text, "rcode")) {
-        opts.fail_rcode = true;
-    } else if (std.ascii.eqlIgnoreCase(text, "negative")) {
-        opts.fail_negative = true;
-    } else if (std.ascii.eqlIgnoreCase(text, "idmismatch")) {
-        opts.fail_idmismatch = true;
-    } else if (std.ascii.eqlIgnoreCase(text, "validation")) {
-        opts.fail_validation = true;
-    } else {
-        return error.UnknownFailCondition;
+    if (text.len == 0) return error.UnknownFailCondition;
+    var it = std.mem.splitScalar(u8, text, ',');
+    while (it.next()) |part| {
+        if (part.len == 0) return error.UnknownFailCondition;
+        if (std.ascii.eqlIgnoreCase(part, "timeout")) {
+            opts.fail_timeout = true;
+        } else if (std.ascii.eqlIgnoreCase(part, "network")) {
+            opts.fail_network = true;
+        } else if (std.ascii.eqlIgnoreCase(part, "rcode")) {
+            opts.fail_rcode = true;
+        } else if (std.ascii.eqlIgnoreCase(part, "negative")) {
+            opts.fail_negative = true;
+        } else if (std.ascii.eqlIgnoreCase(part, "idmismatch")) {
+            opts.fail_idmismatch = true;
+        } else if (std.ascii.eqlIgnoreCase(part, "validation")) {
+            opts.fail_validation = true;
+        } else {
+            return error.UnknownFailCondition;
+        }
     }
+}
+
+pub fn parseDurationSec(text: []const u8) !u32 {
+    if (text.len == 0) return error.InvalidTtlTolerance;
+    inline for (.{
+        .{ "s", @as(u32, 1) },
+        .{ "m", @as(u32, 60) },
+        .{ "h", @as(u32, 3600) },
+        .{ "d", @as(u32, 86400) },
+    }) |suffix| {
+        if (std.mem.endsWith(u8, text, suffix[0])) {
+            const digits = text[0 .. text.len - suffix[0].len];
+            if (digits.len == 0) return error.InvalidTtlTolerance;
+            for (digits) |c| if (!std.ascii.isDigit(c)) return error.InvalidTtlTolerance;
+            const n = std.fmt.parseInt(u32, digits, 10) catch return error.InvalidTtlTolerance;
+            return std.math.mul(u32, n, suffix[1]) catch return error.InvalidTtlTolerance;
+        }
+    }
+    for (text) |c| if (!std.ascii.isDigit(c)) return error.InvalidTtlTolerance;
+    return std.fmt.parseInt(u32, text, 10) catch return error.InvalidTtlTolerance;
 }
 
 pub fn parseDurationMs(text: []const u8) !u64 {
@@ -279,8 +315,12 @@ pub fn parseHttpVersion(text: []const u8) !options_mod.HttpVersion {
     return error.UnknownHttpVersion;
 }
 
-fn parseServer(raw: []const u8, port_override: ?u16, prefer_uri_port: bool) !Server {
-    var text = raw;
+fn parseServer(allocator: std.mem.Allocator, raw: []const u8, port_override: ?u16, prefer_uri_port: bool) !Server {
+    const hash_pos = std.mem.findScalar(u8, raw, '#');
+    const base_raw = if (hash_pos) |idx| raw[0..idx] else raw;
+    const fragment = if (hash_pos) |idx| raw[idx + 1 ..] else null;
+
+    var text = base_raw;
     var hint: ?Protocol = null;
     var default_port: u16 = 53;
     var doh_path: []const u8 = "/dns-query";
@@ -337,14 +377,120 @@ fn parseServer(raw: []const u8, port_override: ?u16, prefer_uri_port: bool) !Ser
     for (host) |ch| {
         if (ch <= ' ' or ch == 0x7f) return error.InvalidServer;
     }
-    return .{
-        .original = raw,
+    var server: Server = .{
+        .original = base_raw,
         .host = host,
         .port = port,
         .port_explicit = port_explicit,
         .protocol_hint = hint,
         .doh_path = doh_path,
         .doh_path_explicit = doh_path_explicit,
+    };
+    errdefer server.deinit(allocator);
+    if (fragment) |frag| {
+        if (hint == null) return error.InvalidServerOption;
+        try parseServerFragment(allocator, &server, frag);
+    }
+    return server;
+}
+
+const DecodedSlice = struct {
+    slice: []const u8,
+    owned_buf: ?[]u8,
+};
+
+fn parseServerFragment(allocator: std.mem.Allocator, server: *Server, frag: []const u8) !void {
+    if (frag.len == 0) return error.InvalidServerOption;
+    var it = std.mem.splitScalar(u8, frag, '&');
+    while (it.next()) |part| {
+        if (part.len == 0) return error.InvalidServerOption;
+        const eq = std.mem.findScalar(u8, part, '=');
+        const key = if (eq) |idx| part[0..idx] else part;
+        const raw_val = if (eq) |idx| part[idx + 1 ..] else null;
+
+        if (std.mem.eql(u8, key, "tls-server-name")) {
+            const val = raw_val orelse return error.InvalidServerOption;
+            if (server.tls_server_name != null) return error.InvalidServerOption;
+            const decoded = try percentDecode(allocator, val);
+            server.tls_server_name = decoded.slice;
+            server.owned_tls_server_name = decoded.owned_buf != null;
+        } else if (std.mem.eql(u8, key, "tls-ca-file")) {
+            const val = raw_val orelse return error.InvalidServerOption;
+            if (server.tls_ca_file != null) return error.InvalidServerOption;
+            const decoded = try percentDecode(allocator, val);
+            server.tls_ca_file = decoded.slice;
+            server.owned_tls_ca_file = decoded.owned_buf != null;
+        } else if (std.mem.eql(u8, key, "insecure")) {
+            if (raw_val != null or server.insecure != null) return error.InvalidServerOption;
+            server.insecure = true;
+        } else if (std.mem.eql(u8, key, "http-version")) {
+            const val = raw_val orelse return error.InvalidServerOption;
+            if (server.http_version != null) return error.InvalidServerOption;
+            const decoded = try percentDecode(allocator, val);
+            defer if (decoded.owned_buf) |buf| allocator.free(buf);
+            server.http_version = try parseHttpVersion(decoded.slice);
+        } else if (std.mem.eql(u8, key, "http1")) {
+            if (raw_val != null or server.http_version != null) return error.InvalidServerOption;
+            server.http_version = .http1;
+        } else if (std.mem.eql(u8, key, "http2")) {
+            if (raw_val != null or server.http_version != null) return error.InvalidServerOption;
+            server.http_version = .http2;
+        } else if (std.mem.eql(u8, key, "http3")) {
+            if (raw_val != null or server.http_version != null) return error.InvalidServerOption;
+            server.http_version = .http3;
+        } else if (std.mem.eql(u8, key, "doh-method")) {
+            const val = raw_val orelse return error.InvalidServerOption;
+            if (server.doh_method != null) return error.InvalidServerOption;
+            const decoded = try percentDecode(allocator, val);
+            defer if (decoded.owned_buf) |buf| allocator.free(buf);
+            server.doh_method = try parseDohMethod(decoded.slice);
+        } else if (std.mem.eql(u8, key, "doh-header")) {
+            const val = raw_val orelse return error.InvalidServerOption;
+            const decoded = try percentDecode(allocator, val);
+            try appendDohHeaderToList(allocator, &server.doh_headers, decoded.slice, decoded.owned_buf);
+        } else {
+            return error.InvalidServerOption;
+        }
+    }
+}
+
+fn percentDecode(allocator: std.mem.Allocator, raw: []const u8) !DecodedSlice {
+    var has_pct = false;
+    for (raw) |ch| {
+        if (ch < 0x20 or ch == 0x7f) return error.InvalidServerOption;
+        if (ch == '%') has_pct = true;
+    }
+    if (!has_pct) return .{ .slice = raw, .owned_buf = null };
+
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    try out.ensureTotalCapacity(allocator, raw.len);
+
+    var i: usize = 0;
+    while (i < raw.len) {
+        if (raw[i] == '%') {
+            if (i + 2 >= raw.len) return error.InvalidServerOption;
+            const hi = hexDigit(raw[i + 1]) orelse return error.InvalidServerOption;
+            const lo = hexDigit(raw[i + 2]) orelse return error.InvalidServerOption;
+            const byte = (hi << 4) | lo;
+            if (byte < 0x20 or byte == 0x7f) return error.InvalidServerOption;
+            out.appendAssumeCapacity(byte);
+            i += 3;
+        } else {
+            out.appendAssumeCapacity(raw[i]);
+            i += 1;
+        }
+    }
+    const owned = try out.toOwnedSlice(allocator);
+    return .{ .slice = owned, .owned_buf = owned };
+}
+
+fn hexDigit(ch: u8) ?u8 {
+    return switch (ch) {
+        '0'...'9' => ch - '0',
+        'a'...'f' => ch - 'a' + 10,
+        'A'...'F' => ch - 'A' + 10,
+        else => null,
     };
 }
 

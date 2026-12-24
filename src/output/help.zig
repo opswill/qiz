@@ -114,11 +114,14 @@ const query_help =
     \\
     \\Target:
     \\  @server, --server <server>            DNS server (single server; defaults to system resolver)
+    \\                                        Accepts host[:port], [ipv6]:port, or udp/tcp/tls/https/quic:// URI
     \\  -p, --port <n>                        Override server port
     \\  -t, --type <type>                     Query type, default A; repeatable or comma-separated
-    \\  --class <class>                       Query class, default IN
+    \\                                        With --file, supplies types for untyped lines
+    \\                                        Typed file lines conflict with --type
+    \\  --class <class>                       Query class, default IN; not with --file
     \\  -r, --reverse <ip>                    Reverse PTR lookup
-    \\  -f, --file <path>                     Query file or '-' for stdin; excludes name/type/class
+    \\  -f, --file <path>                     Query file or '-' for stdin; excludes name/class
     \\  --search, --no-search                 Use system DNS search list on NXDOMAIN, default off
     \\  --ndots <n>                           Dot threshold (0..15) for search list; implies --search
     \\  --idn, --no-idn                       Toggle Punycode conversion, default on
@@ -133,7 +136,7 @@ const query_help =
     \\  -6, --ipv6                            Force IPv6
     \\  --bind <addr>                         Bind source address (addr[#port], ipv4:port, or [ipv6]:port)
     \\  --proxy <socks5://host:port>          SOCKS5 proxy
-    \\  --no-proxy                            Disable proxy for this command
+    \\  --no-proxy                            Clear any earlier --proxy option
     \\
     \\TLS (DoT, DoH, DoQ only):
     \\  --tls-server-name <name>              TLS SNI and verification name
@@ -196,7 +199,7 @@ const diff_help =
     \\  --compare <section>                   answer, authority, additional, flags, ttl, or all
     \\                                        all covers the first four (excluding ttl);
     \\                                        repeatable or comma-separated; default answer
-    \\  --ttl-tolerance <seconds>             Maximum allowed TTL spread (implies ttl comparison)
+    \\  --ttl-tolerance <sec|duration>        Maximum allowed TTL spread (s/m/h/d; implies ttl comparison)
     \\
     \\Target, transport, DNS, EDNS, and runtime:
     \\  -p/--port, -t/--type <type> (single), --class <class>, -r/--reverse <ip>, --idn/--no-idn
@@ -206,7 +209,10 @@ const diff_help =
     \\  --rd/--cd/--ad, --dnssec/--no-dnssec, --edns/--no-edns, --bufsize, --edns-option
     \\  --ecs, --cookie, --nsid, --padding
     \\  Note: DoH options do not imply --doh in diff; -p and --doh-path only apply to servers
-    \\  without an explicit URI port or path. Run qiz -h for full option details.
+    \\  without an explicit URI port or path. Per-server TLS/DoH overrides may be appended as
+    \\  URI fragments: #<opt>[=<val>][&...] (tls-server-name, tls-ca-file, insecure,
+    \\  http-version, http1..3, doh-method, doh-header; RFC 3986 %XX decoding).
+    \\  Run qiz -h for full option details.
     \\
     \\Output:
     \\  -j, --json                            Structured comparison report in JSON
@@ -417,7 +423,7 @@ const bench_help =
     \\  --jsonl <path>                        Per-query JSON Lines
     \\  --color <auto|always|never>           Terminal color, default auto (respects NO_COLOR)
     \\  --fail <condition>                    timeout, network, rcode, negative,
-    \\                                        idmismatch, or validation; repeatable
+    \\                                        idmismatch, or validation; repeatable or comma-separated
     \\  -h, --help                            Show benchmark help
     \\
     \\A run with zero successful responses exits nonzero.

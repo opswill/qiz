@@ -165,7 +165,7 @@ Class names that are not built in require `CLASS<n>` or a number. For example, s
 | `-v, --verbose` | Print full DNS header, sections, EDNS, transport/TLS/HTTP diagnostics, and wire hex |
 
 > [!NOTE]
-> In normal query mode, `--file` cannot be combined with a positional `name` or explicit `--type`/`--class`.
+> In normal query mode, `--file` cannot be combined with a positional `name` or explicit `--class`; single, repeatable, or comma-separated `-t/--type` may be supplied for untyped lines (lines that already include a type conflict with `--type`).
 
 ### Protocols and Networking
 
@@ -176,7 +176,7 @@ Class names that are not built in require `CLASS<n>` or a number. For example, s
 | `-4, --ipv4`, `-6, --ipv6` | Force IPv4 or IPv6 |
 | `--bind <addr>` | Bind local source address and optional port (`addr[#port]`, `ipv4:port`, or `[ipv6]:port`) |
 | `--proxy <socks5://[user:pass@]host:port>` | SOCKS5 proxy (port required; UDP/DoH3/DoQ require UDP ASSOCIATE support) |
-| `--no-proxy` | Disable proxy |
+| `--no-proxy` | Clear any earlier `--proxy` option |
 
 **Server URIs and default ports:**
 
@@ -187,6 +187,8 @@ Class names that are not built in require `CLASS<n>` or a number. For example, s
 | `tls://host` | DoT | `853` |
 | `https://host/path` | DoH | `443` |
 | `quic://host` | DoQ | `853` |
+
+Explicit-scheme `@server` URIs also accept per-server overrides in a trailing `#fragment` (`&`-separated, RFC 3986 `%XX` percent-decoded without treating `+` as space) reusing existing option names: `tls-server-name=<val>`, `tls-ca-file=<path>`, `insecure`, `http-version=<1.1|2|3>`, `http1`/`http2`/`http3`, `doh-method=<post|get>`, and repeatable `doh-header=<name:value>` (overrides same-name global `--doh-header`; `#fragment` is redacted from diagnostics to avoid leaking credentials).
 
 ### DoH, DoT, DoQ, and TLS
 
@@ -257,7 +259,7 @@ qiz diff @1.1.1.1 @8.8.8.8 example.com A --compare answer,flags --ttl-tolerance 
 |---|---|
 | `@server`, `--server <server>` | DNS servers to compare (at least 2 required; supports `udp://`, `tcp://`, `tls://`, `https://`, `quic://`) |
 | `--compare <section>` | Comparison scope: `answer`, `authority`, `additional`, `flags`, `ttl`, or `all` (`all` covers the first four, excluding `ttl`; repeatable or comma-separated; default `answer`) |
-| `--ttl-tolerance <seconds>` | Maximum allowed TTL spread in seconds (implies `ttl` comparison) |
+| `--ttl-tolerance <sec\|duration>` | Maximum allowed TTL spread in seconds or `<n>[s\|m\|h\|d]` (implies `ttl` comparison) |
 
 - Supports `-r/--reverse`, `-v/--verbose`, `--json`, and global transport/TLS/DoH/DNS/EDNS options; rejects `--file`, multiple `-t/--type`, `--short`, `--search`/`--ndots`, and `-V`.
 - Exit codes: `0` = all servers responded and matched; `1` = responses differed or any server failed; `2` = invalid arguments.
@@ -374,7 +376,7 @@ qiz bench @quic://dns.adguard-dns.com example.com A --connections 4 --concurrenc
 | `--shuffle` / `--seed <n>` | Shuffle dataset on startup / reproducible RNG seed |
 | `--random-label <len>` | Prepend a random leftmost label per query (max 63) |
 | `--progress` | Print live progress, window QPS, and failure count to stderr every 500 ms |
-| `--fail <condition>` | Failure criteria (repeatable): `timeout`, `network`, `rcode`, `negative`, `idmismatch`, `validation` |
+| `--fail <condition>` | Failure criteria (repeatable or comma-separated): `timeout`, `network`, `rcode`, `negative`, `idmismatch`, `validation` |
 | `-j, --json` / `--jsonl <path>` | Summary JSON / per-query JSON Lines output |
 
 **Key behavior:**

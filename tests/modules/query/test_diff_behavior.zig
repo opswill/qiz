@@ -358,3 +358,129 @@ test "diff sets checks false on server failure and emits diagnostics in verbose 
     const srv0 = diff_obj.get("servers").?.array.items[0].object;
     try std.testing.expect(srv0.get("diagnostics") != null);
 }
+
+test "diff --ttl-tolerance accepts plain seconds and duration suffixes" {
+    const a = std.testing.allocator;
+    const cases = [_]struct { input: []const u8, expected: u32 }{
+        .{ .input = "0", .expected = 0 },
+        .{ .input = "10", .expected = 10 },
+        .{ .input = "15s", .expected = 15 },
+        .{ .input = "2m", .expected = 120 },
+        .{ .input = "1h", .expected = 3600 },
+        .{ .input = "1d", .expected = 86400 },
+    };
+    for (cases) |tc| {
+        var opts = try qiz.cli.parse(a, &.{ "diff", "@1.1.1.1", "@8.8.8.8", "example.com", "--ttl-tolerance", tc.input });
+        defer opts.deinit(a);
+        try qiz.validate.options(&opts);
+        try std.testing.expect(opts.diff_compare.ttl);
+        try std.testing.expectEqual(tc.expected, opts.diff_ttl_tolerance.?);
+    }
+
+    for ([_][]const u8{ "", "s", "500ms", "-5", "10x", "9999999999d" }) |bad| {
+        try std.testing.expectError(error.InvalidTtlTolerance, qiz.cli.parse(a, &.{ "diff", "@1.1.1.1", "@8.8.8.8", "example.com", "--ttl-tolerance", bad }));
+    }
+}
+
+test "server URI #fragment parses per-server TLS/DoH overrides, decodes RFC 3986 %XX, merges headers, and redacts diagnostics" {
+    const a = std.testing.allocator;
+
+    // Parse all supported fragment options reusing existing CLI option names, including spaces, commas, '+', '=', and %XX.
+    {
+        var opts = try qiz.cli.parse(a, &.{
+            "diff",
+            "@https://1.1.1.1/dns-query#http2&doh-method=get&tls-server-name=cloudflare-dns.com&tls-ca-file=/etc/pki/a,b+c/ca%20file%261%25.pem&doh-header=Authorization: Bearer abc+def==&doh-header=X-List: a,b%26c",
+            "@tls://8.8.8.8#tls-server-name=dns.google&insecure",
+            "--doh-header",
+            "X-Shared: global",
+            "--doh-header",
+            "Authorization: Bearer global-tok",
+            "example.com",
+        });
+        defer opts.deinit(a);
+        try qiz.validate.options(&opts);
+
+        const s0 = opts.servers.items[0];
+        try std.testing.expectEqualStrings("https://1.1.1.1/dns-query", s0.original);
+        try std.testing.expectEqual(qiz.options.HttpVersion.http2, s0.http_version.?);
+        try std.testing.expectEqual(qiz.options.DohMethod.get, s0.doh_method.?);
+        try std.testing.expectEqualStrings("cloudflare-dns.com", s0.tls_server_name.?);
+        try std.testing.expectEqualStrings("/etc/pki/a,b+c/ca file&1%.pem", s0.tls_ca_file.?);
+        try std.testing.expectEqual(@as(usize, 2), s0.doh_headers.items.len);
+        try std.testing.expectEqualStrings("Authorization", s0.doh_headers.items[0].name);
+        try std.testing.expectEqualStrings("Bearer abc+def==", s0.doh_headers.items[0].value);
+        try std.testing.expectEqualStrings("X-List", s0.doh_headers.items[1].name);
+        try std.testing.expectEqualStrings("a,b&c", s0.doh_headers.items[1].value);
+
+        const s1 = opts.servers.items[1];
+        try std.testing.expectEqualStrings("tls://8.8.8.8", s1.original);
+        try std.testing.expectEqualStrings("dns.google", s1.tls_server_name.?);
+        try std.testing.expect(s1.insecure.?);
+
+        // EffectiveServerOptions merges global headers and lets per-server headers override by case-insensitive name.
+        var eff0 = try qiz.options.EffectiveServerOptions.init(a, &opts, s0);
+        defer eff0.deinit(a);
+        try std.testing.expectEqual(qiz.options.HttpVersion.http2, eff0.opts.http_version);
+        try std.testing.expect(eff0.opts.http_version_set);
+        try std.testing.expectEqual(qiz.options.DohMethod.get, eff0.opts.doh_method);
+        try std.testing.expectEqual(@as(usize, 3), eff0.opts.doh_headers.items.len);
+        try std.testing.expectEqualStrings("X-Shared", eff0.opts.doh_headers.items[0].name);
+        try std.testing.expectEqualStrings("global", eff0.opts.doh_headers.items[0].value);
+        try std.testing.expectEqualStrings("Authorization", eff0.opts.doh_headers.items[1].name);
+        try std.testing.expectEqualStrings("Bearer abc+def==", eff0.opts.doh_headers.items[1].value);
+        try std.testing.expectEqualStrings("X-List", eff0.opts.doh_headers.items[2].name);
+    }
+
+    // Parse-time rejections.
+    for ([_][]const u8{
+        "@1.1.1.1#http2",
+        "@https://1.1.1.1/dns-query#",
+        "@https://1.1.1.1/dns-query#http2&",
+        "@https://1.1.1.1/dns-query#&http2",
+        "@https://1.1.1.1/dns-query#unknown=1",
+        "@https://1.1.1.1/dns-query#http2&http3",
+        "@https://1.1.1.1/dns-query#http2&http-version=3",
+        "@https://1.1.1.1/dns-query#insecure=true",
+        "@https://1.1.1.1/dns-query#tls-server-name=a&tls-server-name=b",
+        "@https://1.1.1.1/dns-query#tls-ca-file=%ZZ",
+        "@https://1.1.1.1/dns-query#tls-ca-file=%2",
+        "@https://1.1.1.1/dns-query#doh-header=X-Bad: a%0D%0Ab",
+    }) |bad| {
+        try std.testing.expectError(error.InvalidServerOption, qiz.cli.parse(a, &.{ bad, "example.com" }));
+    }
+    try std.testing.expectError(error.ReservedDohHeader, qiz.cli.parse(a, &.{ "@https://1.1.1.1/dns-query#doh-header=Host:evil.example", "example.com" }));
+
+    // Protocol conflicts and validation errors.
+    {
+        var udp_tls = try qiz.cli.parse(a, &.{ "@udp://1.1.1.1#insecure", "example.com" });
+        defer udp_tls.deinit(a);
+        try std.testing.expectError(error.ProtocolConflict, qiz.validate.options(&udp_tls));
+    }
+    {
+        var dot_doh = try qiz.cli.parse(a, &.{ "@tls://1.1.1.1#http2", "example.com" });
+        defer dot_doh.deinit(a);
+        try std.testing.expectError(error.ProtocolConflict, qiz.validate.options(&dot_doh));
+    }
+    {
+        var empty_ca = try qiz.cli.parse(a, &.{ "@tls://1.1.1.1#tls-ca-file=", "example.com" });
+        defer empty_ca.deinit(a);
+        try std.testing.expectError(error.InvalidTlsCaFile, qiz.validate.options(&empty_ca));
+    }
+
+    // Diagnostics never leak #fragment credentials on parse or validation errors.
+    {
+        var diag: qiz.cli.Diagnostic = .{};
+        try std.testing.expectError(
+            error.InvalidServerOption,
+            qiz.cli.parseWithDiagnostic(a, &.{ "@https://1.1.1.1/dns-query#doh-header=Authorization: Bearer SUPER_SECRET&badkey", "example.com" }, &diag),
+        );
+        try std.testing.expect(std.mem.find(u8, diag.message(), "SUPER_SECRET") == null);
+    }
+    {
+        var opts = try qiz.cli.parse(a, &.{ "@https://1.1.1.1:0/dns-query#doh-header=Authorization: Bearer SUPER_SECRET", "example.com" });
+        defer opts.deinit(a);
+        var diag: qiz.validate.Diagnostic = .{};
+        try std.testing.expectError(error.InvalidPort, qiz.validate.optionsWithDiagnostic(&opts, &diag));
+        try std.testing.expect(std.mem.find(u8, diag.message(), "SUPER_SECRET") == null);
+    }
+}

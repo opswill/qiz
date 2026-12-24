@@ -266,7 +266,7 @@ fn parseInner(
             continue;
         }
         if (try optionValue(args, &i, "--ttl-tolerance", failing_value)) |val| {
-            opts.diff_ttl_tolerance = try std.fmt.parseInt(u32, val, 10);
+            opts.diff_ttl_tolerance = try parse_values.parseDurationSec(val);
             opts.diff_compare.ttl = true;
             opts.diff_options_set = true;
             continue;
@@ -575,10 +575,12 @@ fn parseInner(
     if (!opts.reverse and pos_len > 0) opts.setBorrowedName(allocator, positionals[0]);
     if (pos_len > 1) {
         failing_token.* = positionals[1];
+        if (opts.qtype_explicit) return error.TypeConflict;
         try parse_values.setQueryType(allocator, &opts, positionals[1]);
     }
     if (pos_len > 2) {
         failing_token.* = positionals[2];
+        if (opts.qclass_explicit) return error.ClassConflict;
         opts.qclass = try parse_values.parseClass(positionals[2]);
         opts.qclass_explicit = true;
     }
@@ -600,16 +602,22 @@ fn parseInner(
     return opts;
 }
 
+fn redactFragment(text: []const u8) []const u8 {
+    return if (std.mem.findScalar(u8, text, '#')) |idx| text[0..idx] else text;
+}
+
 fn formatParseDiagnostic(diag: *Diagnostic, err: anyerror, token: []const u8, value: ?[]const u8, protocol: options_mod.Protocol) void {
     const subject = value orelse token;
+    const safe_subject = redactFragment(subject);
     switch (err) {
         error.UnknownOption => diag.set("unrecognized option '{s}'", .{token}),
         error.MissingOptionValue => diag.set("option '{s}' requires a value", .{token}),
-        error.ProtocolConflict => diag.set("'{s}' conflicts with already selected protocol '{s}'", .{ subject, @tagName(protocol) }),
-        error.InvalidServer => diag.set("invalid server specification '{s}'", .{subject}),
+        error.ProtocolConflict => diag.set("'{s}' conflicts with already selected protocol '{s}'", .{ safe_subject, @tagName(protocol) }),
+        error.InvalidServer => diag.set("invalid server specification '{s}'", .{safe_subject}),
+        error.InvalidServerOption => diag.set("invalid URI option on server '{s}' (supported: tls-server-name, tls-ca-file, insecure, http-version, http1..3, doh-method, doh-header)", .{safe_subject}),
         error.InvalidTraceRoot => diag.set("invalid trace root '{s}' (expected <ip|host>[:port] or [ipv6]:port)", .{subject}),
-        error.InvalidDohHeader => diag.set("invalid DoH header '{s}' (expected name:value)", .{subject}),
-        error.ReservedDohHeader => diag.set("reserved DoH header '{s}' cannot be overridden", .{subject}),
+        error.InvalidDohHeader => diag.set("invalid DoH header '{s}' (expected name:value)", .{safe_subject}),
+        error.ReservedDohHeader => diag.set("reserved DoH header '{s}' cannot be overridden", .{safe_subject}),
         error.UnsupportedProxyScheme => diag.set("unsupported proxy scheme '{s}' (only socks5:// is supported)", .{subject}),
         error.InvalidProxy => diag.set("invalid proxy '{s}' (expected socks5://[user:pass@]host:port)", .{subject}),
         error.Socks5CredentialTooLong => diag.set("SOCKS5 username/password exceeds 255 bytes in '{s}'", .{subject}),
@@ -621,8 +629,10 @@ fn formatParseDiagnostic(diag: *Diagnostic, err: anyerror, token: []const u8, va
         error.UnknownHttpVersion => diag.set("unknown HTTP version '{s}' (expected 1.1, 2, or 3)", .{subject}),
         error.UnknownFailCondition => diag.set("unknown fail condition '{s}' (expected timeout, network, rcode, negative, idmismatch, or validation)", .{subject}),
         error.UnknownType => diag.set("unknown DNS query type '{s}'", .{subject}),
+        error.TypeConflict => diag.set("cannot combine positional query type '{s}' with -t/--type", .{token}),
         error.MultipleTypesUnsupported => diag.set("multiple query types are only supported in 'qiz' query and 'qiz bench'", .{}),
         error.UnknownClass => diag.set("unknown DNS query class '{s}'", .{subject}),
+        error.ClassConflict => diag.set("cannot combine positional query class '{s}' with --class", .{token}),
         error.InvalidAddress => diag.set("invalid IP address '{s}' for -r/--reverse", .{subject}),
         error.InvalidBindAddress => diag.set("invalid bind address '{s}' (expected addr[#port], ipv4:port, or [ipv6]:port)", .{subject}),
         error.InvalidEdnsOption => diag.set("invalid EDNS option '{s}' (expected code[:hex])", .{subject}),
@@ -630,6 +640,7 @@ fn formatParseDiagnostic(diag: *Diagnostic, err: anyerror, token: []const u8, va
         error.InvalidPadding => diag.set("invalid EDNS padding '{s}'", .{subject}),
         error.InvalidNdots => diag.set("invalid --ndots value '{s}' (expected integer 0..15)", .{subject}),
         error.InvalidDuration => diag.set("invalid duration '{s}' (expected <n>[ms|s|m|h])", .{subject}),
+        error.InvalidTtlTolerance => diag.set("invalid --ttl-tolerance '{s}' (expected seconds or <n>[s|m|h|d])", .{subject}),
         error.ReverseTypeConflict => diag.set("-r/--reverse lookup requires PTR type", .{}),
         error.TooManyPositionals => diag.set("unexpected extra positional argument '{s}'", .{token}),
         error.InvalidCharacter, error.Overflow => if (value) |v|

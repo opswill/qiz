@@ -44,6 +44,25 @@ pub fn optionsWithDiagnostic(opts: *const Options, diag: ?*Diagnostic) !void {
             if (!opts.idn_enabled) return fail(diag, error.UnsupportedFeature, "non-ASCII server '{s}' requires IDN (remove --no-idn)", .{server.host});
             if (!std.unicode.utf8ValidateSlice(server.host)) return fail(diag, error.InvalidIdnName, "server name is not valid UTF-8", .{});
         }
+        const eff_proto = server.effectiveProtocol(opts.protocol);
+        if (server.hasTlsOverrides() and eff_proto != .dot and eff_proto != .doh and eff_proto != .doq) {
+            return fail(diag, error.ProtocolConflict, "TLS URI options on '{s}' are only valid for DoT, DoH, or DoQ (not '{s}')", .{ server.original, @tagName(eff_proto) });
+        }
+        if (server.hasDohOverrides() and eff_proto != .doh) {
+            return fail(diag, error.ProtocolConflict, "DoH URI options on '{s}' are only valid for DoH (not '{s}')", .{ server.original, @tagName(eff_proto) });
+        }
+        if (server.tls_ca_file) |path| {
+            if (path.len == 0) return fail(diag, error.InvalidTlsCaFile, "tls-ca-file on '{s}' cannot be empty", .{server.original});
+        }
+        if (server.tls_server_name) |sni| {
+            if (!isValidTlsServerName(sni)) {
+                return fail(diag, error.InvalidTlsServerName, "tls-server-name '{s}' on '{s}' must be a valid hostname or IP without whitespace or control characters", .{ sni, server.original });
+            }
+            if (idn.hasNonAscii(sni)) {
+                if (!opts.idn_enabled) return fail(diag, error.UnsupportedFeature, "non-ASCII tls-server-name '{s}' requires IDN (remove --no-idn)", .{sni});
+                if (!std.unicode.utf8ValidateSlice(sni)) return fail(diag, error.InvalidIdnName, "tls-server-name is not valid UTF-8", .{});
+            }
+        }
     }
     try validateBindAndServerFamily(opts, diag);
     if (opts.name == null and opts.query_file == null and !opts.help and !opts.version) {
@@ -202,8 +221,8 @@ fn validateQuery(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.max_queries_set) return fail(diag, error.UnsupportedFeature, "--max-queries is only supported by 'qiz check', 'qiz trace', and 'qiz verify'", .{});
     if (opts.verify_options_set) return fail(diag, error.UnsupportedFeature, "DNSSEC verification options are only supported by 'qiz verify'", .{});
     if (opts.bench_options_set) return fail(diag, error.UnsupportedFeature, "benchmark options are only supported by 'qiz bench'", .{});
-    if (opts.query_file != null and (opts.name != null or opts.qtype_explicit or opts.qclass_explicit)) {
-        return fail(diag, error.QueryFileConflict, "--file cannot be combined with a positional name, --type, or --class", .{});
+    if (opts.query_file != null and (opts.name != null or opts.qclass_explicit)) {
+        return fail(diag, error.QueryFileConflict, "--file cannot be combined with a positional name or --class", .{});
     }
     if (opts.ndots) |ndots| {
         if (ndots > 15) return fail(diag, error.InvalidNdots, "--ndots must be between 0 and 15", .{});
