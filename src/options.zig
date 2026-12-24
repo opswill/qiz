@@ -37,6 +37,7 @@ pub const Server = struct {
     port_explicit: bool = false,
     protocol_hint: ?Protocol = null,
     doh_path: []const u8 = "/dns-query",
+    doh_path_explicit: bool = false,
     owned_host: bool = false,
 
     pub fn effectiveProtocol(self: Server, default_protocol: Protocol) Protocol {

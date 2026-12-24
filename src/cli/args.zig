@@ -288,7 +288,10 @@ fn parseInner(
         if (try optionValue(args, &i, "--doh-path", failing_value)) |val| {
             opts.doh_path = val;
             opts.doh_path_set = true;
-            for (opts.servers.items) |*server| server.doh_path = val;
+            for (opts.servers.items) |*server| {
+                if (opts.command == .diff and server.doh_path_explicit) continue;
+                server.doh_path = val;
+            }
             try parse_values.implyDoh(&opts);
             continue;
         }
@@ -586,6 +589,12 @@ fn parseInner(
             if (bt != 12) return error.ReverseTypeConflict;
         }
     }
+    if (opts.command == .diff and opts.diff_compare.ttl and
+        !opts.diff_compare.answer and !opts.diff_compare.authority and
+        !opts.diff_compare.additional and !opts.diff_compare.flags)
+    {
+        opts.diff_compare.answer = true;
+    }
     return opts;
 }
 
@@ -713,8 +722,9 @@ fn applyPort(opts: *Options, val: []const u8) !void {
     opts.port_override = port;
     opts.dns_target_options_set = true;
     for (opts.servers.items) |*server| {
+        if (opts.command == .diff and server.port_explicit) continue;
         server.port = port;
-        server.port_explicit = true;
+        if (opts.command != .diff) server.port_explicit = true;
     }
 }
 

@@ -125,10 +125,11 @@ fn executeSingleServer(io: std.Io, allocator: std.mem.Allocator, opts: *const Op
     defer allocator.free(packet);
 
     const started = std.Io.Clock.Timestamp.now(io, .awake);
-    var exec_res = execute.queryServer(io, allocator, &local, packet, 0) catch |err| {
+    var failure: execute.FailureInfo = .{};
+    var exec_res = execute.queryServerWithFailure(io, allocator, &local, packet, 0, &failure) catch |err| {
         if (err == error.OutOfMemory or err == error.Canceled) return err;
         entry.elapsed_ms = @intCast(@max(0, started.durationTo(std.Io.Clock.Timestamp.now(io, .awake)).raw.toMilliseconds()));
-        entry.retries = opts.retries;
+        entry.retries = failure.retries;
         entry.err_name = @errorName(err);
         return entry;
     };
@@ -248,11 +249,24 @@ fn canonicalizeRdata(allocator: std.mem.Allocator, packet: []const u8, rtype: u1
             };
             break :blk pos == end;
         },
-        // MX(15): u16 preference + domain
-        15 => blk: {
+        // u16 + domain: MX(15), AFSDB(18), RT(21), KX(36)
+        15, 18, 21, 36 => blk: {
             if (rdata.len < 3) break :blk false;
             try out.appendSlice(allocator, rdata[0..2]);
             var pos = rdata_offset + 2;
+            appendCanonicalDomain(allocator, &out, packet, &pos, end) catch |err| {
+                if (err == error.OutOfMemory) return error.OutOfMemory;
+                break :blk false;
+            };
+            break :blk pos == end;
+        },
+        // RP(17): mbox-dname + txt-dname
+        17 => blk: {
+            var pos = rdata_offset;
+            appendCanonicalDomain(allocator, &out, packet, &pos, end) catch |err| {
+                if (err == error.OutOfMemory) return error.OutOfMemory;
+                break :blk false;
+            };
             appendCanonicalDomain(allocator, &out, packet, &pos, end) catch |err| {
                 if (err == error.OutOfMemory) return error.OutOfMemory;
                 break :blk false;
@@ -284,6 +298,58 @@ fn canonicalizeRdata(allocator: std.mem.Allocator, packet: []const u8, rtype: u1
                 break :blk false;
             };
             break :blk pos == end;
+        },
+        // NAPTR(35): 4 bytes (order, preference) + 3 character-strings + replacement domain
+        35 => blk: {
+            if (rdata.len < 8) break :blk false;
+            var pos = rdata_offset + 4;
+            for (0..3) |_| {
+                if (pos >= end) break :blk false;
+                const slen = packet[pos];
+                pos += 1;
+                if (pos + slen > end) break :blk false;
+                pos += slen;
+            }
+            try out.appendSlice(allocator, packet[rdata_offset..pos]);
+            appendCanonicalDomain(allocator, &out, packet, &pos, end) catch |err| {
+                if (err == error.OutOfMemory) return error.OutOfMemory;
+                break :blk false;
+            };
+            break :blk pos == end;
+        },
+        // RRSIG(46): 18-byte fixed header + signer's name + signature
+        46 => blk: {
+            if (rdata.len < 19) break :blk false;
+            try out.appendSlice(allocator, rdata[0..18]);
+            var pos = rdata_offset + 18;
+            appendCanonicalDomain(allocator, &out, packet, &pos, end) catch |err| {
+                if (err == error.OutOfMemory) return error.OutOfMemory;
+                break :blk false;
+            };
+            try out.appendSlice(allocator, packet[pos..end]);
+            break :blk true;
+        },
+        // NSEC(47): next domain name + type bit maps
+        47 => blk: {
+            var pos = rdata_offset;
+            appendCanonicalDomain(allocator, &out, packet, &pos, end) catch |err| {
+                if (err == error.OutOfMemory) return error.OutOfMemory;
+                break :blk false;
+            };
+            try out.appendSlice(allocator, packet[pos..end]);
+            break :blk true;
+        },
+        // SVCB(64), HTTPS(65): 2-byte SvcPriority + TargetName + SvcParams
+        64, 65 => blk: {
+            if (rdata.len < 3) break :blk false;
+            try out.appendSlice(allocator, rdata[0..2]);
+            var pos = rdata_offset + 2;
+            appendCanonicalDomain(allocator, &out, packet, &pos, end) catch |err| {
+                if (err == error.OutOfMemory) return error.OutOfMemory;
+                break :blk false;
+            };
+            try out.appendSlice(allocator, packet[pos..end]);
+            break :blk true;
         },
         else => false,
     };
@@ -327,6 +393,12 @@ pub fn evaluate(diff: *DiffResult) void {
     }
     if (!diff.all_succeeded or diff.servers.len < 2) {
         diff.equal = false;
+        diff.rcode_equal = false;
+        diff.flags_equal = false;
+        diff.answer_equal = false;
+        diff.authority_equal = false;
+        diff.additional_equal = false;
+        diff.ttl_equal = false;
         return;
     }
 

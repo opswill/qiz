@@ -175,7 +175,7 @@ fn printFields(
     }
 }
 
-fn printDiagnostics(w: *std.Io.Writer, diag: *const diag_types.QueryDiagnostics) !void {
+pub fn printDiagnostics(w: *std.Io.Writer, diag: *const diag_types.QueryDiagnostics) !void {
     const has_timing = diag.timing.connect_ms != null or diag.timing.tls_ms != null or diag.timing.query_ms != null;
     if (!has_timing and diag.tls == null and diag.http == null) return;
     try w.writeAll(",\"diagnostics\":{");
