@@ -50,7 +50,10 @@ pub fn optionsWithDiagnostic(opts: *const Options, diag: ?*Diagnostic) !void {
         if (opts.command == .check) {
             return fail(diag, error.MissingName, "missing zone name", .{});
         }
-        return fail(diag, error.MissingName, "missing query name (or specify --file <path>)", .{});
+        if (opts.command == .query or opts.command == .bench) {
+            return fail(diag, error.MissingName, "missing query name (or specify --file <path>)", .{});
+        }
+        return fail(diag, error.MissingName, "missing query name", .{});
     }
     if (opts.udp_size == 0) return fail(diag, error.InvalidBufsize, "--bufsize must be greater than 0", .{});
     if (opts.name) |name| {

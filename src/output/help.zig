@@ -319,7 +319,7 @@ const trace_help =
     \\Trace:
     \\  -R, --root <server>                   Custom root (<ip|host>[:port]); repeatable
     \\  --follow-cname                        Restart iterative trace on cross-zone CNAME targets
-    \\  --max-queries <n>                     Query limit, default 64
+    \\  --max-queries <n>                     Maximum DNS requests, including retries, default 64
     \\  -P, --protocol <udp|tcp>              Select transport (UDP or TCP only)
     \\  --udp                                 UDP, default
     \\  --tcp                                 TCP

@@ -142,7 +142,18 @@ pub fn runWithEnv(
             return result.exitCode();
         },
         .trace => {
-            return if (try trace.run(io, allocator, &opts, stdout)) 0 else 1;
+            const ok = trace.run(io, allocator, &opts, stdout) catch |err| switch (err) {
+                error.InvalidDnsName,
+                error.InvalidIdnName,
+                error.PaddingTooLarge,
+                error.UnsupportedFeature,
+                => {
+                    try printErrorLine(stderr, opts.stderr_color_enabled, @errorName(err), null, "qiz trace -h");
+                    return error.InvalidArguments;
+                },
+                else => return err,
+            };
+            return if (ok) 0 else 1;
         },
         .verify => {
             var result = verify_query.run(io, allocator, &opts) catch |err| switch (err) {
