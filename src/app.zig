@@ -103,17 +103,22 @@ pub fn runWithEnv(
             defer failure.deinit(allocator);
             var result = rdap.lookupWithFailure(io, allocator, &opts, &failure) catch |err| {
                 if (err == error.OutOfMemory or err == error.Canceled) return err;
-                if (opts.output == .json and err != error.InvalidRdapTarget) {
+                const is_input_err = err == error.InvalidRdapTarget or err == error.InvalidIdnName;
+                if (opts.output == .json and !is_input_err) {
                     try rdap_output.printJsonFailure(stdout, &opts, err, failure.target_kind, failure.last_status, failure.attempts.items);
                     return 1;
                 }
                 try rdap_output.printFailure(stderr, &opts, err, failure.target_kind, failure.last_status, failure.attempts.items);
-                return if (err == error.InvalidRdapTarget) error.InvalidArguments else 1;
+                return if (is_input_err) error.InvalidArguments else 1;
             };
             defer result.deinit(allocator);
             rdap_output.print(stdout, allocator, &opts, &result) catch |err| {
-                if (opts.output == .json and err == error.InvalidRdapJson) {
-                    try rdap_output.printJsonFailure(stdout, &opts, err, result.target.kind, result.status, result.attempts.items);
+                if (err == error.InvalidRdapJson) {
+                    if (opts.output == .json) {
+                        try rdap_output.printJsonFailure(stdout, &opts, err, result.target.kind, result.status, result.attempts.items);
+                    } else {
+                        try rdap_output.printFailure(stderr, &opts, err, result.target.kind, result.status, result.attempts.items);
+                    }
                     return 1;
                 }
                 return err;

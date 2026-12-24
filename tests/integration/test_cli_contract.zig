@@ -58,6 +58,10 @@ test "qiz rejects invalid CLI options with exit code 2" {
         &.{ "trace", "example.com", "--root", "udp://127.0.0.1" },
         &.{ "@https://127.0.0.1/dns-query", "example.com", "--doh-header", "Host: evil.example" },
         &.{ "@127.0.0.1", "example.com", "--udp", "--doh-header", "X-Test: 1" },
+        &.{ "whois", "8.8.8.8", "-4", "--bind", "::1" },
+        &.{ "whois", "8.8.8.8", "--rdap-base", "https://rdap.example?foo=1" },
+        &.{ "whois", "8.8.8.8", "--http2" },
+        &.{ "whois", "üüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüü.example", "--json" },
     };
     for (cases) |args| {
         const result = try runQiz(args);

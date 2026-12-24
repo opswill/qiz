@@ -195,7 +195,7 @@ pub fn setProtocol(opts: *Options, protocol: Protocol) !void {
 }
 
 pub fn implyDoh(opts: *Options) !void {
-    if (opts.command == .diff) return;
+    if (opts.command == .diff or opts.command == .rdap or opts.command == .check or opts.command == .trace) return;
     if (!opts.protocol_set) try setProtocol(opts, .doh);
 }
 

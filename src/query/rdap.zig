@@ -65,12 +65,13 @@ pub fn lookupWithFailure(io: std.Io, allocator: std.mem.Allocator, opts: *const 
 
     const started = std.Io.Clock.Timestamp.now(io, .awake);
     var attempts: std.ArrayList(Attempt) = .empty;
+    var failure_status: u16 = 0;
     errdefer {
         if (failure_out) |f| {
             f.deinit(allocator);
             f.target_kind = target.kind;
+            f.last_status = failure_status;
             f.attempts = attempts;
-            summarizeAttempts(f);
             attempts = .empty;
         } else {
             for (attempts.items) |attempt| attempt.deinit(allocator);
@@ -83,7 +84,7 @@ pub fn lookupWithFailure(io: std.Io, allocator: std.mem.Allocator, opts: *const 
 
     var last_err: ?anyerror = null;
     var saw_404 = false;
-    var saw_http_status = false;
+    var last_http_status: ?u16 = null;
     var saw_too_many_redirects = false;
     for (targets) |bootstrap| {
         const first_url = try buildUrl(allocator, bootstrap.base, target);
@@ -108,13 +109,23 @@ pub fn lookupWithFailure(io: std.Io, allocator: std.mem.Allocator, opts: *const 
                 };
             },
             .not_found => saw_404 = true,
-            .http_status => saw_http_status = true,
+            .http_status => |status| last_http_status = status,
             .too_many_redirects => saw_too_many_redirects = true,
         }
     }
-    if (saw_too_many_redirects) return error.TooManyRedirects;
-    if (saw_http_status) return error.RdapHttpStatus;
-    if (saw_404) return error.RdapNotFound;
+    if (saw_too_many_redirects) {
+        failure_status = 0;
+        return error.TooManyRedirects;
+    }
+    if (last_http_status) |status| {
+        failure_status = status;
+        return error.RdapHttpStatus;
+    }
+    if (saw_404) {
+        failure_status = 404;
+        return error.RdapNotFound;
+    }
+    failure_status = 0;
     if (last_err) |err| return err;
     return error.RdapLookupFailed;
 }
@@ -122,21 +133,15 @@ pub fn lookupWithFailure(io: std.Io, allocator: std.mem.Allocator, opts: *const 
 const FollowOutcome = union(enum) {
     done: Done,
     not_found,
-    http_status,
+    http_status: u16,
     too_many_redirects,
 };
-
-fn summarizeAttempts(info: *FailureInfo) void {
-    for (info.attempts.items) |attempt| {
-        if (attempt.status >= 400) info.last_status = attempt.status;
-    }
-}
 
 fn fetchFollow(allocator: std.mem.Allocator, opts: *const Options, bootstrap: Bootstrap, first_url: []const u8, attempts: *std.ArrayList(Attempt), deadline: net.Deadline) !FollowOutcome {
     var current = try allocator.dupe(u8, first_url);
     defer allocator.free(current);
 
-    for (0..max_redirects) |_| {
+    for (0..max_redirects + 1) |_| {
         var response = fetch(allocator, opts, current, deadline) catch |err| {
             if (err != error.OutOfMemory) {
                 try appendAttempt(allocator, attempts, bootstrap.name, current, 0, null, @errorName(err));
@@ -158,9 +163,9 @@ fn fetchFollow(allocator: std.mem.Allocator, opts: *const Options, bootstrap: Bo
             } };
         }
         if (!isRedirect(response.status)) {
-            return if (response.status == 404) .not_found else .http_status;
+            return if (response.status == 404) .not_found else .{ .http_status = response.status };
         }
-        const location = response.location orelse return .http_status;
+        const location = response.location orelse return .{ .http_status = response.status };
         const next = try resolveLocation(allocator, current, location);
         allocator.free(current);
         current = next;
@@ -210,25 +215,42 @@ pub fn classify(allocator: std.mem.Allocator, raw: []const u8) !Target {
         return .{ .kind = .ip, .value = try allocator.dupe(u8, text) };
     } else |_| {}
 
-    if (parseAsn(text)) |asn| {
-        return .{ .kind = .autnum, .value = try allocator.print("{d}", .{asn}) };
+    switch (parseAsn(text)) {
+        .valid => |asn| return .{ .kind = .autnum, .value = try allocator.print("{d}", .{asn}) },
+        .overflow => return error.InvalidRdapTarget,
+        .not_asn => {},
     }
 
     const trimmed_dot = if (std.mem.endsWith(u8, text, ".")) text[0 .. text.len - 1] else text;
-    if (trimmed_dot.len == 0) return error.InvalidRdapTarget;
+    if (trimmed_dot.len == 0 or trimmed_dot[0] == '.' or trimmed_dot[trimmed_dot.len - 1] == '.') return error.InvalidRdapTarget;
+    var prev_dot = false;
     for (trimmed_dot) |c| {
         if (c <= 0x20 or c == 0x7f or c == '/') return error.InvalidRdapTarget;
+        if (c == '.') {
+            if (prev_dot) return error.InvalidRdapTarget;
+            prev_dot = true;
+        } else {
+            prev_dot = false;
+        }
     }
     const ascii = try idn.toAscii(allocator, trimmed_dot);
     defer ascii.deinit(allocator);
     return .{ .kind = .domain, .value = try allocator.dupe(u8, ascii.text) };
 }
 
-fn parseAsn(text: []const u8) ?u32 {
-    const digits = if (text.len > 2 and (text[0] == 'A' or text[0] == 'a') and (text[1] == 'S' or text[1] == 's')) text[2..] else text;
-    if (digits.len == 0) return null;
-    for (digits) |c| if (!std.ascii.isDigit(c)) return null;
-    return std.fmt.parseInt(u32, digits, 10) catch null;
+const AsnParse = union(enum) {
+    valid: u32,
+    overflow,
+    not_asn,
+};
+
+fn parseAsn(text: []const u8) AsnParse {
+    const has_prefix = text.len > 2 and (text[0] == 'A' or text[0] == 'a') and (text[1] == 'S' or text[1] == 's');
+    const digits = if (has_prefix) text[2..] else text;
+    if (digits.len == 0) return .not_asn;
+    for (digits) |c| if (!std.ascii.isDigit(c)) return .not_asn;
+    const asn = std.fmt.parseInt(u32, digits, 10) catch return .overflow;
+    return .{ .valid = asn };
 }
 
 fn buildUrl(allocator: std.mem.Allocator, base: []const u8, target: Target) ![]u8 {
@@ -315,13 +337,19 @@ fn parseUrl(text: []const u8) !Url {
     if (authority[0] == '[') {
         const close = std.mem.findScalar(u8, authority, ']') orelse return error.UnsupportedRdapUrl;
         host = authority[1..close];
+        const parsed = dns.ip_literal.parse(host) catch return error.UnsupportedRdapUrl;
+        if (parsed != .ip6) return error.UnsupportedRdapUrl;
         if (close + 1 < authority.len) {
             if (authority[close + 1] != ':') return error.UnsupportedRdapUrl;
             port = std.fmt.parseInt(u16, authority[close + 2 ..], 10) catch return error.UnsupportedRdapUrl;
         }
-    } else if (std.mem.findScalarLast(u8, authority, ':')) |colon| {
-        host = authority[0..colon];
-        port = std.fmt.parseInt(u16, authority[colon + 1 ..], 10) catch return error.UnsupportedRdapUrl;
+    } else {
+        if (std.mem.findScalarLast(u8, authority, ':')) |colon| {
+            if (std.mem.findScalar(u8, authority, ':') != colon) return error.UnsupportedRdapUrl;
+            host = authority[0..colon];
+            port = std.fmt.parseInt(u16, authority[colon + 1 ..], 10) catch return error.UnsupportedRdapUrl;
+        }
+        if (std.mem.findAny(u8, host, "[]\\") != null) return error.UnsupportedRdapUrl;
     }
     if (host.len == 0 or port == 0) return error.UnsupportedRdapUrl;
     return .{ .host = host, .port = port, .path = path };
@@ -331,7 +359,9 @@ fn isRedirect(status: u16) bool {
     return status == 301 or status == 302 or status == 303 or status == 307 or status == 308;
 }
 
-pub fn resolveLocation(allocator: std.mem.Allocator, current: []const u8, location: []const u8) ![]u8 {
+pub fn resolveLocation(allocator: std.mem.Allocator, current: []const u8, raw_location: []const u8) ![]u8 {
+    // Strip any RFC 9110 fragment component before resolving the next HTTP request target.
+    const location = std.mem.sliceTo(raw_location, '#');
     if (location.len == 0) return error.UnsupportedRdapUrl;
     if (hasSchemePrefix(location)) {
         if (location.len >= "https://".len and std.ascii.eqlIgnoreCase(location[0.."https://".len], "https://")) {
@@ -349,11 +379,19 @@ pub fn resolveLocation(allocator: std.mem.Allocator, current: []const u8, locati
     const current_url = try parseUrl(current);
     const authority = try doh_request.authorityForHost(allocator, current_url.host, current_url.port);
     defer allocator.free(authority);
-    if (location[0] == '/') return allocator.print("https://{s}{s}", .{ authority, location });
-    const base_path = std.mem.sliceTo(current_url.path, '?');
-    if (location[0] == '?') return allocator.print("https://{s}{s}{s}", .{ authority, base_path, location });
-    const slash = std.mem.findScalarLast(u8, base_path, '/') orelse 0;
-    return allocator.print("https://{s}{s}/{s}", .{ authority, base_path[0..slash], location });
+    const resolved = if (location[0] == '/')
+        try allocator.print("https://{s}{s}", .{ authority, location })
+    else blk: {
+        const base_path = std.mem.sliceTo(current_url.path, '?');
+        if (location[0] == '?') {
+            break :blk try allocator.print("https://{s}{s}{s}", .{ authority, base_path, location });
+        }
+        const slash = std.mem.findScalarLast(u8, base_path, '/') orelse 0;
+        break :blk try allocator.print("https://{s}{s}/{s}", .{ authority, base_path[0..slash], location });
+    };
+    errdefer allocator.free(resolved);
+    _ = try parseUrl(resolved);
+    return resolved;
 }
 
 fn hasSchemePrefix(text: []const u8) bool {

@@ -353,7 +353,7 @@ const whois_help =
     \\
     \\RDAP:
     \\  --rdap-base <https-url>               Direct HTTPS RDAP base
-    \\  -T, --timeout <ms|duration>           Network timeout, default 3000ms; excludes host lookup
+    \\  -T, --timeout <ms|duration>           Network timeout, default 3000ms per endpoint; excludes host lookup
     \\
     \\Network, TLS, and IDN:
     \\  -4/--ipv4, -6/--ipv6, --bind, --proxy/--no-proxy
@@ -363,7 +363,7 @@ const whois_help =
     \\Output:
     \\  -j, --json                            Compact RDAP JSON document
     \\  --color <auto|always|never>           Terminal color, default auto (respects NO_COLOR)
-    \\  -v, --verbose                         Human details, notices, and links
+    \\  -v, --verbose                         Human details, notices, and links (with --json, adds attempts on error)
     \\  -h, --help                            Show whois help
     \\
     \\Not supported: @server/--server, --port, -r/--reverse, --type, --class, --file,

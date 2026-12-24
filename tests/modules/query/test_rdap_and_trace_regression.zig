@@ -17,8 +17,19 @@ test "RDAP redirect resolution rejects non-HTTPS schemes and resolves relative q
     defer std.testing.allocator.free(file_rel);
     try std.testing.expectEqualStrings("https://rdap.example/bootstrap/ip/1.1.1.1", file_rel);
 
+    const abs_frag = try qiz.rdap.resolveLocation(std.testing.allocator, current, "https://rdap.other/ip/8.8.8.8#section");
+    defer std.testing.allocator.free(abs_frag);
+    try std.testing.expectEqualStrings("https://rdap.other/ip/8.8.8.8", abs_frag);
+
+    const rel_frag = try qiz.rdap.resolveLocation(std.testing.allocator, current, "/ip/1.1.1.1#top");
+    defer std.testing.allocator.free(rel_frag);
+    try std.testing.expectEqualStrings("https://rdap.example/ip/1.1.1.1", rel_frag);
+
     try std.testing.expectError(error.UnsupportedRdapUrl, qiz.rdap.resolveLocation(std.testing.allocator, current, "http://insecure.example/ip/8.8.8.8"));
     try std.testing.expectError(error.UnsupportedRdapUrl, qiz.rdap.resolveLocation(std.testing.allocator, current, "ftp://other.example/file"));
+    try std.testing.expectError(error.UnsupportedRdapUrl, qiz.rdap.resolveLocation(std.testing.allocator, current, "https://::1/ip/8.8.8.8"));
+    try std.testing.expectError(error.UnsupportedRdapUrl, qiz.rdap.resolveLocation(std.testing.allocator, current, "/ip/8.8.8.8\r\nX-Inject: 1"));
+    try std.testing.expectError(error.UnsupportedRdapUrl, qiz.rdap.resolveLocation(std.testing.allocator, current, "#only-fragment"));
 }
 
 test "RDAP classify rejects control characters in domain targets" {
