@@ -273,7 +273,7 @@ test "qiz --color controls ANSI output for help, query, short, json, and errors"
     try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, bench_help_color.term);
     try std.testing.expect(std.mem.find(u8, bench_help_color.stdout, "\x1b[36m-P/--protocol <udp|tcp|dot|doh|doq>, --udp/--tcp/--dot/--doh/--doq, --no-tcp-fallback\x1b[0m") != null);
     try std.testing.expect(std.mem.find(u8, bench_help_color.stdout, "\x1b[33m130\x1b[0m  Interrupted") != null);
-    try std.testing.expect(std.mem.find(u8, bench_help_color.stdout, "\x1b[36m--ecs, --cookie, --nsid, --padding\x1b[0m") != null);
+    try std.testing.expect(std.mem.find(u8, bench_help_color.stdout, "\x1b[36m--ecs, --cookie[=hex], --nsid, --padding\x1b[0m") != null);
     try std.testing.expect(std.mem.find(u8, bench_help_color.stdout, "Select DNS transport") == null);
 
     // Multi-line Note blocks in diff help stay uniformly muted across wrapped lines.

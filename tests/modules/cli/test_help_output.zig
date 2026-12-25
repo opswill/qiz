@@ -84,7 +84,8 @@ test "bench help lists workload and shared option groups" {
     defer std.testing.allocator.free(text);
 
     try std.testing.expect(std.mem.find(u8, text, "qiz bench [@server]") != null);
-    try std.testing.expect(std.mem.find(u8, text, "@server, --server <server>, -p/--port <n>") != null);
+    try std.testing.expect(std.mem.find(u8, text, "@server, --server, -p/--port, --no-idn") != null);
+    try std.testing.expect(std.mem.find(u8, text, "-r, --reverse <ip>") != null);
     try std.testing.expect(std.mem.find(u8, text, "-t, --type <type>                     Query type, default A; repeatable") != null);
     try std.testing.expect(std.mem.find(u8, text, "may be repeated") == null);
     try std.testing.expect(std.mem.find(u8, text, "-C, --concurrency <n>") != null);
@@ -103,7 +104,8 @@ test "bench help lists workload and shared option groups" {
     try std.testing.expect(std.mem.find(u8, text, "--random-label <1..63>") != null);
     try std.testing.expect(std.mem.find(u8, text, "requires --file-mode random") != null);
     try std.testing.expect(std.mem.find(u8, text, "-v, --verbose") != null);
-    try std.testing.expect(std.mem.find(u8, text, "validation, all/any") != null);
+    try std.testing.expect(std.mem.find(u8, text, "validation (malformed") != null);
+    try std.testing.expect(std.mem.find(u8, text, "DNS response), all/any") != null);
     try std.testing.expect(std.mem.find(u8, text, "130  Interrupted") != null);
     try std.testing.expect(std.mem.find(u8, text, "Not supported: -s/--short, -V/--version, --proxy,") != null);
     try std.testing.expect(std.mem.find(u8, text, "Run qiz -h") != null);

@@ -114,7 +114,7 @@ test "verify help and updated subcommand help match design specification" {
         defer err.deinit();
         try std.testing.expectEqual(@as(u8, 0), try qiz.app.run(std.testing.io, a, &.{ "verify", "-h" }, &out.writer, &err.writer));
         const text = out.written();
-        try std.testing.expect(std.mem.find(u8, text, "qiz verify [@server] <name> [type] [class] [options]") != null);
+        try std.testing.expect(std.mem.find(u8, text, "qiz verify [@server] <name> [type] [options]") != null);
         try std.testing.expect(std.mem.find(u8, text, "--iterative") != null);
         try std.testing.expect(std.mem.find(u8, text, "--root <server>") != null);
         try std.testing.expect(std.mem.find(u8, text, "--trust-anchor <record>") != null);
