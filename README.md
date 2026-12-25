@@ -253,7 +253,7 @@ EDNS 默认开启，默认 UDP payload size 为 `1232`；遇 `BADVERS`/`FORMERR`
 | `-j, --json` | 输出 JSON 文档（含 `resolved_ip`；配合 `-v/--verbose` 输出 `diagnostics`；多类型/`--file` 下返回 `responses` 数组；永不着色） |
 | `--color <auto\|always\|never>` | 控制所有子命令的终端着色（默认 `auto`：`stdout`/`stderr` 独立检测 TTY，遵循非空 `NO_COLOR` 与 `TERM=dumb`） |
 | `-v, --verbose` | 在 human 输出后追加 header、完整 section、EDNS、TLS/DoH 诊断与 wire hex |
-| `-T, --timeout <ms\|duration>` | 单次网络超时，支持纯毫秒或 `<n>[ms\|s\|m\|h]`，默认 `5000ms`（不含系统 hostname lookup） |
+| `-T, --timeout <n><ms\|s\|m\|h>` | 单次网络超时（必须带单位，如 `2s`、`500ms`），默认 `5s`（不含系统 hostname lookup） |
 | `--retries <n>` | 重试次数（query 默认 `2`，bench 默认 `0`） |
 | `--no-tcp-fallback` | 禁用 UDP 响应 `TC=1` 时的自动 TCP 重试（默认开启，仅 UDP 有效） |
 
@@ -367,7 +367,7 @@ qiz whois --rdap-base https://rdap.arin.net/registry/ 8.8.8.8
 ```
 
 - 默认按 ARIN Bootstrap → RDAP.org → RDAP.net 顺序导航；`--rdap-base <https-url>` 可直接指定端点。
-- 默认超时 `3000` ms（可用 `--timeout` 覆盖）；支持 `-4/-6`、`--bind`、`--proxy`、`--tls-ca-file`、`--insecure`、`--no-idn`、`--json`、`-v`。
+- 默认超时 `3s`（可用 `--timeout <n><ms|s|m|h>` 覆盖）；支持 `-4/-6`、`--bind`、`--proxy`、`--tls-ca-file`、`--insecure`、`--no-idn`、`--json`、`-v`。
 
 ### `qiz bench` — 轻量压测
 
@@ -387,18 +387,20 @@ qiz bench @quic://dns.adguard-dns.com example.com A --connections 4 --concurrenc
 | `-C, --concurrency <n>` | 最大在飞查询数，默认 `1` |
 | `--rate <qps>` | 全局启动限速 |
 | `--connections <n>` | 协议连接或会话池大小，默认按并发与协议自动缩放（UDP + `--proxy` 下不支持） |
-| `--warmup <n\|duration>` | 预热查询数或时长，不计入统计 |
+| `--warmup <n\|duration>` | 在正式压测前执行的预热查询数或时长（不计入 `--count`/`--duration` 与统计） |
 | `-f, --file <path>` | 从文件或 `-`（stdin）读取查询集（上限 1 MiB；与位置 `name`、`--class` 互斥；可重复或逗号分隔 `--type` 供未写类型的文件行使用） |
 | `--file-mode <cycle\|random>` | 文件遍历模式，默认 `cycle` |
 | `--shuffle` / `--seed <n>` | 启动时打乱查询文件 / 指定随机种子 |
 | `--random-label <len>` | 每次查询追加随机最左 label（最长 63） |
 | `--progress` | 每 500 ms 向 stderr 输出实时进度、窗口 QPS 与失败数 |
-| `--fail <condition>` | 失败判定条件（可重复或逗号分隔）：`timeout`、`network`、`rcode`、`negative`、`idmismatch`、`validation` |
+| `-v, --verbose` | 输出详细配置与错误分类明细（配合 `--json` 输出 `diagnostics` 对象） |
+| `--fail <condition>` | 失败判定条件（可重复或逗号分隔）：`timeout`、`network`、`rcode`、`negative`、`idmismatch`、`validation`、`all`、`any` |
 | `-j, --json` / `--jsonl <path>` | 输出汇总 JSON / 逐查询 JSON Lines |
 
 **关键行为：**
 
-- DoH 压测默认走 HTTP/1.1 连接池；HTTP/2、HTTP/3 压测需显式指定 `--http2`/`--http3`（或在 `@https://...` URI 中加 `#http2`/`#http3`）；`--json` 输出中的 `bench.server.http_version` 会标明实际使用的 HTTP 版本。
+- DoH 压测默认通过 ALPN 自动协商 HTTP/2 或 HTTP/1.1（与普通查询一致）；也可显式指定 `--http1`/`--http2`/`--http3`（或在 `@https://...` URI 中加 `#http1`/`#http2`/`#http3`）；人类可读头部（`DoH/1.1`、`DoH/2`、`DoH/3`）与 `--json` 输出中的 `bench.server.http_version` 均会标明实际使用的 HTTP 版本。
+- 当 `--connections` 大于 `--concurrency` 时会在 `stderr` 给出提示（多路复用模式下自动收敛到并发度，串行/worker 池模式下按连接池轮询）。
 - 按下一次 `Ctrl+C`（`SIGINT`/`SIGTERM`）停止继续派发新请求并输出已完成统计（JSON 附带 `"interrupted":true`），退出码 `130`；再次按下立即退出。
 - 延迟百分位由固定内存直方图近似计算（JSON 中标记 `percentiles_approximate`）；`qps` 统计成功响应，`attempt_qps` 统计全部尝试；零成功响应返回非零退出码。
 

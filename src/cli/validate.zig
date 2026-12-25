@@ -404,7 +404,6 @@ fn validateServerList(items: []const Server, opts: *const Options, diag: ?*Diagn
 
 fn validateBench(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.short_requested) return fail(diag, error.OutputConflict, "bench does not support '-s/--short'", .{});
-    if (opts.verbose) return fail(diag, error.UnsupportedFeature, "bench does not support '--verbose'", .{});
     if (opts.rdap_base != null) return fail(diag, error.UnsupportedFeature, "bench does not support '--rdap-base'", .{});
     if (opts.trace_roots.items.len != 0) return fail(diag, error.UnsupportedFeature, "bench does not support '--root'", .{});
     if (opts.trace_follow_cname) return fail(diag, error.UnsupportedFeature, "bench does not support '--follow-cname'", .{});

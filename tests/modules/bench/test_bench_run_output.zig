@@ -13,7 +13,7 @@ test "bench worker records invalid responses instead of aborting" {
 
     const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
     defer std.testing.allocator.free(server_arg);
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "example.com", "--count", "4", "--concurrency", "2", "--random-label", "8", "--timeout", "500", "--fail", "validation" });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "example.com", "--count", "4", "--concurrency", "2", "--random-label", "8", "--timeout", "500ms", "--fail", "validation" });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
 
@@ -81,6 +81,7 @@ test "bench human output includes non-default run configuration" {
         .protocol = .doh,
         .doh_method = .get,
         .http_version = .http2,
+        .http_version_set = true,
         .doh_path = "/custom",
         .bench_count = 1,
         .bench_concurrency = 2,
@@ -110,6 +111,7 @@ test "bench human output includes non-default run configuration" {
     const text = try out.toOwnedSlice();
     defer std.testing.allocator.free(text);
 
+    try std.testing.expect(std.mem.find(u8, text, "DoH/2") != null);
     try std.testing.expect(std.mem.find(u8, text, "Schedule:    duration 1ms") != null);
     try std.testing.expect(std.mem.find(u8, text, "Connections: 2") != null);
     try std.testing.expect(std.mem.find(u8, text, "Rate:        10 qps") != null);
@@ -118,6 +120,53 @@ test "bench human output includes non-default run configuration" {
     try std.testing.expect(std.mem.find(u8, text, "HTTP:        GET /custom (HTTP/2), 1 custom header") != null);
     try std.testing.expect(std.mem.find(u8, text, "bench-secret") == null);
     try std.testing.expect(std.mem.find(u8, text, "TLS:         sni=dns.example, insecure=true, custom_ca=false") != null);
+}
+
+test "bench verbose emits diagnostics and warns when connections exceed concurrency" {
+    var closed = try fake_dns.net.listen(0);
+    const closed_port = closed.socket.address.getPort();
+    closed.deinit(std.testing.io);
+
+    const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{closed_port});
+    defer std.testing.allocator.free(server_arg);
+
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{
+            "bench", server_arg, "--tcp", "example.com", "--count=1", "--concurrency=1", "--connections=4", "--timeout=200ms", "-v",
+        });
+        defer opts.deinit(std.testing.allocator);
+        try qiz.validate.options(&opts);
+
+        var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+        defer out.deinit();
+        var err_out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+        defer err_out.deinit();
+        _ = qiz.bench.runWithProgress(std.testing.io, std.testing.allocator, &opts, &out.writer, &err_out.writer) catch {};
+        try std.testing.expect(std.mem.find(u8, err_out.written(), "note: --connections (4) exceeds --concurrency (1); extra connections are cycled across workers") != null);
+        try std.testing.expect(std.mem.find(u8, out.written(), "Connections: 4") != null);
+        try std.testing.expect(std.mem.find(u8, out.written(), "Timeout:     200ms") != null);
+        try std.testing.expect(std.mem.find(u8, out.written(), "Retries:     0") != null);
+        try std.testing.expect(std.mem.find(u8, out.written(), "Error Breakdown") != null);
+    }
+
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{
+            "bench", server_arg, "--tcp", "example.com", "--count=1", "--concurrency=1", "--timeout=200ms", "--json", "-v",
+        });
+        defer opts.deinit(std.testing.allocator);
+        try qiz.validate.options(&opts);
+
+        var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+        defer out.deinit();
+        _ = qiz.bench.run(std.testing.io, std.testing.allocator, &opts, &out.writer) catch {};
+        const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, out.written(), .{});
+        defer parsed.deinit();
+        const diag = parsed.value.object.get("bench").?.object.get("diagnostics").?.object;
+        try std.testing.expectEqual(@as(i64, 1), diag.get("concurrency").?.integer);
+        try std.testing.expectEqual(@as(i64, 1), diag.get("connections").?.integer);
+        try std.testing.expectEqual(@as(i64, 200), diag.get("timeout_ms").?.integer);
+        try std.testing.expect(diag.get("errors").?.object.count() > 0);
+    }
 }
 
 test "bench json escapes server names" {

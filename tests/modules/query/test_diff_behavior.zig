@@ -89,7 +89,7 @@ test "diff compares UDP and TCP servers concurrently and exits 0 when answers ma
     var stderr: std.Io.Writer.Allocating = .init(a);
     defer stderr.deinit();
 
-    const code = try qiz.app.run(std.testing.io, a, &.{ "diff", udp_arg, tcp_arg, "example.com", "A", "--retries=0", "--timeout=1000", "--json" }, &stdout.writer, &stderr.writer);
+    const code = try qiz.app.run(std.testing.io, a, &.{ "diff", udp_arg, tcp_arg, "example.com", "A", "--retries=0", "--timeout=1000ms", "--json" }, &stdout.writer, &stderr.writer);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     const parsed = try std.json.parseFromSlice(std.json.Value, a, stdout.written(), .{});
@@ -120,7 +120,7 @@ test "diff exits 1 when one server fails or returns a different answer" {
     var stderr: std.Io.Writer.Allocating = .init(a);
     defer stderr.deinit();
 
-    const code = try qiz.app.run(std.testing.io, a, &.{ "diff", good_arg, bad_arg, "example.com", "A", "--retries=0", "--timeout=500" }, &stdout.writer, &stderr.writer);
+    const code = try qiz.app.run(std.testing.io, a, &.{ "diff", good_arg, bad_arg, "example.com", "A", "--retries=0", "--timeout=500ms" }, &stdout.writer, &stderr.writer);
     try std.testing.expectEqual(@as(u8, 1), code);
     try std.testing.expect(std.mem.find(u8, stdout.written(), "Status:   ERROR") != null);
 }

@@ -100,9 +100,8 @@ pub fn parseWithDiagnostic(allocator: std.mem.Allocator, args: []const []const u
     var failing_value: ?[]const u8 = null;
     var first_token: []const u8 = "";
     var second_token: []const u8 = "";
-    var duration_requires_unit = false;
-    return parseInner(allocator, args, &failing_token, &failing_value, &first_token, &second_token, &duration_requires_unit) catch |err| {
-        if (diag) |d| formatParseDiagnostic(d, err, failing_token, failing_value, first_token, second_token, duration_requires_unit);
+    return parseInner(allocator, args, &failing_token, &failing_value, &first_token, &second_token) catch |err| {
+        if (diag) |d| formatParseDiagnostic(d, err, failing_token, failing_value, first_token, second_token);
         return err;
     };
 }
@@ -114,7 +113,6 @@ fn parseInner(
     failing_value: *?[]const u8,
     first_token: *[]const u8,
     second_token: *[]const u8,
-    duration_requires_unit: *bool,
 ) !Options {
     var opts: Options = .{};
     errdefer opts.deinit(allocator);
@@ -128,7 +126,6 @@ fn parseInner(
         const arg = args[i];
         failing_token.* = arg;
         failing_value.* = null;
-        duration_requires_unit.* = false;
         if (i == 0) {
             if (std.mem.eql(u8, arg, "diff")) {
                 opts.command = .diff;
@@ -168,7 +165,7 @@ fn parseInner(
             continue;
         }
         if (arg.len >= 2 and arg[0] == '-' and arg[1] != '-') {
-            try parseShortCluster(allocator, args, &i, &opts, &slots, failing_value, first_token, second_token, duration_requires_unit);
+            try parseShortCluster(allocator, args, &i, &opts, &slots, failing_value, first_token, second_token);
             continue;
         }
         if (std.mem.eql(u8, arg, "--help")) {
@@ -559,7 +556,6 @@ fn parseInner(
         }
         if (try optionValue(args, &i, "--duration", failing_value)) |val| {
             try slots.claim(.duration, 0, "--duration", first_token, second_token);
-            duration_requires_unit.* = true;
             try applyDuration(&opts, val);
             continue;
         }
@@ -668,6 +664,7 @@ fn parseInner(
         for (opts.bench_types.items) |bt| {
             if (bt != 12) return error.ReverseTypeConflict;
         }
+        if (opts.bench_types.items.len > 1) opts.bench_types.shrinkRetainingCapacity(1);
     }
     if (opts.command == .diff and opts.diff_compare.ttl and
         !opts.diff_compare.answer and !opts.diff_compare.authority and
@@ -689,7 +686,6 @@ fn formatParseDiagnostic(
     value: ?[]const u8,
     first_token: []const u8,
     second_token: []const u8,
-    duration_requires_unit: bool,
 ) void {
     const subject = value orelse token;
     const safe_subject = redactFragment(subject);
@@ -715,7 +711,7 @@ fn formatParseDiagnostic(
         error.UnknownBenchFileMode => diag.set("unknown file mode '{s}' (expected cycle or random)", .{subject}),
         error.UnknownDohMethod => diag.set("unknown DoH method '{s}' (expected post or get)", .{subject}),
         error.UnknownHttpVersion => diag.set("unknown HTTP version '{s}' (expected 1.1, 2, or 3)", .{subject}),
-        error.UnknownFailCondition => diag.set("unknown fail condition '{s}' (expected timeout, network, rcode, negative, idmismatch, or validation)", .{subject}),
+        error.UnknownFailCondition => diag.set("unknown fail condition '{s}' (expected timeout, network, rcode, negative, idmismatch, validation, all, or any)", .{subject}),
         error.UnknownType => diag.set("unknown DNS query type '{s}'", .{subject}),
         error.TypeConflict => diag.set("cannot combine positional query type '{s}' with -t/--type", .{token}),
         error.MultipleTypesUnsupported => diag.set("multiple query types are only supported in 'qiz' query and 'qiz bench'", .{}),
@@ -727,10 +723,7 @@ fn formatParseDiagnostic(
         error.InvalidCookie => diag.set("invalid --cookie value '{s}' (expected 16 hex chars client cookie, or 32..80 hex chars with server cookie)", .{subject}),
         error.InvalidPadding => diag.set("invalid EDNS padding '{s}'", .{subject}),
         error.InvalidNdots => diag.set("invalid --ndots value '{s}' (expected integer 0..15)", .{subject}),
-        error.InvalidDuration => if (duration_requires_unit)
-            diag.set("invalid duration '{s}' (expected <n><ms|s|m|h>, e.g. 30s or 500ms)", .{subject})
-        else
-            diag.set("invalid duration '{s}' (expected <n>[ms|s|m|h], e.g. 2s or 500ms; bare number is ms)", .{subject}),
+        error.InvalidDuration => diag.set("invalid duration '{s}' (expected <n><ms|s|m|h>, e.g. 2s or 500ms)", .{subject}),
         error.InvalidTtlTolerance => diag.set("invalid --ttl-tolerance '{s}' (expected seconds or <n>[s|m|h|d])", .{subject}),
         error.ReverseTypeConflict => diag.set("-r/--reverse lookup requires PTR type", .{}),
         error.ReversePositionalConflict => diag.set("-r/--reverse cannot be combined with positional argument '{s}'", .{token}),
@@ -752,7 +745,6 @@ fn parseShortCluster(
     out_value: *?[]const u8,
     first_token: *[]const u8,
     second_token: *[]const u8,
-    duration_requires_unit: *bool,
 ) !void {
     const arg = args[i.*];
     var pos: usize = 1;
@@ -832,7 +824,6 @@ fn parseShortCluster(
                     },
                     'd' => {
                         try slots.claim(.duration, 0, "-d", first_token, second_token);
-                        duration_requires_unit.* = true;
                         try applyDuration(opts, val);
                     },
                     else => unreachable,
@@ -872,7 +863,7 @@ fn applyPort(opts: *Options, val: []const u8) !void {
 }
 
 fn applyTimeout(opts: *Options, val: []const u8) !void {
-    const ms = try parse_values.parseDurationMs(val);
+    const ms = try parse_values.parseDurationMsWithUnit(val);
     opts.timeout_ms = std.math.cast(u32, ms) orelse return error.Overflow;
     opts.timeout_set = true;
 }

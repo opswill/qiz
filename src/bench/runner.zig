@@ -13,6 +13,7 @@ const tcp_mux = @import("mux/tcp.zig");
 const bench_schedule = @import("schedule.zig");
 const bench_stats = @import("stats.zig");
 const bench_transport = @import("transport_pool.zig");
+const doh_negotiate = @import("../protocol/doh/negotiate.zig");
 const udp_mux = @import("mux/udp_readiness.zig");
 const udp_mux_iocp = @import("mux/udp_iocp.zig");
 const worker_pool = @import("worker_pool.zig");
@@ -30,10 +31,11 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
 pub fn runWithProgress(io: std.Io, allocator: std.mem.Allocator, base_opts: *const Options, stdout: *std.Io.Writer, stderr: ?*std.Io.Writer) !void {
     var eff_storage: ?EffectiveServerOptions = null;
     defer if (eff_storage) |*eff| eff.deinit(allocator);
-    const opts: *const Options = if (base_opts.servers.items.len == 1 and base_opts.servers.items[0].hasOverrides()) blk: {
+    var resolved_opts: Options = if (base_opts.servers.items.len == 1 and base_opts.servers.items[0].hasOverrides()) blk: {
         eff_storage = try EffectiveServerOptions.init(allocator, base_opts, base_opts.servers.items[0]);
-        break :blk &eff_storage.?.opts;
-    } else base_opts;
+        break :blk eff_storage.?.opts;
+    } else base_opts.*;
+    const opts: *const Options = &resolved_opts;
     var file_content: ?[]u8 = null;
     defer if (file_content) |content| allocator.free(content);
 
@@ -87,7 +89,40 @@ pub fn runWithProgress(io: std.Io, allocator: std.mem.Allocator, base_opts: *con
     var sig_guard = compat_signal.InterruptGuard.install();
     defer sig_guard.deinit();
 
-    const server_count = bench_schedule.activeServerCount(opts);
+    const server_count = bench_schedule.activeServerCount(&resolved_opts);
+    if (resolved_opts.protocol == .doh and !resolved_opts.http_version_set and server_count != 0) {
+        const srv = resolved_opts.servers.items[0];
+        const ascii_host = idn.toAscii(allocator, srv.host) catch null;
+        defer if (ascii_host) |h| h.deinit(allocator);
+        var probe_server = srv;
+        if (ascii_host) |h| probe_server.host = h.text;
+        if (doh_negotiate.probeAlpn(allocator, &resolved_opts, probe_server)) |negotiated| {
+            resolved_opts.http_version = negotiated;
+        } else |_| {}
+    }
+    if (opts.bench_connections) |requested_conns| {
+        if (requested_conns > opts.bench_concurrency) {
+            if (stderr) |w| {
+                const effective_conns = pool_policy.connectionCount(opts, server_count);
+                const s = Style.init(opts.stderr_color_enabled);
+                if (effective_conns < requested_conns) {
+                    try s.write(w, .warn, "qiz: warning:");
+                    try w.print(" --connections ({d}) exceeds --concurrency ({d}); capped at {d}\n", .{
+                        requested_conns,
+                        opts.bench_concurrency,
+                        effective_conns,
+                    });
+                } else {
+                    try s.write(w, .warn, "qiz: note:");
+                    try w.print(" --connections ({d}) exceeds --concurrency ({d}); extra connections are cycled across workers\n", .{
+                        requested_conns,
+                        opts.bench_concurrency,
+                    });
+                }
+            }
+        }
+    }
+
     var transport = try BenchTransport.init(allocator, opts, server_count);
     defer transport.deinit();
     try transport.preconnect();
@@ -167,6 +202,9 @@ pub fn runWithProgress(io: std.Io, allocator: std.mem.Allocator, base_opts: *con
             try stdout.writeAll("},");
         }
         try bench_stats.writeJson(stdout, &stats, elapsed_ns);
+        if (opts.verbose) {
+            try bench_stats.writeJsonDiagnostics(stdout, opts, &stats, server_count);
+        }
         try stdout.writeAll("}}\n");
     } else {
         try bench_stats.writeHumanWithStatus(stdout, opts, &stats, elapsed_ns, interrupted);

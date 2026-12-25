@@ -44,7 +44,7 @@ test "double-dash terminates option parsing for positional domain names" {
     try std.testing.expectEqual(@as(u16, 28), opts.qtype);
 }
 
-test "validation rejects empty TLS SNI, port zero proxy/rdap, bench -x type conflict, and stray file-mode" {
+test "validation rejects empty TLS SNI, port zero proxy/rdap, bench -r type conflict, and stray file-mode" {
     {
         var opts = try qiz.cli.parse(std.testing.allocator, &.{ "@1.1.1.1", "--dot", "--tls-server-name=", "example.com" });
         defer opts.deinit(std.testing.allocator);

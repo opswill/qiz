@@ -29,7 +29,7 @@ test "bench udp multi-in-flight completes every query" {
     try server.init();
     defer server.deinit();
 
-    const text = try runBench(&server, &.{ "--count", "64", "--concurrency", "8", "--timeout", "2000" });
+    const text = try runBench(&server, &.{ "--count", "64", "--concurrency", "8", "--timeout", "2000ms" });
     defer std.testing.allocator.free(text);
 
     try std.testing.expect(std.mem.find(u8, text, "Requests:    64") != null);
@@ -44,7 +44,7 @@ test "bench udp multi-in-flight accepts explicit socket pool" {
     try server.init();
     defer server.deinit();
 
-    const text = try runBench(&server, &.{ "--count", "32", "--concurrency", "8", "--connections", "2", "--timeout", "2000" });
+    const text = try runBench(&server, &.{ "--count", "32", "--concurrency", "8", "--connections", "2", "--timeout", "2000ms" });
     defer std.testing.allocator.free(text);
 
     try std.testing.expect(std.mem.find(u8, text, "Requests:    32") != null);
@@ -57,7 +57,7 @@ test "bench udp multi-in-flight records timeouts under loss and terminates" {
     try server.init();
     defer server.deinit();
 
-    const text = try runBench(&server, &.{ "--count", "32", "--concurrency", "8", "--timeout", "200" });
+    const text = try runBench(&server, &.{ "--count", "32", "--concurrency", "8", "--timeout", "200ms" });
     defer std.testing.allocator.free(text);
 
     try std.testing.expect(std.mem.find(u8, text, "Requests:    32") != null);
@@ -100,7 +100,7 @@ test "bench udp multi-in-flight rejects mismatched question" {
     try server.init();
     defer server.deinit();
 
-    try std.testing.expectError(error.BenchNoSuccessfulQueries, runBench(&server, &.{ "--count", "8", "--concurrency", "4", "--timeout", "2000" }));
+    try std.testing.expectError(error.BenchNoSuccessfulQueries, runBench(&server, &.{ "--count", "8", "--concurrency", "4", "--timeout", "2000ms" }));
 }
 
 test "bench udp multi-in-flight honors bufsize above 4096" {
@@ -108,7 +108,7 @@ test "bench udp multi-in-flight honors bufsize above 4096" {
     try server.init();
     defer server.deinit();
 
-    const text = try runBench(&server, &.{ "--count", "4", "--concurrency", "2", "--timeout", "2000", "--bufsize=5000" });
+    const text = try runBench(&server, &.{ "--count", "4", "--concurrency", "2", "--timeout", "2000ms", "--bufsize=5000" });
     defer std.testing.allocator.free(text);
 
     try std.testing.expect(std.mem.find(u8, text, "Requests:    4") != null);
@@ -122,7 +122,7 @@ test "bench udp duration terminates under continuous local responses" {
     defer server.deinit();
 
     const started = std.Io.Clock.Timestamp.now(std.testing.io, .awake);
-    const text = try runBench(&server, &.{ "--duration", "100ms", "--concurrency", "8", "--timeout", "200" });
+    const text = try runBench(&server, &.{ "--duration", "100ms", "--concurrency", "8", "--timeout", "200ms" });
     defer std.testing.allocator.free(text);
     const elapsed_ms = started.durationTo(std.Io.Clock.Timestamp.now(std.testing.io, .awake)).raw.toMilliseconds();
     try std.testing.expect(elapsed_ms >= 100);
@@ -136,7 +136,7 @@ test "rate limited duration does not wait for requests beyond its deadline" {
         try server.init();
         defer server.deinit();
         const started = std.Io.Clock.Timestamp.now(std.testing.io, .awake);
-        const text = try runBench(&server, &.{ "--duration=100ms", "--rate=1", "--concurrency", concurrency, "--timeout=200" });
+        const text = try runBench(&server, &.{ "--duration=100ms", "--rate=1", "--concurrency", concurrency, "--timeout=200ms" });
         defer std.testing.allocator.free(text);
         const elapsed_ms = started.durationTo(std.Io.Clock.Timestamp.now(std.testing.io, .awake)).raw.toMilliseconds();
         try std.testing.expect(elapsed_ms >= 100);
@@ -150,7 +150,7 @@ test "serial and rate limited UDP reuse honor advertised response sizes" {
     try server.init();
     defer server.deinit();
     for ([_][]const u8{ "1", "2" }) |concurrency| {
-        const text = try runBench(&server, &.{ "--count=4", "--concurrency", concurrency, "--rate=100", "--timeout=500", "--bufsize=5000" });
+        const text = try runBench(&server, &.{ "--count=4", "--concurrency", concurrency, "--rate=100", "--timeout=500ms", "--bufsize=5000" });
         defer std.testing.allocator.free(text);
         try std.testing.expect(std.mem.find(u8, text, "success       4") != null);
     }

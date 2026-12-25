@@ -241,7 +241,7 @@ test "trace --root queries custom starting root and fails over across multiple r
     const exit_code = try qiz.app.run(
         io,
         std.testing.allocator,
-        &.{ "trace", "internal.test", "A", "--root", bad_root, "--root", good_root, "--verbose", "--retries=0", "--timeout=2000" },
+        &.{ "trace", "internal.test", "A", "--root", bad_root, "--root", good_root, "--verbose", "--retries=0", "--timeout=2000ms" },
         &stdout.writer,
         &stderr.writer,
     );
@@ -268,7 +268,7 @@ test "trace --root queries custom starting root and fails over across multiple r
         const code = try qiz.app.run(
             io,
             std.testing.allocator,
-            &.{ "trace", "internal.test", "A", "--root", good_root, "--verbose", "--retries=0", "--timeout=2000" },
+            &.{ "trace", "internal.test", "A", "--root", good_root, "--verbose", "--retries=0", "--timeout=2000ms" },
             &single_out.writer,
             &single_err.writer,
         );
@@ -286,7 +286,7 @@ test "trace --root queries custom starting root and fails over across multiple r
         const code = try qiz.app.run(
             io,
             std.testing.allocator,
-            &.{ "trace", "internal.test", "A", "--root", bad_root, "--root", bad_root, "--root", bad_root, "--root", good_root, "--retries=0", "--timeout=2000" },
+            &.{ "trace", "internal.test", "A", "--root", bad_root, "--root", bad_root, "--root", bad_root, "--root", good_root, "--retries=0", "--timeout=2000ms" },
             &many_out.writer,
             &many_err.writer,
         );
@@ -378,7 +378,7 @@ test "trace fails over on FORMERR and NOTIMP and exits non-zero on error status 
         var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
         defer stderr.deinit();
         const code = try qiz.app.run(io, std.testing.allocator, &.{
-            "trace", "app.internal.test", "A", "--root", r1, "--root", r2, "--root", r3, "--retries=0", "--timeout=1000",
+            "trace", "app.internal.test", "A", "--root", r1, "--root", r2, "--root", r3, "--retries=0", "--timeout=1000ms",
         }, &stdout.writer, &stderr.writer);
         try std.testing.expectEqual(@as(u8, 0), code);
         try std.testing.expectEqual(@as(u32, 1), formerr_srv.hits.load(.acquire));
@@ -394,7 +394,7 @@ test "trace fails over on FORMERR and NOTIMP and exits non-zero on error status 
         var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
         defer stderr.deinit();
         const code = try qiz.app.run(io, std.testing.allocator, &.{
-            "trace", "app.internal.test", "A", "--root", r1, "--retries=0", "--timeout=1000",
+            "trace", "app.internal.test", "A", "--root", r1, "--retries=0", "--timeout=1000ms",
         }, &stdout.writer, &stderr.writer);
         try std.testing.expectEqual(@as(u8, 1), code);
         try std.testing.expect(std.mem.find(u8, stdout.written(), "Trace stopped: status FORMERR (1 queries)\n") != null);
@@ -412,7 +412,7 @@ test "trace fails over on FORMERR and NOTIMP and exits non-zero on error status 
         var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
         defer stderr.deinit();
         const code = try qiz.app.run(io, std.testing.allocator, &.{
-            "trace", "app.internal.test", "A", "--root", silent_root, "--retries=0", "--timeout=100",
+            "trace", "app.internal.test", "A", "--root", silent_root, "--retries=0", "--timeout=100ms",
         }, &stdout.writer, &stderr.writer);
         try std.testing.expectEqual(@as(u8, 1), code);
         try std.testing.expect(std.mem.find(u8, stdout.written(), "\nTrace stopped: timeout\n") != null);
@@ -443,7 +443,7 @@ test "trace authoritative NXDOMAIN shows CNAME answers and SOA authority and exi
     var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer stderr.deinit();
     const code = try qiz.app.run(io, std.testing.allocator, &.{
-        "trace", "alias.internal.test", "A", "--root", auth_root, "--retries=0", "--timeout=1000",
+        "trace", "alias.internal.test", "A", "--root", auth_root, "--retries=0", "--timeout=1000ms",
     }, &stdout.writer, &stderr.writer);
     try std.testing.expectEqual(@as(u8, 0), code);
     const out = stdout.written();
@@ -472,7 +472,7 @@ test "trace authoritative NXDOMAIN shows CNAME answers and SOA authority and exi
     var non_auth_err: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer non_auth_err.deinit();
     const non_auth_code = try qiz.app.run(io, std.testing.allocator, &.{
-        "trace", "alias.internal.test", "A", "--root", non_auth_root, "--retries=0", "--timeout=1000",
+        "trace", "alias.internal.test", "A", "--root", non_auth_root, "--retries=0", "--timeout=1000ms",
     }, &non_auth_out.writer, &non_auth_err.writer);
     try std.testing.expectEqual(@as(u8, 1), non_auth_code);
     try std.testing.expect(std.mem.find(u8, non_auth_out.written(), "Trace stopped: status NXDOMAIN (1 queries)\n") != null);
@@ -501,7 +501,7 @@ test "trace authoritative NODATA displays only SOA from authority in default mod
     var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer stderr.deinit();
     const code = try qiz.app.run(io, std.testing.allocator, &.{
-        "trace", "app.internal.test", "MX", "--root", root, "--retries=0", "--timeout=1000",
+        "trace", "app.internal.test", "MX", "--root", root, "--retries=0", "--timeout=1000ms",
     }, &stdout.writer, &stderr.writer);
     try std.testing.expectEqual(@as(u8, 0), code);
     const out = stdout.written();
@@ -535,7 +535,7 @@ test "trace notes unfollowed cross-zone CNAME only when requested qtype is absen
         var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
         defer stderr.deinit();
         const code = try qiz.app.run(io, std.testing.allocator, &.{
-            "trace", "www.internal.test", "A", "--root", cname_root, "--retries=0", "--timeout=1000",
+            "trace", "www.internal.test", "A", "--root", cname_root, "--retries=0", "--timeout=1000ms",
         }, &stdout.writer, &stderr.writer);
         try std.testing.expectEqual(@as(u8, 0), code);
         try std.testing.expect(std.mem.find(u8, stdout.written(), "   Note: CNAME target cdn.other.test. was not followed\n") != null);
@@ -548,7 +548,7 @@ test "trace notes unfollowed cross-zone CNAME only when requested qtype is absen
         var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
         defer stderr.deinit();
         const code = try qiz.app.run(io, std.testing.allocator, &.{
-            "trace", "www.internal.test", "CNAME", "--root", cname_root, "--retries=0", "--timeout=1000",
+            "trace", "www.internal.test", "CNAME", "--root", cname_root, "--retries=0", "--timeout=1000ms",
         }, &stdout.writer, &stderr.writer);
         try std.testing.expectEqual(@as(u8, 0), code);
         try std.testing.expect(std.mem.find(u8, stdout.written(), "was not followed") == null);
@@ -575,7 +575,7 @@ test "trace notes unfollowed cross-zone CNAME only when requested qtype is absen
         var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
         defer stderr.deinit();
         const code = try qiz.app.run(io, std.testing.allocator, &.{
-            "trace", "www.internal.test", "A", "--root", both_root, "--retries=0", "--timeout=1000",
+            "trace", "www.internal.test", "A", "--root", both_root, "--retries=0", "--timeout=1000ms",
         }, &stdout.writer, &stderr.writer);
         try std.testing.expectEqual(@as(u8, 0), code);
         try std.testing.expect(std.mem.find(u8, stdout.written(), "was not followed") == null);
@@ -608,7 +608,7 @@ test "trace handles non-authoritative answer with authority NS and non-authorita
         var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
         defer stderr.deinit();
         const code = try qiz.app.run(io, std.testing.allocator, &.{
-            "trace", "app.internal.test", "A", "--root", intercepted_root, "--retries=0", "--timeout=1000",
+            "trace", "app.internal.test", "A", "--root", intercepted_root, "--retries=0", "--timeout=1000ms",
         }, &stdout.writer, &stderr.writer);
         try std.testing.expectEqual(@as(u8, 1), code);
         const out = stdout.written();
@@ -641,7 +641,7 @@ test "trace handles non-authoritative answer with authority NS and non-authorita
         var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
         defer stderr.deinit();
         const code = try qiz.app.run(io, std.testing.allocator, &.{
-            "trace", "alias.internal.test", "A", "--root", cname_ref_root, "--retries=0", "--timeout=1000",
+            "trace", "alias.internal.test", "A", "--root", cname_ref_root, "--retries=0", "--timeout=1000ms",
         }, &stdout.writer, &stderr.writer);
         try std.testing.expectEqual(@as(u8, 1), code);
         const out = stdout.written();
@@ -676,7 +676,7 @@ test "trace reports UDP to TCP fallback, retries, and single blank line spacing"
         var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
         defer stderr.deinit();
         const code = try qiz.app.run(io, std.testing.allocator, &.{
-            "trace", "app.internal.test", "A", "--root", ref_root, "--max-queries=1", "--retries=0", "--timeout=1000",
+            "trace", "app.internal.test", "A", "--root", ref_root, "--max-queries=1", "--retries=0", "--timeout=1000ms",
         }, &stdout.writer, &stderr.writer);
         try std.testing.expectEqual(@as(u8, 1), code);
         const out = stdout.written();
@@ -750,7 +750,7 @@ test "trace reports UDP to TCP fallback, retries, and single blank line spacing"
     var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer stderr.deinit();
     const code = try qiz.app.run(io, std.testing.allocator, &.{
-        "trace", "app.internal.test", "A", "--root", fallback_root, "--verbose", "--retries=1", "--timeout=500",
+        "trace", "app.internal.test", "A", "--root", fallback_root, "--verbose", "--retries=1", "--timeout=500ms",
     }, &stdout.writer, &stderr.writer);
     try std.testing.expectEqual(@as(u8, 0), code);
     const out = stdout.written();
@@ -791,7 +791,7 @@ test "IterativeResolver fails over across roots and stops at parent on DS referr
     defer a.free(r_ok);
 
     var opts = try qiz.cli.parse(a, &.{
-        "verify", "--iterative", "--root", r_bad, "--root", r_ok, "child.test", "DS", "--retries=0", "--timeout=1000",
+        "verify", "--iterative", "--root", r_bad, "--root", r_ok, "child.test", "DS", "--retries=0", "--timeout=1000ms",
     });
     defer opts.deinit(a);
 
@@ -843,7 +843,7 @@ test "trace --json outputs structured delegation hop, authoritative answers, and
         var stderr: std.Io.Writer.Allocating = .init(a);
         defer stderr.deinit();
         const code = try qiz.app.run(io, a, &.{
-            "trace", "app.internal.test", "A", "--root", root, "--max-queries=1", "--retries=0", "--timeout=1000", "--json",
+            "trace", "app.internal.test", "A", "--root", root, "--max-queries=1", "--retries=0", "--timeout=1000ms", "--json",
         }, &stdout.writer, &stderr.writer);
         try std.testing.expectEqual(@as(u8, 1), code);
 
@@ -925,7 +925,7 @@ test "trace --json outputs structured delegation hop, authoritative answers, and
         var stderr: std.Io.Writer.Allocating = .init(a);
         defer stderr.deinit();
         const code = try qiz.app.run(io, a, &.{
-            "trace", "www.internal.test", "A", "--root", root, "--retries=0", "--timeout=1000", "--json",
+            "trace", "www.internal.test", "A", "--root", root, "--retries=0", "--timeout=1000ms", "--json",
         }, &stdout.writer, &stderr.writer);
         try std.testing.expectEqual(@as(u8, 0), code);
 
@@ -962,7 +962,7 @@ test "trace --json outputs structured delegation hop, authoritative answers, and
         var stderr: std.Io.Writer.Allocating = .init(a);
         defer stderr.deinit();
         const code = try qiz.app.run(io, a, &.{
-            "trace", "missing.internal.test", "A", "--root", root, "--retries=0", "--timeout=1000", "--json",
+            "trace", "missing.internal.test", "A", "--root", root, "--retries=0", "--timeout=1000ms", "--json",
         }, &stdout.writer, &stderr.writer);
         try std.testing.expectEqual(@as(u8, 0), code);
 
@@ -989,7 +989,7 @@ test "trace --json outputs structured delegation hop, authoritative answers, and
         var stderr: std.Io.Writer.Allocating = .init(a);
         defer stderr.deinit();
         const code = try qiz.app.run(io, a, &.{
-            "trace", "app.internal.test", "A", "--root", root, "--retries=0", "--timeout=100", "--json",
+            "trace", "app.internal.test", "A", "--root", root, "--retries=0", "--timeout=100ms", "--json",
         }, &stdout.writer, &stderr.writer);
         try std.testing.expectEqual(@as(u8, 1), code);
 
@@ -1026,7 +1026,7 @@ test "trace --json outputs structured delegation hop, authoritative answers, and
         var stderr: std.Io.Writer.Allocating = .init(a);
         defer stderr.deinit();
         const code = try qiz.app.run(io, a, &.{
-            "trace", "alias.internal.test", "A", "--root", root, "--retries=0", "--timeout=1000", "--json",
+            "trace", "alias.internal.test", "A", "--root", root, "--retries=0", "--timeout=1000ms", "--json",
         }, &stdout.writer, &stderr.writer);
         try std.testing.expectEqual(@as(u8, 1), code);
 
@@ -1048,7 +1048,7 @@ test "trace --json outputs structured delegation hop, authoritative answers, and
         var stderr: std.Io.Writer.Allocating = .init(a);
         defer stderr.deinit();
         const code = try qiz.app.run(io, a, &.{
-            "trace", "app.internal.test", "A", "--root", "127.0.0.1:1", "--cd", "--ad", "--proxy", "socks5://127.0.0.1:1", "--retries=0", "--timeout=100", "--json",
+            "trace", "app.internal.test", "A", "--root", "127.0.0.1:1", "--cd", "--ad", "--proxy", "socks5://127.0.0.1:1", "--retries=0", "--timeout=100ms", "--json",
         }, &stdout.writer, &stderr.writer);
         try std.testing.expectEqual(@as(u8, 1), code);
 
@@ -1136,7 +1136,7 @@ test "trace --follow-cname restarts iterative trace and detects CNAME loops" {
         var stderr: std.Io.Writer.Allocating = .init(a);
         defer stderr.deinit();
         const code = try qiz.app.run(io, a, &.{
-            "trace", "alias.example.test", "A", "--root", root, "--follow-cname", "--retries=0", "--timeout=1000",
+            "trace", "alias.example.test", "A", "--root", root, "--follow-cname", "--retries=0", "--timeout=1000ms",
         }, &stdout.writer, &stderr.writer);
         try std.testing.expectEqual(@as(u8, 0), code);
         try std.testing.expect(std.mem.find(u8, stdout.written(), "Following CNAME target target.other.test.") != null);
@@ -1151,7 +1151,7 @@ test "trace --follow-cname restarts iterative trace and detects CNAME loops" {
         var stderr: std.Io.Writer.Allocating = .init(a);
         defer stderr.deinit();
         const code = try qiz.app.run(io, a, &.{
-            "trace", "alias.example.test", "A", "--root", root, "--follow-cname", "--retries=0", "--timeout=1000", "--json",
+            "trace", "alias.example.test", "A", "--root", root, "--follow-cname", "--retries=0", "--timeout=1000ms", "--json",
         }, &stdout.writer, &stderr.writer);
         try std.testing.expectEqual(@as(u8, 0), code);
 
@@ -1174,7 +1174,7 @@ test "trace --follow-cname restarts iterative trace and detects CNAME loops" {
         var stderr: std.Io.Writer.Allocating = .init(a);
         defer stderr.deinit();
         const code = try qiz.app.run(io, a, &.{
-            "trace", "alias.example.test", "A", "--root", root, "--follow-cname", "--retries=0", "--timeout=1000", "--json",
+            "trace", "alias.example.test", "A", "--root", root, "--follow-cname", "--retries=0", "--timeout=1000ms", "--json",
         }, &stdout.writer, &stderr.writer);
         try std.testing.expectEqual(@as(u8, 1), code);
 
@@ -1216,7 +1216,7 @@ test "trace --bind IPv4 filters AAAA glue from referrals without -4" {
     var stderr: std.Io.Writer.Allocating = .init(a);
     defer stderr.deinit();
     const code = try qiz.app.run(io, a, &.{
-        "trace", "app.internal.test", "A", "--bind", "127.0.0.1", "--root", root, "--max-queries=1", "--retries=0", "--timeout=1000", "--json",
+        "trace", "app.internal.test", "A", "--bind", "127.0.0.1", "--root", root, "--max-queries=1", "--retries=0", "--timeout=1000ms", "--json",
     }, &stdout.writer, &stderr.writer);
     try std.testing.expectEqual(@as(u8, 1), code);
 
@@ -1277,7 +1277,7 @@ test "trace --max-queries counts retries strictly" {
     var stderr: std.Io.Writer.Allocating = .init(a);
     defer stderr.deinit();
     const code = try qiz.app.run(io, a, &.{
-        "trace", "app.internal.test", "A", "--root", root, "--max-queries=1", "--retries=3", "--timeout=100", "--json",
+        "trace", "app.internal.test", "A", "--root", root, "--max-queries=1", "--retries=3", "--timeout=100ms", "--json",
     }, &stdout.writer, &stderr.writer);
     try std.testing.expectEqual(@as(u8, 1), code);
     try std.testing.expectEqual(@as(u32, 1), silent_srv.hits.load(.acquire));
@@ -1304,7 +1304,7 @@ test "trace classifies non-authoritative empty response as no_delegation and sto
         var stderr: std.Io.Writer.Allocating = .init(a);
         defer stderr.deinit();
         const code = try qiz.app.run(io, a, &.{
-            "trace", "app.internal.test", "A", "--root", root, "--retries=0", "--timeout=1000", "--json",
+            "trace", "app.internal.test", "A", "--root", root, "--retries=0", "--timeout=1000ms", "--json",
         }, &stdout.writer, &stderr.writer);
         try std.testing.expectEqual(@as(u8, 1), code);
 
@@ -1337,7 +1337,7 @@ test "trace classifies non-authoritative empty response as no_delegation and sto
         var stderr: std.Io.Writer.Allocating = .init(a);
         defer stderr.deinit();
         const code = try qiz.app.run(io, a, &.{
-            "trace", "child.test", "DS", "--root", root, "--retries=0", "--timeout=1000", "--json",
+            "trace", "child.test", "DS", "--root", root, "--retries=0", "--timeout=1000ms", "--json",
         }, &stdout.writer, &stderr.writer);
         try std.testing.expectEqual(@as(u8, 1), code);
 
@@ -1428,7 +1428,7 @@ test "trace --root resolves glueless NS via custom root and preserves session co
     var stderr: std.Io.Writer.Allocating = .init(a);
     defer stderr.deinit();
     const code = try qiz.app.run(io, a, &.{
-        "trace", "app.internal.test", "A", "--root", root, "-4", "--cookie", "--max-queries=2", "--retries=0", "--timeout=1000", "--json",
+        "trace", "app.internal.test", "A", "--root", root, "-4", "--cookie", "--max-queries=2", "--retries=0", "--timeout=1000ms", "--json",
     }, &stdout.writer, &stderr.writer);
     try std.testing.expectEqual(@as(u8, 1), code);
     try std.testing.expectEqual(@as(u32, 2), srv.cookie_hits.load(.acquire));

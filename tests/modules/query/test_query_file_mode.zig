@@ -85,7 +85,7 @@ test "plain query file runs each query" {
     var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer stderr.deinit();
 
-    try std.testing.expectEqual(@as(u8, 0), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ server_arg, "--tcp", "--file", path, "--timeout", "500" }, &stdout.writer, &stderr.writer));
+    try std.testing.expectEqual(@as(u8, 0), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ server_arg, "--tcp", "--file", path, "--timeout", "500ms" }, &stdout.writer, &stderr.writer));
     const text = try stdout.toOwnedSlice();
     defer std.testing.allocator.free(text);
     try std.testing.expect(std.mem.find(u8, text, "one.example. A ->") != null);
@@ -110,7 +110,7 @@ test "plain query file supports json array output" {
     var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer stderr.deinit();
 
-    try std.testing.expectEqual(@as(u8, 0), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ server_arg, "--tcp", "--file", path, "--json", "--timeout", "500" }, &stdout.writer, &stderr.writer));
+    try std.testing.expectEqual(@as(u8, 0), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ server_arg, "--tcp", "--file", path, "--json", "--timeout", "500ms" }, &stdout.writer, &stderr.writer));
     const text = try stdout.toOwnedSlice();
     defer std.testing.allocator.free(text);
     try std.testing.expect(std.mem.startsWith(u8, text, "{\"responses\":["));
@@ -129,7 +129,7 @@ test "plain query file rejects multiple servers" {
     var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer stderr.deinit();
 
-    try std.testing.expectError(error.InvalidArguments, qiz.app.run(std.testing.io, std.testing.allocator, &.{ "@192.0.2.1", "@192.0.2.2", "--tcp", "--file", path, "--json", "--timeout", "500" }, &stdout.writer, &stderr.writer));
+    try std.testing.expectError(error.InvalidArguments, qiz.app.run(std.testing.io, std.testing.allocator, &.{ "@192.0.2.1", "@192.0.2.2", "--tcp", "--file", path, "--json", "--timeout", "500ms" }, &stdout.writer, &stderr.writer));
     try std.testing.expect(std.mem.find(u8, stderr.written(), "MultipleServersUnsupported") != null);
 }
 
@@ -179,7 +179,7 @@ test "plain query file continues after per-line build failure in short and human
         defer stdout.deinit();
         var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
         defer stderr.deinit();
-        try std.testing.expectEqual(@as(u8, 1), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ server_arg, "--tcp", "--short", "--file", file.path, "--timeout", "500" }, &stdout.writer, &stderr.writer));
+        try std.testing.expectEqual(@as(u8, 1), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ server_arg, "--tcp", "--short", "--file", file.path, "--timeout", "500ms" }, &stdout.writer, &stderr.writer));
         try std.testing.expect(std.mem.find(u8, stderr.written(), "InvalidDnsName") != null);
     }
     {
@@ -187,7 +187,7 @@ test "plain query file continues after per-line build failure in short and human
         defer stdout.deinit();
         var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
         defer stderr.deinit();
-        try std.testing.expectEqual(@as(u8, 1), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ server_arg, "--tcp", "--file", file.path, "--timeout", "500" }, &stdout.writer, &stderr.writer));
+        try std.testing.expectEqual(@as(u8, 1), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ server_arg, "--tcp", "--file", file.path, "--timeout", "500ms" }, &stdout.writer, &stderr.writer));
         try std.testing.expect(std.mem.find(u8, stdout.written(), "Query failed: InvalidDnsName") != null);
         try std.testing.expect(std.mem.find(u8, stdout.written(), "good.example. A ->") != null);
     }
@@ -210,7 +210,7 @@ test "plain query file applies -t/--type to untyped lines and rejects typed line
         defer stdout.deinit();
         var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
         defer stderr.deinit();
-        try std.testing.expectEqual(@as(u8, 0), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ server_arg, "--tcp", "--file", untyped_file.path, "-t", "A,AAAA", "--timeout", "500" }, &stdout.writer, &stderr.writer));
+        try std.testing.expectEqual(@as(u8, 0), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ server_arg, "--tcp", "--file", untyped_file.path, "-t", "A,AAAA", "--timeout", "500ms" }, &stdout.writer, &stderr.writer));
         const text = stdout.written();
         try std.testing.expect(std.mem.find(u8, text, "one.example. A ->") != null);
         try std.testing.expect(std.mem.find(u8, text, "one.example. AAAA ->") != null);
@@ -223,7 +223,7 @@ test "plain query file applies -t/--type to untyped lines and rejects typed line
         defer stdout.deinit();
         var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
         defer stderr.deinit();
-        try std.testing.expectEqual(@as(u8, 0), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ server_arg, "--tcp", "--file", untyped_file.path, "-t", "A", "-t", "AAAA", "--json", "--timeout", "500" }, &stdout.writer, &stderr.writer));
+        try std.testing.expectEqual(@as(u8, 0), try qiz.app.run(std.testing.io, std.testing.allocator, &.{ server_arg, "--tcp", "--file", untyped_file.path, "-t", "A", "-t", "AAAA", "--json", "--timeout", "500ms" }, &stdout.writer, &stderr.writer));
         const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, stdout.written(), .{});
         defer parsed.deinit();
         const responses = parsed.value.object.get("responses").?.array.items;
@@ -247,7 +247,7 @@ test "plain query file applies -t/--type to untyped lines and rejects typed line
         defer stdout.deinit();
         var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
         defer stderr.deinit();
-        try std.testing.expectError(error.InvalidArguments, qiz.app.run(std.testing.io, std.testing.allocator, &.{ server_arg, "--tcp", "--file", typed_file.path, "-t", "AAAA", "--timeout", "500" }, &stdout.writer, &stderr.writer));
+        try std.testing.expectError(error.InvalidArguments, qiz.app.run(std.testing.io, std.testing.allocator, &.{ server_arg, "--tcp", "--file", typed_file.path, "-t", "AAAA", "--timeout", "500ms" }, &stdout.writer, &stderr.writer));
         try std.testing.expectEqual(@as(usize, 0), stdout.written().len);
         try std.testing.expect(std.mem.find(u8, stderr.written(), "QueryFileTypeConflict") != null);
         try std.testing.expectEqual(@as(u32, 8), server.queries.load(.seq_cst));

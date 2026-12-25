@@ -24,7 +24,7 @@ test "parse server name type and short output" {
 }
 
 test "whois command parses target and rejects dns routing options" {
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "whois", "AS15169", "--json", "-v", "--timeout", "1000" });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "whois", "AS15169", "--json", "-v", "--timeout", "1000ms" });
     defer opts.deinit(std.testing.allocator);
 
     try std.testing.expectEqual(qiz.options.Command.rdap, opts.command);
@@ -251,7 +251,7 @@ test "generic type and class mnemonics parse" {
 }
 
 test "long options accept equals form for normal query" {
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "--server=1.1.1.1", "--port=5353", "--protocol=tcp", "--type=AAAA", "--class=1", "--bind=0.0.0.0#0", "--timeout=1234", "--retries=4", "example.com" });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "--server=1.1.1.1", "--port=5353", "--protocol=tcp", "--type=AAAA", "--class=1", "--bind=0.0.0.0#0", "--timeout=1234ms", "--retries=4", "example.com" });
     defer opts.deinit(std.testing.allocator);
 
     try std.testing.expectEqualStrings("1.1.1.1", opts.servers.items[0].host);
@@ -696,7 +696,8 @@ test "command-only and protocol-only options are rejected" {
 
     var bench_verbose = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "example.com", "--verbose" });
     defer bench_verbose.deinit(std.testing.allocator);
-    try std.testing.expectError(error.UnsupportedFeature, qiz.validate.options(&bench_verbose));
+    try qiz.validate.options(&bench_verbose);
+    try std.testing.expect(bench_verbose.verbose);
 
     var tcp_fallback = try qiz.cli.parse(std.testing.allocator, &.{ "example.com", "--tcp", "--no-tcp-fallback" });
     defer tcp_fallback.deinit(std.testing.allocator);
@@ -895,7 +896,7 @@ test "socks5 udp uses one deadline across setup stages" {
 
     const proxy_arg = try std.testing.allocator.print("socks5://127.0.0.1:{d}", .{proxy.port});
     defer std.testing.allocator.free(proxy_arg);
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "@example.test", "example.com", "--proxy", proxy_arg, "--timeout=220", "--retries=0" });
+    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "@example.test", "example.com", "--proxy", proxy_arg, "--timeout=220ms", "--retries=0" });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
     const packet = try qiz.query.build(std.testing.allocator, &opts);
@@ -1002,9 +1003,12 @@ test "bind source accepts hash, ipv4 colon, and bracketed ipv6 colon syntax" {
     }
 }
 
-test "timeout accepts bare milliseconds and duration units" {
+test "timeout requires duration units and rejects zero" {
+    try std.testing.expectError(error.InvalidDuration, qiz.cli.parse(std.testing.allocator, &.{ "example.com", "--timeout=0" }));
+    try std.testing.expectError(error.InvalidDuration, qiz.cli.parse(std.testing.allocator, &.{ "example.com", "--timeout=500" }));
+    try std.testing.expectError(error.InvalidDuration, qiz.cli.parse(std.testing.allocator, &.{ "example.com", "-T", "5" }));
     {
-        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "example.com", "--timeout=0" });
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "example.com", "--timeout=0ms" });
         defer opts.deinit(std.testing.allocator);
         try std.testing.expectError(error.InvalidTimeout, qiz.validate.options(&opts));
     }
@@ -1020,6 +1024,43 @@ test "timeout accepts bare milliseconds and duration units" {
         try std.testing.expectEqual(@as(u32, 250), opts.timeout_ms);
     }
     try std.testing.expectError(error.InvalidDuration, qiz.cli.parse(std.testing.allocator, &.{ "example.com", "--timeout=abc" }));
+}
+
+test "query deduplicates repeated types and reverse PTR types" {
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "example.com", "-t", "A,AAAA,A", "-t", "AAAA" });
+        defer opts.deinit(std.testing.allocator);
+        try qiz.validate.options(&opts);
+        try std.testing.expectEqual(@as(usize, 2), opts.query_types.items.len);
+        try std.testing.expectEqual(@as(u16, 1), opts.query_types.items[0]);
+        try std.testing.expectEqual(@as(u16, 28), opts.query_types.items[1]);
+    }
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "-r", "1.1.1.1", "-t", "PTR", "-t", "PTR" });
+        defer opts.deinit(std.testing.allocator);
+        try qiz.validate.options(&opts);
+        try std.testing.expectEqual(@as(usize, 1), opts.query_types.items.len);
+        try std.testing.expectEqual(@as(u16, 12), opts.query_types.items[0]);
+    }
+    {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "-r", "1.1.1.1", "-t", "PTR", "-t", "PTR" });
+        defer opts.deinit(std.testing.allocator);
+        try qiz.validate.options(&opts);
+        try std.testing.expectEqual(@as(usize, 1), opts.bench_types.items.len);
+        try std.testing.expectEqual(@as(u16, 12), opts.bench_types.items[0]);
+    }
+}
+
+test "qiz with no arguments prints query help and exits 0" {
+    var stdout: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer stdout.deinit();
+    var stderr: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer stderr.deinit();
+
+    const code = try qiz.app.run(std.testing.io, std.testing.allocator, &.{}, &stdout.writer, &stderr.writer);
+    try std.testing.expectEqual(@as(u8, 0), code);
+    try std.testing.expect(std.mem.find(u8, stdout.written(), "Usage:\n  qiz [@server] <name>") != null);
+    try std.testing.expectEqual(@as(usize, 0), stderr.written().len);
 }
 
 test "bufsize must be positive" {

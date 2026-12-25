@@ -11,7 +11,7 @@ test "UDP mux supports EDNS query templates larger than 512 bytes" {
     const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
     defer std.testing.allocator.free(server_arg);
     var opts = try qiz.cli.parse(std.testing.allocator, &.{
-        "bench", server_arg, "example.com", "--count=4", "--concurrency=2", "--padding=600", "--timeout=500", "--json",
+        "bench", server_arg, "example.com", "--count=4", "--concurrency=2", "--padding=600", "--timeout=500ms", "--json",
     });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
@@ -30,7 +30,7 @@ test "TCP mux warmup followed by measured run succeeds with clean connections" {
     const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
     defer std.testing.allocator.free(server_arg);
     var opts = try qiz.cli.parse(std.testing.allocator, &.{
-        "bench", server_arg, "--tcp", "example.com", "--warmup=2", "--count=4", "--concurrency=2", "--connections=1", "--timeout=500", "--json",
+        "bench", server_arg, "--tcp", "example.com", "--warmup=2", "--count=4", "--concurrency=2", "--connections=1", "--timeout=500ms", "--json",
     });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
@@ -46,7 +46,7 @@ test "warmup failures do not abort benchmark before measured phase" {
     const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{port});
     defer std.testing.allocator.free(server_arg);
     var opts = try qiz.cli.parse(std.testing.allocator, &.{
-        "bench", server_arg, "--tcp", "example.com", "--warmup=1", "--count=2", "--concurrency=1", "--timeout=200", "--json",
+        "bench", server_arg, "--tcp", "example.com", "--warmup=1", "--count=2", "--concurrency=1", "--timeout=200ms", "--json",
     });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
@@ -66,7 +66,7 @@ test "UDP mux exits promptly on interrupt without waiting for in-flight timeout"
     const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
     defer std.testing.allocator.free(server_arg);
     var opts = try qiz.cli.parse(std.testing.allocator, &.{
-        "bench", server_arg, "example.com", "--count=64", "--concurrency=8", "--timeout=5000", "--json",
+        "bench", server_arg, "example.com", "--count=64", "--concurrency=8", "--timeout=5000ms", "--json",
     });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
@@ -98,7 +98,7 @@ test "UDP mux warmup resets cleanly and sub-second duration progress uses ms uni
     const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
     defer std.testing.allocator.free(server_arg);
     var opts = try qiz.cli.parse(std.testing.allocator, &.{
-        "bench", server_arg, "example.com", "--warmup=40ms", "--duration=120ms", "--concurrency=4", "--timeout=500", "--progress", "--json",
+        "bench", server_arg, "example.com", "--warmup=40ms", "--duration=120ms", "--concurrency=4", "--timeout=500ms", "--progress", "--json",
     });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
@@ -122,7 +122,7 @@ test "UDP mux supports EDNS query templates larger than 4096 bytes" {
     const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
     defer std.testing.allocator.free(server_arg);
     var opts = try qiz.cli.parse(std.testing.allocator, &.{
-        "bench", server_arg, "example.com", "--count=4", "--concurrency=2", "--bufsize=6000", "--padding=5000", "--timeout=500", "--json",
+        "bench", server_arg, "example.com", "--count=4", "--concurrency=2", "--bufsize=6000", "--padding=5000", "--timeout=500ms", "--json",
     });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
@@ -164,7 +164,7 @@ test "bench file pre-validates ECS class conflict and no-idn lines and omits fak
         defer file.deinit();
         const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
         defer std.testing.allocator.free(server_arg);
-        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "--file", file.path, "--count=1", "--timeout=500" });
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", server_arg, "--file", file.path, "--count=1", "--timeout=500ms" });
         defer opts.deinit(std.testing.allocator);
         try qiz.validate.options(&opts);
 
@@ -194,7 +194,7 @@ test "bench random-label with seed and warmup produces distinct measured labels"
         var args: std.ArrayList([]const u8) = .empty;
         defer args.deinit(std.testing.allocator);
         try args.appendSlice(std.testing.allocator, &.{
-            "bench", server_arg, "example.com", "--random-label=8", "--seed=42", "--count=4", "--concurrency=2", "--timeout=500", "--jsonl", case.path,
+            "bench", server_arg, "example.com", "--random-label=8", "--seed=42", "--count=4", "--concurrency=2", "--timeout=500ms", "--jsonl", case.path,
         });
         if (case.warmup) |w| try args.appendSlice(std.testing.allocator, &.{ "--warmup", w });
         var opts = try qiz.cli.parse(std.testing.allocator, args.items);
@@ -225,7 +225,7 @@ test "bench interrupt takes precedence over fail conditions" {
     const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
     defer std.testing.allocator.free(server_arg);
     var opts = try qiz.cli.parse(std.testing.allocator, &.{
-        "bench", server_arg, "example.com", "--count=20", "--concurrency=1", "--timeout=30", "--fail=timeout", "--json",
+        "bench", server_arg, "example.com", "--count=20", "--concurrency=1", "--timeout=30ms", "--fail=timeout", "--json",
     });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
@@ -254,7 +254,7 @@ test "TCP mux caps effective connections to concurrency and avoids exceeding con
     const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
     defer std.testing.allocator.free(server_arg);
     var opts = try qiz.cli.parse(std.testing.allocator, &.{
-        "bench", server_arg, "--tcp", "example.com", "--count=2", "--concurrency=2", "--connections=10", "--timeout=500",
+        "bench", server_arg, "--tcp", "example.com", "--count=2", "--concurrency=2", "--connections=10", "--timeout=500ms",
     });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);

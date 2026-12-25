@@ -74,7 +74,7 @@ test "network trace: iterative UDP and TCP trace resolve example.com A" {
     }, canary.expectContainsAll);
 }
 
-test "network trace: reverse PTR (-x), --verbose, and --no-edns options succeed" {
+test "network trace: reverse PTR (-r), --verbose, and --no-edns options succeed" {
     try canary.runSingle("trace-ptr-verbose", &.{
         "trace", "-r", "8.8.8.8", "-4", "--max-queries", "32", "--verbose",
     }, 6000, 30, &[_][]const u8{

@@ -13,6 +13,13 @@ const Style = style_mod.Style;
 
 const latency_bounds_ms = [_]u64{ 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000 };
 
+pub const max_error_buckets: usize = 8;
+
+pub const ErrorBucket = struct {
+    name: []const u8 = "",
+    count: u64 = 0,
+};
+
 pub const Stats = struct {
     total_ns: u128 = 0,
     min_ns: u128 = std.math.maxInt(u128),
@@ -36,6 +43,9 @@ pub const Stats = struct {
     extended_rcode_other: u64 = 0,
     latency: LatencyDistribution = .{},
     latency_buckets: [latency_bounds_ms.len + 1]u64 = @splat(0),
+    error_buckets: [max_error_buckets]ErrorBucket = @splat(.{}),
+    error_buckets_len: usize = 0,
+    error_other_count: u64 = 0,
 
     pub fn percentileNs(self: *const Stats, pct: u8) u64 {
         if (self.success == 0) return 0;
@@ -69,6 +79,26 @@ pub fn merge(dst: *Stats, src: *const Stats) void {
     dst.extended_rcode_other += src.extended_rcode_other;
     dst.latency.merge(&src.latency);
     for (&dst.latency_buckets, src.latency_buckets) |*dst_count, src_count| dst_count.* += src_count;
+    for (src.error_buckets[0..src.error_buckets_len]) |bucket| {
+        addErrorCount(dst, bucket.name, bucket.count);
+    }
+    dst.error_other_count += src.error_other_count;
+}
+
+fn addErrorCount(stats: *Stats, name: []const u8, count: u64) void {
+    if (count == 0 or name.len == 0) return;
+    for (stats.error_buckets[0..stats.error_buckets_len]) |*bucket| {
+        if (std.mem.eql(u8, bucket.name, name)) {
+            bucket.count += count;
+            return;
+        }
+    }
+    if (stats.error_buckets_len < max_error_buckets) {
+        stats.error_buckets[stats.error_buckets_len] = .{ .name = name, .count = count };
+        stats.error_buckets_len += 1;
+    } else {
+        stats.error_other_count += count;
+    }
 }
 
 pub fn isValidationError(err: anyerror) bool {
@@ -89,6 +119,7 @@ pub fn isValidationError(err: anyerror) bool {
 
 pub fn recordFailure(stats: *Stats, err: anyerror) void {
     stats.failed += 1;
+    addErrorCount(stats, @errorName(err), 1);
     if (err == error.Timeout) {
         stats.timeout_failed += 1;
     } else if (err == error.TransactionIdMismatch) {
@@ -222,12 +253,12 @@ pub fn writeHumanWithStatus(w: *std.Io.Writer, opts: *const Options, stats: *con
         try s.write(w, .label, "Target:      ");
         try writeHostPort(w, srv.host, srv.port);
         try w.writeByte(' ');
-        try s.write(w, .info, protocolName(opts.protocol));
+        try s.write(w, .info, protocolSummary(opts));
         try w.writeByte('\n');
     } else {
         try s.write(w, .label, "Target:      ");
         try w.writeAll("system resolver ");
-        try s.write(w, .info, protocolName(opts.protocol));
+        try s.write(w, .info, protocolSummary(opts));
         try w.writeByte('\n');
     }
     try s.write(w, .label, "Query:       ");
@@ -297,6 +328,21 @@ pub fn writeHumanWithStatus(w: *std.Io.Writer, opts: *const Options, stats: *con
     try writeCountRow(w, s, "  retry_success ", stats.retry_success, if (stats.retry_success != 0) .plain else .muted);
     try w.writeByte('\n');
 
+    if (opts.verbose and stats.failed != 0) {
+        try s.headingLine(w, "Error Breakdown");
+        for (stats.error_buckets[0..stats.error_buckets_len]) |bucket| {
+            try w.writeAll("  ");
+            try s.printPadded(w, .label, bucket.name, 22);
+            try s.print(w, .err, " {d}\n", .{bucket.count});
+        }
+        if (stats.error_other_count != 0) {
+            try w.writeAll("  ");
+            try s.printPadded(w, .label, "other", 22);
+            try s.print(w, .err, " {d}\n", .{stats.error_other_count});
+        }
+        try w.writeByte('\n');
+    }
+
     try s.headingLine(w, "Responses");
     try writeCountRow(w, s, "  NOERROR       ", stats.rcode_counts[0], if (stats.rcode_counts[0] != 0) .ok else .muted);
     try writeCountRow(w, s, "  FORMERR       ", stats.rcode_counts[1], if (stats.rcode_counts[1] != 0) .err else .muted);
@@ -337,10 +383,17 @@ fn writeBenchConfig(w: *std.Io.Writer, s: Style, opts: *const Options) !void {
         try writeDurationMs(w, ms);
         try w.writeByte('\n');
     }
-    if (opts.bench_connections != null) {
+    if (opts.bench_connections != null or opts.verbose) {
         const effective_connections = pool_policy.connectionCount(opts, bench_schedule.activeServerCount(opts));
         try s.write(w, .label, "Connections: ");
         try w.print("{d}\n", .{effective_connections});
+    }
+    if (opts.verbose) {
+        try s.write(w, .label, "Timeout:     ");
+        try writeDurationMs(w, opts.timeout_ms);
+        try w.writeByte('\n');
+        try s.write(w, .label, "Retries:     ");
+        try w.print("{d}\n", .{opts.retries});
     }
     if (opts.bench_rate) |rate| {
         try s.write(w, .label, "Rate:        ");
@@ -488,12 +541,36 @@ fn httpVersionName(version: HttpVersion) []const u8 {
     };
 }
 
-fn protocolName(protocol: Protocol) []const u8 {
-    return switch (protocol) {
+pub fn writeJsonDiagnostics(w: *std.Io.Writer, opts: *const Options, stats: *const Stats, active_server_count: usize) !void {
+    const effective_connections = pool_policy.connectionCount(opts, active_server_count);
+    try w.print(
+        ",\"diagnostics\":{{\"concurrency\":{d},\"connections\":{d},\"timeout_ms\":{d},\"retries\":{d},\"errors\":{{",
+        .{ opts.bench_concurrency, effective_connections, opts.timeout_ms, opts.retries },
+    );
+    var first = true;
+    for (stats.error_buckets[0..stats.error_buckets_len]) |bucket| {
+        if (!first) try w.writeByte(',');
+        first = false;
+        try writeJsonString(w, bucket.name);
+        try w.print(":{d}", .{bucket.count});
+    }
+    if (stats.error_other_count != 0) {
+        if (!first) try w.writeByte(',');
+        try w.print("\"other\":{d}", .{stats.error_other_count});
+    }
+    try w.writeAll("}}");
+}
+
+fn protocolSummary(opts: *const Options) []const u8 {
+    return switch (opts.protocol) {
         .udp => "UDP",
         .tcp => "TCP",
         .dot => "DoT",
-        .doh => "DoH",
+        .doh => switch (opts.http_version) {
+            .http1 => "DoH/1.1",
+            .http2 => "DoH/2",
+            .http3 => "DoH/3",
+        },
         .doq => "DoQ",
     };
 }

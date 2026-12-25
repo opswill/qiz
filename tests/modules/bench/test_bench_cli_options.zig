@@ -185,6 +185,18 @@ test "bench --fail accepts case-insensitive and comma-separated condition names"
     try std.testing.expectError(error.UnknownFailCondition, qiz.cli.parse(std.testing.allocator, &.{ "bench", "example.com", "--fail=" }));
     try std.testing.expectError(error.UnknownFailCondition, qiz.cli.parse(std.testing.allocator, &.{ "bench", "example.com", "--fail=timeout," }));
     try std.testing.expectError(error.UnknownFailCondition, qiz.cli.parse(std.testing.allocator, &.{ "bench", "example.com", "--fail=,network" }));
+
+    inline for (.{ "all", "ANY" }) |shortcut| {
+        var all_opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "@1.1.1.1", "example.com", "--fail", shortcut });
+        defer all_opts.deinit(std.testing.allocator);
+        try qiz.validate.options(&all_opts);
+        try std.testing.expect(all_opts.fail_timeout);
+        try std.testing.expect(all_opts.fail_network);
+        try std.testing.expect(all_opts.fail_rcode);
+        try std.testing.expect(all_opts.fail_negative);
+        try std.testing.expect(all_opts.fail_idmismatch);
+        try std.testing.expect(all_opts.fail_validation);
+    }
 }
 
 test "bench validates zero warmup, zero random-label, empty jsonl, reverse+random-label, bind port, and seed combinations" {
