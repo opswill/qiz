@@ -16,9 +16,9 @@ test "diff cli validates server count, compare sections, and heterogeneous proto
         try std.testing.expectError(error.MissingServer, qiz.validate.options(&one));
     }
 
-    // Mixed protocols via URI schemes are allowed.
+    // All-scheme heterogeneous protocols are allowed (each server self-describes via URI).
     {
-        var mixed = try qiz.cli.parse(a, &.{ "diff", "@1.1.1.1", "@https://dns.google/dns-query", "example.com", "--http2", "--compare=answer,flags", "--ttl-tolerance=5" });
+        var mixed = try qiz.cli.parse(a, &.{ "diff", "@udp://1.1.1.1", "@https://dns.google/dns-query#http2", "example.com", "--compare=answer,flags", "--ttl-tolerance=5" });
         defer mixed.deinit(a);
         try qiz.validate.options(&mixed);
         try std.testing.expectEqual(qiz.options.Command.diff, mixed.command);
@@ -30,18 +30,28 @@ test "diff cli validates server count, compare sections, and heterogeneous proto
         try std.testing.expectEqual(@as(u32, 5), mixed.diff_ttl_tolerance.?);
     }
 
-    // Explicit -P conflicting with a server scheme is rejected.
+    // Half-mixed plain + scheme servers are rejected with OptionConflict.
     {
-        var conflict = try qiz.cli.parse(a, &.{ "diff", "@1.1.1.1", "@https://dns.google/dns-query", "--tcp", "example.com" });
-        defer conflict.deinit(a);
-        try std.testing.expectError(error.ProtocolConflict, qiz.validate.options(&conflict));
+        var half_mixed = try qiz.cli.parse(a, &.{ "diff", "@1.1.1.1", "@https://dns.google/dns-query", "example.com" });
+        defer half_mixed.deinit(a);
+        try std.testing.expectError(error.OptionConflict, qiz.validate.options(&half_mixed));
     }
 
-    // DoH options without any DoH server are rejected.
+    // URI scheme mode rejects global transport/protocol flags.
     {
-        var no_doh = try qiz.cli.parse(a, &.{ "diff", "@1.1.1.1", "@8.8.8.8", "--http2", "example.com" });
-        defer no_doh.deinit(a);
-        try std.testing.expectError(error.ProtocolConflict, qiz.validate.options(&no_doh));
+        var conflict = try qiz.cli.parse(a, &.{ "diff", "@udp://1.1.1.1", "@https://dns.google/dns-query", "--tcp", "example.com" });
+        defer conflict.deinit(a);
+        try std.testing.expectError(error.OptionConflict, qiz.validate.options(&conflict));
+    }
+
+    // Plain mode with DoH options implies DoH across all servers and sets default port 443.
+    {
+        var plain_doh = try qiz.cli.parse(a, &.{ "diff", "@1.1.1.1", "@8.8.8.8", "--http2", "example.com" });
+        defer plain_doh.deinit(a);
+        try qiz.validate.options(&plain_doh);
+        try std.testing.expectEqual(qiz.options.Protocol.doh, plain_doh.protocol);
+        try std.testing.expectEqual(@as(u16, 443), plain_doh.servers.items[0].port);
+        try std.testing.expectEqual(@as(u16, 443), plain_doh.servers.items[1].port);
     }
 
     // Forbidden options on diff and diff options on other commands are rejected.
@@ -210,59 +220,56 @@ test "diff cli handles compare ttl normalization, conflicts, address family, por
         try std.testing.expectError(error.AddressFamilyConflict, qiz.validate.options(&mixed_bind));
     }
 
-    // -p and --doh-path preserve explicit URI scheme/port/path in diff regardless of argument order.
+    // Plain mode rejects -p when any server specifies an explicit :port regardless of order.
     {
         var port_after = try qiz.cli.parse(a, &.{ "diff", "@1.1.1.1:5301", "@8.8.8.8", "-p", "5353", "example.com" });
         defer port_after.deinit(a);
-        try qiz.validate.options(&port_after);
-        try std.testing.expectEqual(@as(u16, 5301), port_after.servers.items[0].port);
-        try std.testing.expectEqual(@as(u16, 5353), port_after.servers.items[1].port);
+        try std.testing.expectError(error.OptionConflict, qiz.validate.options(&port_after));
     }
     {
         var port_before = try qiz.cli.parse(a, &.{ "diff", "-p", "5353", "@1.1.1.1:5301", "@8.8.8.8", "example.com" });
         defer port_before.deinit(a);
-        try qiz.validate.options(&port_before);
-        try std.testing.expectEqual(@as(u16, 5301), port_before.servers.items[0].port);
-        try std.testing.expectEqual(@as(u16, 5353), port_before.servers.items[1].port);
+        try std.testing.expectError(error.OptionConflict, qiz.validate.options(&port_before));
+    }
+    // Plain mode applies -p and --doh-path uniformly when servers omit explicit port/scheme.
+    {
+        var plain_port = try qiz.cli.parse(a, &.{ "diff", "@1.1.1.1", "@8.8.8.8", "-p", "5353", "example.com" });
+        defer plain_port.deinit(a);
+        try qiz.validate.options(&plain_port);
+        try std.testing.expectEqual(@as(u16, 5353), plain_port.servers.items[0].port);
+        try std.testing.expectEqual(@as(u16, 5353), plain_port.servers.items[1].port);
     }
     {
-        var hetero_port_after = try qiz.cli.parse(a, &.{ "diff", "@1.1.1.1", "@https://dns.google/dns-query", "@tls://1.1.1.1", "-p", "5353", "example.com" });
-        defer hetero_port_after.deinit(a);
-        try qiz.validate.options(&hetero_port_after);
-        try std.testing.expectEqual(@as(u16, 5353), hetero_port_after.servers.items[0].port);
-        try std.testing.expectEqual(@as(u16, 443), hetero_port_after.servers.items[1].port);
-        try std.testing.expectEqual(@as(u16, 853), hetero_port_after.servers.items[2].port);
+        var plain_doh_path = try qiz.cli.parse(a, &.{ "diff", "@1.1.1.1", "@8.8.8.8", "--doh-path", "/v2", "example.com" });
+        defer plain_doh_path.deinit(a);
+        try qiz.validate.options(&plain_doh_path);
+        try std.testing.expectEqual(qiz.options.Protocol.doh, plain_doh_path.protocol);
+        try std.testing.expectEqualStrings("/v2", plain_doh_path.servers.items[0].doh_path);
+        try std.testing.expectEqualStrings("/v2", plain_doh_path.servers.items[1].doh_path);
+    }
+    // URI scheme mode rejects global -p, --doh-path, and --no-tcp-fallback with OptionConflict.
+    {
+        var scheme_port = try qiz.cli.parse(a, &.{ "diff", "@udp://1.1.1.1", "@https://dns.google/dns-query", "-p", "5353", "example.com" });
+        defer scheme_port.deinit(a);
+        try std.testing.expectError(error.OptionConflict, qiz.validate.options(&scheme_port));
     }
     {
-        var hetero_port_before = try qiz.cli.parse(a, &.{ "diff", "-p", "5353", "@1.1.1.1", "@https://dns.google/dns-query", "@tls://1.1.1.1", "example.com" });
-        defer hetero_port_before.deinit(a);
-        try qiz.validate.options(&hetero_port_before);
-        try std.testing.expectEqual(@as(u16, 5353), hetero_port_before.servers.items[0].port);
-        try std.testing.expectEqual(@as(u16, 443), hetero_port_before.servers.items[1].port);
-        try std.testing.expectEqual(@as(u16, 853), hetero_port_before.servers.items[2].port);
+        var scheme_path = try qiz.cli.parse(a, &.{ "diff", "@https://dns.google/custom", "@https://1.1.1.1", "--doh-path", "/v2", "example.com" });
+        defer scheme_path.deinit(a);
+        try std.testing.expectError(error.OptionConflict, qiz.validate.options(&scheme_path));
     }
     {
-        var path_after = try qiz.cli.parse(a, &.{ "diff", "@https://dns.google/custom", "@https://1.1.1.1", "--doh-path", "/v2", "example.com" });
-        defer path_after.deinit(a);
-        try qiz.validate.options(&path_after);
-        try std.testing.expectEqualStrings("/custom", path_after.servers.items[0].doh_path);
-        try std.testing.expectEqualStrings("/v2", path_after.servers.items[1].doh_path);
+        var scheme_fb = try qiz.cli.parse(a, &.{ "diff", "@tcp://1.1.1.1", "@tcp://8.8.8.8", "--no-tcp-fallback", "example.com" });
+        defer scheme_fb.deinit(a);
+        try std.testing.expectError(error.OptionConflict, qiz.validate.options(&scheme_fb));
     }
+    // Plain mode rejects --no-tcp-fallback when protocol is non-UDP.
     {
-        var path_before = try qiz.cli.parse(a, &.{ "diff", "--doh-path", "/v2", "@https://dns.google/custom", "@https://1.1.1.1", "example.com" });
-        defer path_before.deinit(a);
-        try qiz.validate.options(&path_before);
-        try std.testing.expectEqualStrings("/custom", path_before.servers.items[0].doh_path);
-        try std.testing.expectEqualStrings("/v2", path_before.servers.items[1].doh_path);
-    }
-
-    // ProtocolConflict diagnostics for scheme-only non-UDP servers do not claim "not 'udp'".
-    {
-        var tcp_fb = try qiz.cli.parse(a, &.{ "diff", "@tcp://1.1.1.1", "@tcp://8.8.8.8", "--no-tcp-fallback", "example.com" });
+        var tcp_fb = try qiz.cli.parse(a, &.{ "diff", "@1.1.1.1", "@8.8.8.8", "--tcp", "--no-tcp-fallback", "example.com" });
         defer tcp_fb.deinit(a);
         var diag: qiz.validate.Diagnostic = .{};
         try std.testing.expectError(error.ProtocolConflict, qiz.validate.optionsWithDiagnostic(&tcp_fb, &diag));
-        try std.testing.expect(std.mem.find(u8, diag.message(), "not 'udp'") == null);
+        try std.testing.expect(std.mem.find(u8, diag.message(), "only valid for UDP (not 'tcp')") != null);
     }
 }
 
@@ -407,10 +414,6 @@ test "server URI #fragment parses per-server TLS/DoH overrides, decodes RFC 3986
             "diff",
             "@https://1.1.1.1/dns-query#http2&doh-method=get&tls-server-name=cloudflare-dns.com&tls-ca-file=/etc/pki/a,b+c/ca%20file%261%25.pem&doh-header=Authorization: Bearer abc+def==&doh-header=X-List: a,b%26c",
             "@tls://8.8.8.8#tls-server-name=dns.google&insecure",
-            "--doh-header",
-            "X-Shared: global",
-            "--doh-header",
-            "Authorization: Bearer global-tok",
             "example.com",
         });
         defer opts.deinit(a);
@@ -432,13 +435,23 @@ test "server URI #fragment parses per-server TLS/DoH overrides, decodes RFC 3986
         try std.testing.expectEqualStrings("tls://8.8.8.8", s1.original);
         try std.testing.expectEqualStrings("dns.google", s1.tls_server_name.?);
         try std.testing.expect(s1.insecure.?);
+    }
 
-        // EffectiveServerOptions merges global headers and lets per-server headers override by case-insensitive name.
-        var eff0 = try qiz.options.EffectiveServerOptions.init(a, &opts, s0);
+    // Single-server query merges distinct global --doh-header and #doh-header, and rejects same-name header conflict.
+    {
+        var opts = try qiz.cli.parse(a, &.{
+            "@https://1.1.1.1/dns-query#http2&doh-header=Authorization: Bearer abc+def==&doh-header=X-List: a,b%26c",
+            "--doh-header",
+            "X-Shared: global",
+            "example.com",
+        });
+        defer opts.deinit(a);
+        try qiz.validate.options(&opts);
+
+        var eff0 = try qiz.options.EffectiveServerOptions.init(a, &opts, opts.servers.items[0]);
         defer eff0.deinit(a);
         try std.testing.expectEqual(qiz.options.HttpVersion.http2, eff0.opts.http_version);
         try std.testing.expect(eff0.opts.http_version_set);
-        try std.testing.expectEqual(qiz.options.DohMethod.get, eff0.opts.doh_method);
         try std.testing.expectEqual(@as(usize, 3), eff0.opts.doh_headers.items.len);
         try std.testing.expectEqualStrings("X-Shared", eff0.opts.doh_headers.items[0].name);
         try std.testing.expectEqualStrings("global", eff0.opts.doh_headers.items[0].value);

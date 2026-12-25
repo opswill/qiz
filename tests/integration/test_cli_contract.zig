@@ -270,7 +270,7 @@ test "qiz --color controls ANSI output for help, query, short, json, and errors"
     const bench_help_color = try runQiz(&.{ "bench", "--color=always", "-h" });
     defer freeResult(bench_help_color);
     try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, bench_help_color.term);
-    try std.testing.expect(std.mem.find(u8, bench_help_color.stdout, "\x1b[36m-P, --protocol <udp|tcp|dot|doh|doq>, --udp/--tcp/--dot/--doh/--doq, --tcp-fallback\x1b[0m") != null);
+    try std.testing.expect(std.mem.find(u8, bench_help_color.stdout, "\x1b[36m-P, --protocol <udp|tcp|dot|doh|doq>, --udp/--tcp/--dot/--doh/--doq, --no-tcp-fallback\x1b[0m") != null);
     try std.testing.expect(std.mem.find(u8, bench_help_color.stdout, "\x1b[36m--ecs, --cookie, --nsid, --padding\x1b[0m") != null);
     try std.testing.expect(std.mem.find(u8, bench_help_color.stdout, "Select DNS transport") == null);
 
@@ -278,8 +278,8 @@ test "qiz --color controls ANSI output for help, query, short, json, and errors"
     const diff_help_color = try runQiz(&.{ "diff", "--color=always", "-h" });
     defer freeResult(diff_help_color);
     try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, diff_help_color.term);
-    try std.testing.expect(std.mem.find(u8, diff_help_color.stdout, "\x1b[2m  Note: DoH options") != null);
-    try std.testing.expect(std.mem.find(u8, diff_help_color.stdout, "\x1b[2m  URI fragments: #<opt>") != null);
+    try std.testing.expect(std.mem.find(u8, diff_help_color.stdout, "\x1b[2m  Note: Either all servers omit URI schemes") != null);
+    try std.testing.expect(std.mem.find(u8, diff_help_color.stdout, "\x1b[2m  URI fragments accept #<opt>") != null);
 
     const help_never = try runQiz(&.{ "--color=never", "--help" });
     defer freeResult(help_never);
@@ -409,9 +409,13 @@ test "cli contract: qiz diff and qiz check help and argument validation" {
 
     const err_cases = [_]struct { args: []const []const u8, needle: []const u8 }{
         .{ .args = &.{ "diff", "@192.0.2.1", "example.com" }, .needle = "MissingServer" },
-        .{ .args = &.{ "diff", "@192.0.2.1", "@https://192.0.2.2/dns-query", "--tcp", "example.com" }, .needle = "ProtocolConflict" },
+        .{ .args = &.{ "diff", "@192.0.2.1", "@https://192.0.2.2/dns-query", "--tcp", "example.com" }, .needle = "OptionConflict" },
+        .{ .args = &.{ "diff", "@udp://192.0.2.1", "@https://192.0.2.2/dns-query", "--tcp", "example.com" }, .needle = "OptionConflict" },
         .{ .args = &.{ "check", "@192.0.2.1", "example.com" }, .needle = "UnsupportedFeature" },
         .{ .args = &.{ "check", "example.com", "--tcp" }, .needle = "ProtocolConflict" },
+        .{ .args = &.{ "-46", "example.com" }, .needle = "OptionConflict: conflicting options '-4' and '-6'" },
+        .{ .args = &.{ "-vv", "example.com" }, .needle = "DuplicateOption: duplicate option '-v'" },
+        .{ .args = &.{ "-T", "1s", "--timeout", "2s", "example.com" }, .needle = "DuplicateOption: duplicate option '--timeout' (already specified as '-T')" },
     };
     for (err_cases) |tc| {
         const res = try runQiz(tc.args);

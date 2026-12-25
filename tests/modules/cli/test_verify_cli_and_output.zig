@@ -52,9 +52,6 @@ test "verify command parses all 5 validation options and validates conflicts" {
     // Forbidden options on verify
     const forbidden_cases = [_]struct { args: []const []const u8, err: anyerror }{
         .{ .args = &.{ "verify", "example.com", "--short" }, .err = error.OutputConflict },
-        .{ .args = &.{ "verify", "example.com", "--short" }, .err = error.OutputConflict },
-        .{ .args = &.{ "verify", "example.com", "--no-short" }, .err = error.OutputConflict },
-        .{ .args = &.{ "verify", "example.com", "--no-dnssec" }, .err = error.UnsupportedFeature },
         .{ .args = &.{ "verify", "-V" }, .err = error.UnsupportedFeature },
         .{ .args = &.{ "verify", "--version" }, .err = error.UnsupportedFeature },
         .{ .args = &.{ "verify", "example.com", "--no-edns" }, .err = error.UnsupportedFeature },
@@ -127,7 +124,7 @@ test "verify help and updated subcommand help match design specification" {
         try std.testing.expect(std.mem.find(u8, text, "--verify-time <time>") != null);
         try std.testing.expect(std.mem.find(u8, text, "Format: ISO-8601, YYYYMMDDHHMMSS, Unix seconds, or [+-]<n>[s|m|h|d]") != null);
         try std.testing.expect(std.mem.find(u8, text, "--max-queries <n>") != null);
-        try std.testing.expect(std.mem.find(u8, text, "Not supported: --short/--no-short, -V/--version") != null);
+        try std.testing.expect(std.mem.find(u8, text, "Not supported: -s/--short, -V/--version") != null);
     }
 
     // Subcommands no longer advertise `-V, --version` in their help

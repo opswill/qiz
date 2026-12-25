@@ -57,14 +57,20 @@ test "CLI accepts --search and --ndots on query and rejects conflicts or other c
     try std.testing.expectError(error.InvalidNdots, qiz.cli.parse(std.testing.allocator, &.{ "redis", "--ndots", "16" }));
     try std.testing.expectError(error.InvalidNdots, qiz.cli.parse(std.testing.allocator, &.{ "redis", "--ndots", "abc" }));
 
-    // --ndots combined with --no-search fails regardless of order.
-    var conflict1 = try qiz.cli.parse(std.testing.allocator, &.{ "redis", "--ndots", "2", "--no-search" });
-    defer conflict1.deinit(std.testing.allocator);
-    try std.testing.expectError(error.SearchConflict, qiz.validate.options(&conflict1));
+    // --search and --ndots can coexist in either order; --no-search was removed.
+    var both1 = try qiz.cli.parse(std.testing.allocator, &.{ "redis", "--search", "--ndots", "2" });
+    defer both1.deinit(std.testing.allocator);
+    try std.testing.expect(both1.search);
+    try std.testing.expectEqual(@as(?u8, 2), both1.ndots);
+    try qiz.validate.options(&both1);
 
-    var conflict2 = try qiz.cli.parse(std.testing.allocator, &.{ "redis", "--no-search", "--ndots", "2" });
-    defer conflict2.deinit(std.testing.allocator);
-    try std.testing.expectError(error.SearchConflict, qiz.validate.options(&conflict2));
+    var both2 = try qiz.cli.parse(std.testing.allocator, &.{ "redis", "--ndots", "2", "--search" });
+    defer both2.deinit(std.testing.allocator);
+    try std.testing.expect(both2.search);
+    try std.testing.expectEqual(@as(?u8, 2), both2.ndots);
+    try qiz.validate.options(&both2);
+
+    try std.testing.expectError(error.UnknownOption, qiz.cli.parse(std.testing.allocator, &.{ "redis", "--no-search" }));
 
     // Subcommands reject --search and --ndots.
     const subcommand_cases = [_][]const []const u8{

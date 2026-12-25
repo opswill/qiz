@@ -136,9 +136,9 @@ test "network query: reverse PTR (-x) resolves IPv4 and IPv6 addresses" {
 
 test "network query: IDN Punycode conversion resolves Unicode domain" {
     const candidates = [_]Candidate{
-        .{ .label = "idn-google-doh2", .args = &.{ "@8.8.8.8", "münchen.de", "A", "--idn", "--doh", "--http2", "--tls-server-name", "dns.google", "--json" } },
-        .{ .label = "idn-cloudflare-doh2", .args = &.{ "@1.1.1.1", "münchen.de", "A", "--idn", "--doh", "--http2", "--tls-server-name", "cloudflare-dns.com", "--json" } },
-        .{ .label = "idn-alidns-udp", .args = &.{ "@223.5.5.5", "münchen.de", "A", "--idn", "--json" } },
+        .{ .label = "idn-google-doh2", .args = &.{ "@8.8.8.8", "münchen.de", "A", "--doh", "--http2", "--tls-server-name", "dns.google", "--json" } },
+        .{ .label = "idn-cloudflare-doh2", .args = &.{ "@1.1.1.1", "münchen.de", "A", "--doh", "--http2", "--tls-server-name", "cloudflare-dns.com", "--json" } },
+        .{ .label = "idn-alidns-udp", .args = &.{ "@223.5.5.5", "münchen.de", "A", "--json" } },
     };
     try canary.runCandidates("idn", &candidates, DnsJsonExpect{
         .query_type = "A",
@@ -275,10 +275,10 @@ test "network query: --padding, --bufsize, and raw --edns-option interoperate ov
 
 test "network query: UDP truncation triggers TCP fallback and --no-tcp-fallback preserves TC" {
     const fallback_candidates = [_]Candidate{
-        .{ .label = "fallback-1111", .args = &.{ "@1.1.1.1", ".", "NS", "--dnssec", "--bufsize=512", "--tcp-fallback", "--json" } },
-        .{ .label = "fallback-8888", .args = &.{ "@8.8.8.8", ".", "NS", "--dnssec", "--bufsize=512", "--tcp-fallback", "--json" } },
-        .{ .label = "fallback-2235", .args = &.{ "@223.5.5.5", ".", "NS", "--dnssec", "--bufsize=512", "--tcp-fallback", "--json" } },
-        .{ .label = "fallback-9999", .args = &.{ "@9.9.9.9", ".", "NS", "--dnssec", "--bufsize=512", "--tcp-fallback", "--json" } },
+        .{ .label = "fallback-1111", .args = &.{ "@1.1.1.1", ".", "NS", "--dnssec", "--bufsize=512", "--json" } },
+        .{ .label = "fallback-8888", .args = &.{ "@8.8.8.8", ".", "NS", "--dnssec", "--bufsize=512", "--json" } },
+        .{ .label = "fallback-2235", .args = &.{ "@223.5.5.5", ".", "NS", "--dnssec", "--bufsize=512", "--json" } },
+        .{ .label = "fallback-9999", .args = &.{ "@9.9.9.9", ".", "NS", "--dnssec", "--bufsize=512", "--json" } },
     };
     try canary.runCandidates("udp-tcp-fallback", &fallback_candidates, DnsJsonExpect{
         .protocol = "tcp",

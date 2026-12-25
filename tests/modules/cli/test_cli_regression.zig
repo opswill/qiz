@@ -9,10 +9,10 @@ test "whois with -r and positional cleans up owned name without invalid free" {
     try std.testing.expectError(error.UnsupportedFeature, qiz.validate.options(&opts));
 }
 
-test "repeated -r replaces previous reverse name without leaking" {
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "-r", "1.1.1.1", "-r", "8.8.8.8" });
-    defer opts.deinit(std.testing.allocator);
-    try std.testing.expectEqualStrings("8.8.8.8.in-addr.arpa.", opts.name.?);
+test "repeated -r returns DuplicateOption without leaking owned name" {
+    var diag: qiz.cli.Diagnostic = .{};
+    try std.testing.expectError(error.DuplicateOption, qiz.cli.parseWithDiagnostic(std.testing.allocator, &.{ "-r", "1.1.1.1", "-r", "8.8.8.8" }, &diag));
+    try std.testing.expectEqualStrings("duplicate option '-r'", diag.message());
 }
 
 test "cookie without equals does not consume the following argument" {
@@ -150,13 +150,8 @@ test "trace --follow-cname is only allowed on trace command" {
     }
 }
 
-test "json followed by --short and --no-short preserves json output" {
-    var opts = try qiz.cli.parse(std.testing.allocator, &.{ "--json", "--short", "--no-short", "example.com" });
-    defer opts.deinit(std.testing.allocator);
-    try std.testing.expectEqual(qiz.options.OutputMode.json, opts.output);
-    try std.testing.expect(opts.json_requested);
-    try std.testing.expect(!opts.short_requested);
-    try qiz.validate.options(&opts);
+test "removed --no-short option is rejected as UnknownOption" {
+    try std.testing.expectError(error.UnknownOption, qiz.cli.parse(std.testing.allocator, &.{ "--json", "--no-short", "example.com" }));
 }
 
 test "no-idn rejects non-ASCII server hosts and tls-server-name" {
