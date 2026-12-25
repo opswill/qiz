@@ -221,6 +221,9 @@ fn validateQuery(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.max_queries_set) return fail(diag, error.UnsupportedFeature, "--max-queries is only supported by 'qiz check', 'qiz trace', and 'qiz verify'", .{});
     if (opts.verify_options_set) return fail(diag, error.UnsupportedFeature, "DNSSEC verification options are only supported by 'qiz verify'", .{});
     if (opts.bench_options_set) return fail(diag, error.UnsupportedFeature, "benchmark options are only supported by 'qiz bench'", .{});
+    if (opts.query_file != null and opts.reverse) {
+        return fail(diag, error.QueryFileConflict, "--file cannot be combined with -r/--reverse", .{});
+    }
     if (opts.query_file != null and (opts.name != null or opts.qclass_explicit)) {
         return fail(diag, error.QueryFileConflict, "--file cannot be combined with a positional name or --class", .{});
     }
@@ -393,14 +396,17 @@ fn validateBench(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.bench_jsonl) |path| {
         if (path.len == 0) return fail(diag, error.InvalidJsonlPath, "--jsonl path cannot be empty", .{});
     }
+    if (opts.query_file != null and opts.reverse) {
+        return fail(diag, error.BenchFileConflict, "bench --file cannot be combined with -r/--reverse", .{});
+    }
     if (opts.query_file != null and (opts.name != null or opts.qclass_explicit)) {
         return fail(diag, error.BenchFileConflict, "bench --file cannot be combined with a positional name or --class", .{});
     }
     if (opts.query_file == null and (opts.bench_file_mode_set or opts.bench_shuffle)) {
         return fail(diag, error.UnsupportedFeature, "--file-mode and --shuffle require --file", .{});
     }
-    if (opts.query_file == null and opts.bench_random_label_len == 0 and opts.bench_seed != null) {
-        return fail(diag, error.UnsupportedFeature, "--seed requires --file or --random-label", .{});
+    if (opts.bench_seed != null and opts.bench_file_mode != .random and !opts.bench_shuffle and opts.bench_random_label_len == 0) {
+        return fail(diag, error.UnsupportedFeature, "--seed requires --file-mode random, --shuffle, or --random-label", .{});
     }
 }
 

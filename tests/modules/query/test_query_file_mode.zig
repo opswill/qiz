@@ -54,6 +54,18 @@ test "plain query file mode validates without positional name" {
     var class_conflict = try qiz.cli.parse(std.testing.allocator, &.{ "--file", "queries.txt", "--class", "CLASS3" });
     defer class_conflict.deinit(std.testing.allocator);
     try std.testing.expectError(error.QueryFileConflict, qiz.validate.options(&class_conflict));
+
+    var reverse_conflict = try qiz.cli.parse(std.testing.allocator, &.{ "-r", "1.1.1.1", "--file", "queries.txt" });
+    defer reverse_conflict.deinit(std.testing.allocator);
+    var query_diag: qiz.validate.Diagnostic = .{};
+    try std.testing.expectError(error.QueryFileConflict, qiz.validate.optionsWithDiagnostic(&reverse_conflict, &query_diag));
+    try std.testing.expectEqualStrings("--file cannot be combined with -r/--reverse", query_diag.message());
+
+    var bench_reverse_conflict = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "-r", "1.1.1.1", "--file", "queries.txt" });
+    defer bench_reverse_conflict.deinit(std.testing.allocator);
+    var bench_diag: qiz.validate.Diagnostic = .{};
+    try std.testing.expectError(error.BenchFileConflict, qiz.validate.optionsWithDiagnostic(&bench_reverse_conflict, &bench_diag));
+    try std.testing.expectEqualStrings("bench --file cannot be combined with -r/--reverse", bench_diag.message());
 }
 
 test "plain query file runs each query" {
