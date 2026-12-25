@@ -46,6 +46,12 @@ pub fn runWithEnv(
     stdout: *std.Io.Writer,
     stderr: *std.Io.Writer,
 ) !u8 {
+    if (args.len == 0) {
+        const stdout_color = compat_terminal.resolveColor(io, env, .auto, .stdout);
+        try help.printStyled(stdout, .query, stdout_color);
+        return 0;
+    }
+
     var diag: cli.Diagnostic = .{};
     var opts = cli.parseWithDiagnostic(allocator, args, &diag) catch |err| {
         const help_command = inferHelpCommand(args);

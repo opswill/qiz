@@ -103,11 +103,15 @@ pub fn setQueryType(allocator: std.mem.Allocator, opts: *Options, text: []const 
         const qtype = try parseType(part);
         switch (opts.command) {
             .bench => {
-                try opts.bench_types.append(allocator, qtype);
+                if (!(opts.reverse and std.mem.findScalar(u16, opts.bench_types.items, qtype) != null)) {
+                    try opts.bench_types.append(allocator, qtype);
+                }
                 if (!opts.qtype_explicit) opts.qtype = qtype;
             },
             .query => {
-                try opts.query_types.append(allocator, qtype);
+                if (std.mem.findScalar(u16, opts.query_types.items, qtype) == null) {
+                    try opts.query_types.append(allocator, qtype);
+                }
                 if (!opts.qtype_explicit) opts.qtype = qtype;
             },
             else => {
@@ -186,6 +190,13 @@ pub fn addFailCondition(opts: *Options, text: []const u8) !void {
         } else if (std.ascii.eqlIgnoreCase(part, "idmismatch")) {
             opts.fail_idmismatch = true;
         } else if (std.ascii.eqlIgnoreCase(part, "validation")) {
+            opts.fail_validation = true;
+        } else if (std.ascii.eqlIgnoreCase(part, "all") or std.ascii.eqlIgnoreCase(part, "any")) {
+            opts.fail_timeout = true;
+            opts.fail_network = true;
+            opts.fail_rcode = true;
+            opts.fail_negative = true;
+            opts.fail_idmismatch = true;
             opts.fail_validation = true;
         } else {
             return error.UnknownFailCondition;

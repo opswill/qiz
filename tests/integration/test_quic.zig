@@ -42,7 +42,7 @@ fn runQuic(fixture: *tls.Fixture, server_mode: quic_fixture.Mode, s: QuicScenari
     defer args.deinit(a);
     try args.append(a, binary);
     if (s.bench) try args.append(a, "bench");
-    try args.appendSlice(a, &.{ endpoint, "example.com", "--tls-ca-file", fixture.cert_path, "--retries=0", "--timeout=3000" });
+    try args.appendSlice(a, &.{ endpoint, "example.com", "--tls-ca-file", fixture.cert_path, "--retries=0", "--timeout=3000ms" });
     if (s.client_mode == .h3) try args.append(a, "--http3");
     if (s.get_method) try args.appendSlice(a, &.{ "--doh-method", "get" });
     for (s.doh_headers) |hdr| try args.appendSlice(a, &.{ "--doh-header", hdr });

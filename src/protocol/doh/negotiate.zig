@@ -20,6 +20,29 @@ pub const NegotiatedResponse = struct {
     diagnostics: diag_types.QueryDiagnostics,
 };
 
+/// Performs a lightweight TLS handshake advertising `h2,http/1.1` ALPN to detect
+/// whether the DoH server negotiates HTTP/2 or HTTP/1.1.
+pub fn probeAlpn(allocator: std.mem.Allocator, opts: *const Options, server: Server) !HttpVersion {
+    const deadline = net.Deadline.init(opts.timeout_ms);
+    const fd = try tcp.connectQuerySocketDeadline(
+        server.host,
+        server.port,
+        opts.address_family,
+        opts.bind_addr,
+        0,
+        opts.proxy,
+        deadline,
+    );
+    defer net.close(fd);
+
+    const ssl = try tls.connectDeadline(allocator, opts, server.host, fd, "\x02h2\x08http/1.1", deadline);
+    defer tls.close(ssl);
+
+    const alpn = tls.getSelectedAlpn(ssl);
+    const is_h2 = if (alpn) |proto| std.mem.eql(u8, proto, "h2") else false;
+    return if (is_h2) .http2 else .http1;
+}
+
 /// Performs a single TLS handshake advertising `h2,http/1.1` ALPN and executes
 /// the DoH query over the negotiated HTTP version.
 pub fn queryWithPeer(allocator: std.mem.Allocator, opts: *const Options, server: Server, packet: []const u8) !NegotiatedResponse {
@@ -30,7 +53,7 @@ pub fn queryWithPeer(allocator: std.mem.Allocator, opts: *const Options, server:
         server.port,
         opts.address_family,
         opts.bind_addr,
-        opts.bind_port,
+        0,
         opts.proxy,
         deadline,
     );

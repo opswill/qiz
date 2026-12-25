@@ -633,7 +633,7 @@ test "qiz verify end-to-end offline suite covers SECURE, NXDOMAIN, INSECURE, BOG
             "--json",
             "-v",
             "--retries=0",
-            "--timeout=2000",
+            "--timeout=2000ms",
         });
         defer freeResult(res);
         try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, res.term);
@@ -659,7 +659,7 @@ test "qiz verify end-to-end offline suite covers SECURE, NXDOMAIN, INSECURE, BOG
             "--trust-anchor",
             root_anchor_str,
             "--retries=0",
-            "--timeout=2000",
+            "--timeout=2000ms",
         });
         defer freeResult(ok);
         try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, ok.term);
@@ -677,7 +677,7 @@ test "qiz verify end-to-end offline suite covers SECURE, NXDOMAIN, INSECURE, BOG
             "--max-queries=1",
             "--json",
             "--retries=0",
-            "--timeout=2000",
+            "--timeout=2000ms",
         });
         defer freeResult(limited);
         try std.testing.expectEqual(std.process.Child.Term{ .exited = 1 }, limited.term);
@@ -697,7 +697,7 @@ test "qiz verify end-to-end offline suite covers SECURE, NXDOMAIN, INSECURE, BOG
             "--no-tcp-fallback",
             "--json",
             "--retries=0",
-            "--timeout=2000",
+            "--timeout=2000ms",
         });
         defer freeResult(no_fb);
         try std.testing.expectEqual(std.process.Child.Term{ .exited = 1 }, no_fb.term);
@@ -718,7 +718,7 @@ test "qiz verify end-to-end offline suite covers SECURE, NXDOMAIN, INSECURE, BOG
             "--trust-anchor",
             root_anchor_str,
             "--retries=0",
-            "--timeout=2000",
+            "--timeout=2000ms",
         });
         defer freeResult(res);
         try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, res.term);
@@ -738,7 +738,7 @@ test "qiz verify end-to-end offline suite covers SECURE, NXDOMAIN, INSECURE, BOG
             root_anchor_str,
             "--json",
             "--retries=0",
-            "--timeout=2000",
+            "--timeout=2000ms",
         });
         defer freeResult(res);
         try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, res.term);
@@ -759,7 +759,7 @@ test "qiz verify end-to-end offline suite covers SECURE, NXDOMAIN, INSECURE, BOG
             "--trust-anchor",
             root_anchor_str,
             "--retries=0",
-            "--timeout=2000",
+            "--timeout=2000ms",
         });
         defer freeResult(res);
         try std.testing.expectEqual(std.process.Child.Term{ .exited = 1 }, res.term);
@@ -779,7 +779,7 @@ test "qiz verify end-to-end offline suite covers SECURE, NXDOMAIN, INSECURE, BOG
             root_anchor_str,
             "--verify-time=2035-01-01T00:00:00Z",
             "--retries=0",
-            "--timeout=2000",
+            "--timeout=2000ms",
         });
         defer freeResult(res);
         try std.testing.expectEqual(std.process.Child.Term{ .exited = 1 }, res.term);
@@ -830,7 +830,7 @@ test "qiz verify end-to-end offline suite covers SECURE, NXDOMAIN, INSECURE, BOG
             full_path,
             "--verify-time=2024-06-01T00:00:00Z",
             "--retries=0",
-            "--timeout=2000",
+            "--timeout=2000ms",
         });
         defer freeResult(ok_xml);
         try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, ok_xml.term);
@@ -848,7 +848,7 @@ test "qiz verify end-to-end offline suite covers SECURE, NXDOMAIN, INSECURE, BOG
             "--verify-time=2026-06-01T00:00:00Z",
             "--json",
             "--retries=0",
-            "--timeout=2000",
+            "--timeout=2000ms",
         });
         defer freeResult(exp_xml);
         try std.testing.expectEqual(std.process.Child.Term{ .exited = 1 }, exp_xml.term);
@@ -901,7 +901,7 @@ test "qiz verify end-to-end offline suite covers SECURE, NXDOMAIN, INSECURE, BOG
                 "--json",
                 "-v",
                 "--retries=0",
-                "--timeout=2000",
+                "--timeout=2000ms",
             });
             defer freeResult(res);
             try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, res.term);
@@ -935,7 +935,7 @@ test "qiz verify end-to-end offline suite covers SECURE, NXDOMAIN, INSECURE, BOG
                 "--trust-anchor-file",
                 bind_path,
                 "--retries=0",
-                "--timeout=2000",
+                "--timeout=2000ms",
             });
             defer freeResult(res);
             try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, res.term);
@@ -956,7 +956,7 @@ test "qiz verify end-to-end offline suite covers SECURE, NXDOMAIN, INSECURE, BOG
                 "--trust-anchor-file",
                 bind_path,
                 "--retries=0",
-                "--timeout=2000",
+                "--timeout=2000ms",
             });
             defer freeResult(res);
             try std.testing.expectEqual(std.process.Child.Term{ .exited = 1 }, res.term);

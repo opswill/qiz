@@ -162,7 +162,7 @@ fn run(fixture: *tls.Fixture, s: Scenario) !void {
     defer args.deinit(a);
     try args.append(a, binary);
     if (s.bench) try args.append(a, "bench");
-    try args.appendSlice(a, &.{ endpoint, "example.com", "--tls-ca-file", fixture.cert_path, "--retries=0", "--timeout=3000" });
+    try args.appendSlice(a, &.{ endpoint, "example.com", "--tls-ca-file", fixture.cert_path, "--retries=0", "--timeout=3000ms" });
     if (s.framing == .dot) try args.appendSlice(a, &.{ "--padding=65491", "--bufsize=65535" }) else try args.append(a, "--http1");
     if (s.get_method) try args.appendSlice(a, &.{ "--doh-method", "get" });
     for (s.doh_headers) |hdr| try args.appendSlice(a, &.{ "--doh-header", hdr });
@@ -312,7 +312,7 @@ fn runH2(fixture: *tls.Fixture, opts: struct {
     var server: H2Server = .{
         .listener = try address.listen(io, .{}),
         .fixture = fixture,
-        .accepts = opts.connections,
+        .accepts = opts.connections + @as(usize, if (opts.bench and !opts.explicit_h2) 1 else 0),
         .expected_headers = opts.expected_headers,
     };
     defer server.listener.deinit(io);
@@ -330,7 +330,7 @@ fn runH2(fixture: *tls.Fixture, opts: struct {
     defer args.deinit(a);
     try args.append(a, binary);
     if (opts.bench) try args.append(a, "bench");
-    try args.appendSlice(a, &.{ endpoint, "example.com", "--tls-ca-file", fixture.cert_path, "--retries=0", "--timeout=3000" });
+    try args.appendSlice(a, &.{ endpoint, "example.com", "--tls-ca-file", fixture.cert_path, "--retries=0", "--timeout=3000ms" });
     if (opts.explicit_h2) try args.append(a, "--http2");
     if (opts.get_method) try args.appendSlice(a, &.{ "--doh-method", "get" });
     for (opts.doh_headers) |hdr| try args.appendSlice(a, &.{ "--doh-header", hdr });
@@ -413,6 +413,14 @@ test "DoH2 ALPN negotiation, POST/GET queries, and multiplexed sliding-window be
         .doh_headers = &.{"X-Custom-Get: beta"},
         .expected_headers = &.{.{ .name = "x-custom-get", .value = "beta" }},
     });
+    // Auto-negotiate HTTP/2 via ALPN for DoH bench when --http2 is omitted.
+    try runH2(&fixture, .{
+        .bench = true,
+        .explicit_h2 = false,
+        .count = 8,
+        .concurrency = 4,
+        .connections = 1,
+    });
     // Single-connection and multi-connection multiplexed DoH2 bench (POST and GET).
     try runH2(&fixture, .{
         .bench = true,
@@ -476,7 +484,7 @@ test "diff applies per-server URI #fragment TLS and DoH overrides across DoH1 an
         "example.com",
         "A",
         "--retries=0",
-        "--timeout=5000",
+        "--timeout=5000ms",
         "--json",
     };
     const result = try process.capture(a, io, .{

@@ -130,12 +130,12 @@ test "qiz executes UDP query and bench JSON against a local fake DNS server" {
     var task: ?net.Task = try std.Io.concurrent(io, State.serve, .{&state});
     defer net.stop(&task);
 
-    const short_res = try runQiz(&.{ server_arg, "example.test", "A", "--short", "--retries=0", "--timeout=2000" });
+    const short_res = try runQiz(&.{ server_arg, "example.test", "A", "--short", "--retries=0", "--timeout=2000ms" });
     defer freeResult(short_res);
     try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, short_res.term);
     try std.testing.expectEqualStrings("198.51.100.42\n", short_res.stdout);
 
-    const bench_res = try runQiz(&.{ "bench", server_arg, "example.test", "A", "--count=8", "--concurrency=4", "--timeout=2000", "--json" });
+    const bench_res = try runQiz(&.{ "bench", server_arg, "example.test", "A", "--count=8", "--concurrency=4", "--timeout=2000ms", "--json" });
     defer freeResult(bench_res);
     try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, bench_res.term);
     const parsed = try std.json.parseFromSlice(std.json.Value, a, bench_res.stdout, .{});
@@ -177,7 +177,7 @@ test "qiz trace --root executes against a local authoritative UDP server" {
     var task: ?net.Task = try std.Io.concurrent(io, State.serve, .{&state});
     defer net.stop(&task);
 
-    const trace_res = try runQiz(&.{ "trace", "internal.test", "A", "--root", root_arg, "--retries=0", "--timeout=2000" });
+    const trace_res = try runQiz(&.{ "trace", "internal.test", "A", "--root", root_arg, "--retries=0", "--timeout=2000ms" });
     defer freeResult(trace_res);
     try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, trace_res.term);
     const expected_bootstrap = try a.print("Bootstrap: custom root {s}\n", .{root_arg});
@@ -186,7 +186,7 @@ test "qiz trace --root executes against a local authoritative UDP server" {
     try std.testing.expect(std.mem.find(u8, trace_res.stdout, "authoritative answer (AA)") != null);
     try std.testing.expect(std.mem.find(u8, trace_res.stdout, "198.51.100.99") != null);
 
-    const trace_json_res = try runQiz(&.{ "trace", "internal.test", "A", "--root", root_arg, "--retries=0", "--timeout=2000", "--json" });
+    const trace_json_res = try runQiz(&.{ "trace", "internal.test", "A", "--root", root_arg, "--retries=0", "--timeout=2000ms", "--json" });
     defer freeResult(trace_json_res);
     try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, trace_json_res.term);
     const parsed = try std.json.parseFromSlice(std.json.Value, a, trace_json_res.stdout, .{});
@@ -235,7 +235,7 @@ test "qiz trace exits 1 when custom root returns SERVFAIL" {
     var task: ?net.Task = try std.Io.concurrent(io, State.serve, .{&state});
     defer net.stop(&task);
 
-    const trace_res = try runQiz(&.{ "trace", "internal.test", "A", "--root", root_arg, "--retries=0", "--timeout=2000" });
+    const trace_res = try runQiz(&.{ "trace", "internal.test", "A", "--root", root_arg, "--retries=0", "--timeout=2000ms" });
     defer freeResult(trace_res);
     try std.testing.expectEqual(std.process.Child.Term{ .exited = 1 }, trace_res.term);
     try std.testing.expect(std.mem.find(u8, trace_res.stdout, "Trace stopped: status SERVFAIL (1 queries)\n") != null);
@@ -259,7 +259,8 @@ test "qiz --color controls ANSI output for help, query, short, json, and errors"
     defer freeResult(help_always);
     try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, help_always.term);
     try std.testing.expect(std.mem.find(u8, help_always.stdout, "\x1b[1;36mUsage:\x1b[0m") != null);
-    try std.testing.expect(std.mem.find(u8, help_always.stdout, "\x1b[2m  --trust-anchor") != null);
+    try std.testing.expect(std.mem.find(u8, help_always.stdout, "\x1b[36mqiz @https://dns.google example.com\x1b[0m   Query A over DoH") != null);
+    try std.testing.expect(std.mem.find(u8, help_always.stdout, "\x1b[2m  and bench") != null);
 
     const help_json_always = try runQiz(&.{ "--json", "--color=always", "--help" });
     defer freeResult(help_json_always);
@@ -270,7 +271,8 @@ test "qiz --color controls ANSI output for help, query, short, json, and errors"
     const bench_help_color = try runQiz(&.{ "bench", "--color=always", "-h" });
     defer freeResult(bench_help_color);
     try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, bench_help_color.term);
-    try std.testing.expect(std.mem.find(u8, bench_help_color.stdout, "\x1b[36m-P, --protocol <udp|tcp|dot|doh|doq>, --udp/--tcp/--dot/--doh/--doq, --no-tcp-fallback\x1b[0m") != null);
+    try std.testing.expect(std.mem.find(u8, bench_help_color.stdout, "\x1b[36m-P/--protocol <udp|tcp|dot|doh|doq>, --udp/--tcp/--dot/--doh/--doq, --no-tcp-fallback\x1b[0m") != null);
+    try std.testing.expect(std.mem.find(u8, bench_help_color.stdout, "\x1b[33m130\x1b[0m  Interrupted") != null);
     try std.testing.expect(std.mem.find(u8, bench_help_color.stdout, "\x1b[36m--ecs, --cookie, --nsid, --padding\x1b[0m") != null);
     try std.testing.expect(std.mem.find(u8, bench_help_color.stdout, "Select DNS transport") == null);
 
@@ -322,21 +324,21 @@ test "qiz --color controls ANSI output for help, query, short, json, and errors"
     defer net.stop(&task);
 
     // Human query with --color=always includes ANSI.
-    const q_color = try runQiz(&.{ server_arg, "example.com", "A", "--color=always", "--timeout=2000", "--retries=0" });
+    const q_color = try runQiz(&.{ server_arg, "example.com", "A", "--color=always", "--timeout=2000ms", "--retries=0" });
     defer freeResult(q_color);
     try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, q_color.term);
     try std.testing.expect(std.mem.find(u8, q_color.stdout, "\x1b[32mNOERROR\x1b[0m") != null);
     try std.testing.expect(std.mem.find(u8, q_color.stdout, "198.51.100.77") != null);
 
     // --short never emits ANSI even with --color=always.
-    const q_short = try runQiz(&.{ server_arg, "example.com", "A", "--short", "--color=always", "--timeout=2000", "--retries=0" });
+    const q_short = try runQiz(&.{ server_arg, "example.com", "A", "--short", "--color=always", "--timeout=2000ms", "--retries=0" });
     defer freeResult(q_short);
     try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, q_short.term);
     try std.testing.expect(std.mem.find(u8, q_short.stdout, "\x1b[") == null);
     try std.testing.expectEqualStrings("198.51.100.77\n", q_short.stdout);
 
     // --json never emits ANSI even with --color=always and remains valid JSON.
-    const q_json = try runQiz(&.{ server_arg, "example.com", "A", "--json", "--color=always", "--timeout=2000", "--retries=0" });
+    const q_json = try runQiz(&.{ server_arg, "example.com", "A", "--json", "--color=always", "--timeout=2000ms", "--retries=0" });
     defer freeResult(q_json);
     try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, q_json.term);
     try std.testing.expect(std.mem.find(u8, q_json.stdout, "\x1b[") == null);
@@ -345,7 +347,7 @@ test "qiz --color controls ANSI output for help, query, short, json, and errors"
     try std.testing.expect(parsed.value == .object);
 
     // Multi-type query returns responses array in JSON.
-    const q_multi = try runQiz(&.{ server_arg, "example.com", "-t", "A,AAAA", "--json", "--timeout=2000", "--retries=0" });
+    const q_multi = try runQiz(&.{ server_arg, "example.com", "-t", "A,AAAA", "--json", "--timeout=2000ms", "--retries=0" });
     defer freeResult(q_multi);
     try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, q_multi.term);
     const multi_parsed = try std.json.parseFromSlice(std.json.Value, a, q_multi.stdout, .{});
@@ -356,7 +358,7 @@ test "qiz --color controls ANSI output for help, query, short, json, and errors"
     try std.testing.expectEqualStrings("AAAA", responses[1].object.get("query").?.object.get("type").?.string);
 
     // --file - reads queries from stdin.
-    const argv = [_][]const u8{ paths.binary, server_arg, "--file", "-", "--short", "--timeout=2000", "--retries=0" };
+    const argv = [_][]const u8{ paths.binary, server_arg, "--file", "-", "--short", "--timeout=2000ms", "--retries=0" };
     var child = try std.process.spawn(io, .{
         .argv = &argv,
         .stdin = .pipe,

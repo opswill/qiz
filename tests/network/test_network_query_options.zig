@@ -110,7 +110,7 @@ test "network query: resolves MX, CAA, HTTPS, DNSKEY, and generic TYPE65/CLASS1 
     }, canary.expectDnsJson);
 }
 
-test "network query: reverse PTR (-x) resolves IPv4 and IPv6 addresses" {
+test "network query: reverse PTR (-r) resolves IPv4 and IPv6 addresses" {
     const v4_candidates = [_]Candidate{
         .{ .label = "ptr-v4-google-doh2", .args = &.{ "@8.8.8.8", "-r", "8.8.8.8", "--doh", "--http2", "--tls-server-name", "dns.google", "--json" } },
         .{ .label = "ptr-v4-cloudflare-doh2", .args = &.{ "@1.1.1.1", "-r", "8.8.8.8", "--doh", "--http2", "--tls-server-name", "cloudflare-dns.com", "--json" } },

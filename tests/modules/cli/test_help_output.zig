@@ -14,14 +14,18 @@ test "default help describes query and navigates to commands" {
     try std.testing.expect(std.mem.find(u8, text, "qiz trace -h") != null);
     try std.testing.expect(std.mem.find(u8, text, "qiz whois -h") != null);
     try std.testing.expect(std.mem.find(u8, text, "qiz bench -h") != null);
+    try std.testing.expect(std.mem.find(u8, text, "Examples:") != null);
     try std.testing.expect(std.mem.find(u8, text, "Other commands:").? < std.mem.find(u8, text, "Target:").?);
     try std.testing.expect(std.mem.find(u8, text, "name that matches a command") != null);
-    try std.testing.expect(std.mem.find(u8, text, "--count, --duration, --concurrency") != null);
+    try std.testing.expect(std.mem.find(u8, text, "subcommand-specific options for diff, check, verify, trace, whois") != null);
     try std.testing.expect(std.mem.find(u8, text, "--tls-server-name") != null);
     try std.testing.expect(std.mem.find(u8, text, "@server, --server <server>            DNS server (single server; defaults to system resolver)") != null);
     try std.testing.expect(std.mem.find(u8, text, "<scheme>://host[:port][/path][#opts]") != null);
     try std.testing.expect(std.mem.find(u8, text, "e.g. @tls://1.1.1.1, @https://dns.google/dns-query#http2") != null);
-    try std.testing.expect(std.mem.find(u8, text, "@server URI schemes select transport automatically: udp/tcp://, tls:// (DoT), https:// (DoH), quic:// (DoQ).") != null);
+    try std.testing.expect(std.mem.find(u8, text, "@server URI schemes select transport automatically:") != null);
+    try std.testing.expect(std.mem.find(u8, text, "default: ALPN h2/http1.1") != null);
+    try std.testing.expect(std.mem.find(u8, text, "--proxy <socks5://[u:p@]host:port>") != null);
+    try std.testing.expect(std.mem.find(u8, text, "Exit codes:") != null);
     try std.testing.expect(std.mem.find(u8, text, "--no-proxy") == null);
     try std.testing.expect(std.mem.find(u8, text, "DoH only (implies --doh):") != null);
     try std.testing.expect(std.mem.find(u8, text, "--doh-header <name:value>             Custom HTTP header; repeatable") != null);
@@ -66,7 +70,7 @@ test "whois help is scoped to RDAP" {
 
     try std.testing.expect(std.mem.find(u8, text, "qiz whois <ip|cidr|asn|domain>") != null);
     try std.testing.expect(std.mem.find(u8, text, "--rdap-base <https-url>") != null);
-    try std.testing.expect(std.mem.find(u8, text, "Network timeout, default 3000") != null);
+    try std.testing.expect(std.mem.find(u8, text, "Network timeout per endpoint, default 3s") != null);
     try std.testing.expect(std.mem.find(u8, text, "--proxy") != null);
     try std.testing.expect(std.mem.find(u8, text, "--no-proxy") == null);
     try std.testing.expect(std.mem.find(u8, text, "--doh-method <post|get>") == null);
@@ -86,10 +90,17 @@ test "bench help lists workload and shared option groups" {
     try std.testing.expect(std.mem.find(u8, text, "-c, --count <n>") != null);
     try std.testing.expect(std.mem.find(u8, text, "-d, --duration <n><ms|s|m|h>") != null);
     try std.testing.expect(std.mem.find(u8, text, "Default auto-sized from concurrency") != null);
-    try std.testing.expect(std.mem.find(u8, text, "-P, --protocol <udp|tcp|dot|doh|doq>") != null);
+    try std.testing.expect(std.mem.find(u8, text, "-P/--protocol <udp|tcp|dot|doh|doq>") != null);
     try std.testing.expect(std.mem.find(u8, text, "Typed file lines conflict with --type") != null);
     try std.testing.expect(std.mem.find(u8, text, "@server accepts URI schemes (udp/tcp/tls/https/quic://)") != null);
-    try std.testing.expect(std.mem.find(u8, text, "DoH defaults to HTTP/1.1") != null);
+    try std.testing.expect(std.mem.find(u8, text, "DoH negotiates HTTP/2 or HTTP/1.1 via ALPN by default;") != null);
+    try std.testing.expect(std.mem.find(u8, text, "Warmup run before measurement") != null);
+    try std.testing.expect(std.mem.find(u8, text, "Excluded from --count/--duration and stats") != null);
+    try std.testing.expect(std.mem.find(u8, text, "--random-label <1..63>") != null);
+    try std.testing.expect(std.mem.find(u8, text, "requires --file-mode random") != null);
+    try std.testing.expect(std.mem.find(u8, text, "-v, --verbose") != null);
+    try std.testing.expect(std.mem.find(u8, text, "validation, all, or any") != null);
+    try std.testing.expect(std.mem.find(u8, text, "130  Interrupted") != null);
     try std.testing.expect(std.mem.find(u8, text, "Run qiz -h") != null);
     try std.testing.expect(std.mem.find(u8, text, "--server-strategy <") == null);
     try std.testing.expect(std.mem.find(u8, text, "--rdap-base <https-url>") == null);
@@ -145,4 +156,31 @@ fn appHelp(args: []const []const u8) ![]u8 {
     defer stderr.deinit();
     try std.testing.expectEqual(@as(u8, 0), try qiz.app.run(std.testing.io, std.testing.allocator, args, &stdout.writer, &stderr.writer));
     return stdout.toOwnedSlice();
+}
+
+test "all command helps include Exit codes and keep line width within 100 columns" {
+    const cases = [_][]const []const u8{
+        &.{"-h"},
+        &.{ "diff", "-h" },
+        &.{ "check", "-h" },
+        &.{ "verify", "-h" },
+        &.{ "trace", "-h" },
+        &.{ "whois", "-h" },
+        &.{ "bench", "-h" },
+    };
+    for (cases) |argv| {
+        const text = try appHelp(argv);
+        defer std.testing.allocator.free(text);
+        try std.testing.expect(std.mem.find(u8, text, "Exit codes:") != null);
+        var lines = std.mem.splitScalar(u8, text, '\n');
+        while (lines.next()) |line| {
+            try std.testing.expect(line.len <= 100);
+        }
+    }
+    for ([_][]const []const u8{ &.{ "diff", "-h" }, &.{ "verify", "-h" }, &.{ "trace", "-h" } }) |argv| {
+        const text = try appHelp(argv);
+        defer std.testing.allocator.free(text);
+        try std.testing.expect(std.mem.find(u8, text, "-t/--type <type> (single)") != null);
+        try std.testing.expect(std.mem.find(u8, text, "multiple --type values") != null);
+    }
 }

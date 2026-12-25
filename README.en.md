@@ -253,7 +253,7 @@ EDNS is enabled by default with a `1232`-byte UDP payload size. `BADVERS`/`FORME
 | `-j, --json` | Emit a JSON document (includes `resolved_ip`; with `-v/--verbose`, includes `diagnostics`; multi-type and `--file` emit a `responses` array; never colorized) |
 | `--color <auto\|always\|never>` | Control ANSI terminal color across all commands (default `auto`: checks TTY independently per stream, respects non-empty `NO_COLOR` and `TERM=dumb`) |
 | `-v, --verbose` | Append header, full sections, EDNS, TLS/DoH diagnostics, and wire hex to human output |
-| `-T, --timeout <ms\|duration>` | Per-query network timeout in ms or `<n>[ms\|s\|m\|h]`, default `5000ms` (excludes system hostname lookup) |
+| `-T, --timeout <n><ms\|s\|m\|h>` | Per-query network timeout (unit required, e.g. `2s`, `500ms`), default `5s` (excludes system hostname lookup) |
 | `--retries <n>` | Retry count (`2` by default for query, `0` for `bench`) |
 | `--no-tcp-fallback` | Disable automatic TCP retry when a UDP response has `TC=1` (enabled by default; UDP only) |
 
@@ -367,7 +367,7 @@ qiz whois --rdap-base https://rdap.arin.net/registry/ 8.8.8.8
 ```
 
 - Follows ARIN Bootstrap → RDAP.org → RDAP.net by default; `--rdap-base <https-url>` targets an endpoint directly.
-- Default timeout is `3000` ms (overridable via `--timeout`); supports `-4/-6`, `--bind`, `--proxy`, `--tls-ca-file`, `--insecure`, `--no-idn`, `--json`, and `-v`.
+- Default timeout is `3s` (overridable via `--timeout <n><ms|s|m|h>`); supports `-4/-6`, `--bind`, `--proxy`, `--tls-ca-file`, `--insecure`, `--no-idn`, `--json`, and `-v`.
 
 ### `qiz bench` — Lightweight DNS Benchmark
 
@@ -387,18 +387,20 @@ qiz bench @quic://dns.adguard-dns.com example.com A --connections 4 --concurrenc
 | `-C, --concurrency <n>` | Maximum in-flight queries, default `1` |
 | `--rate <qps>` | Global dispatch rate limit |
 | `--connections <n>` | Protocol connection/session pool size, auto-sized from concurrency by default (not supported with UDP + `--proxy`) |
-| `--warmup <n\|duration>` | Warmup count or duration excluded from statistics |
+| `--warmup <n\|duration>` | Warmup count or duration run before measurement (excluded from `--count`/`--duration` and stats) |
 | `-f, --file <path>` | Query dataset file or `-` for stdin (1 MiB limit; excludes positional `name` and `--class`; repeatable or comma-separated `--type` supplies types for untyped lines) |
 | `--file-mode <cycle\|random>` | File traversal mode, default `cycle` |
 | `--shuffle` / `--seed <n>` | Shuffle dataset on startup / reproducible RNG seed |
 | `--random-label <len>` | Prepend a random leftmost label per query (max 63) |
 | `--progress` | Print live progress, window QPS, and failure count to stderr every 500 ms |
-| `--fail <condition>` | Failure criteria (repeatable or comma-separated): `timeout`, `network`, `rcode`, `negative`, `idmismatch`, `validation` |
+| `-v, --verbose` | Print detailed configuration and error breakdown (with `--json`, adds `diagnostics` object) |
+| `--fail <condition>` | Failure criteria (repeatable or comma-separated): `timeout`, `network`, `rcode`, `negative`, `idmismatch`, `validation`, `all`, or `any` |
 | `-j, --json` / `--jsonl <path>` | Summary JSON / per-query JSON Lines output |
 
 **Key behavior:**
 
-- DoH benchmarks default to an HTTP/1.1 connection pool; pass `--http2` or `--http3` explicitly (or `#http2`/`#http3` in `@https://...`) for multiplexed DoH2/DoH3. In `--json` output, `bench.server.http_version` reports the active HTTP version.
+- DoH benchmarks negotiate HTTP/2 or HTTP/1.1 via ALPN by default (matching regular queries); pass `--http1`, `--http2`, or `--http3` explicitly (or `#http1`/`#http2`/`#http3` in `@https://...`) to force a version. Both the human header (`DoH/1.1`, `DoH/2`, `DoH/3`) and `bench.server.http_version` in `--json` output report the active HTTP version.
+- When `--connections` exceeds `--concurrency`, `qiz` prints a notice/warning on `stderr` (multiplexed modes cap effective connections at concurrency; serial/worker pools cycle across the configured connections).
 - First `Ctrl+C` (`SIGINT`/`SIGTERM`) stops dispatching new queries, prints partial statistics (`"interrupted":true` in JSON), and exits `130`; a second signal terminates immediately.
 - Latency percentiles are approximated with a fixed-memory histogram (`percentiles_approximate` in JSON); `qps` counts successful responses, `attempt_qps` counts all attempts, and a run with zero successes exits non-zero.
 

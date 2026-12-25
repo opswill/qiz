@@ -250,7 +250,7 @@ test "single query --json emits structured JSON error on transport failure" {
     defer stderr.deinit();
 
     const code = try qiz.app.run(std.testing.io, std.testing.allocator, &.{
-        server_arg, "example.com", "A", "--tcp", "--json", "--proxy", "socks5://127.0.0.1:1", "--retries=0", "--timeout=500",
+        server_arg, "example.com", "A", "--tcp", "--json", "--proxy", "socks5://127.0.0.1:1", "--retries=0", "--timeout=500ms",
     }, &stdout.writer, &stderr.writer);
     try std.testing.expectEqual(@as(u8, 1), code);
     try std.testing.expect(std.mem.endsWith(u8, stdout.written(), "\n"));

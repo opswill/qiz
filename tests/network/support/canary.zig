@@ -100,7 +100,7 @@ pub fn runQiz(args: []const []const u8, timeout_ms: u32, process_timeout_s: u32)
 
     var timeout_buf: [16]u8 = undefined;
     if (!hasTimeoutFlag(args[0..opt_end])) {
-        const timeout_text = try std.fmt.bufPrint(&timeout_buf, "{d}", .{timeout_ms});
+        const timeout_text = try std.fmt.bufPrint(&timeout_buf, "{d}ms", .{timeout_ms});
         try argv.appendSlice(allocator, &.{ "--timeout", timeout_text });
     }
     if (opt_end < args.len) {
@@ -474,8 +474,8 @@ pub fn requireBool(obj: std.json.ObjectMap, key: []const u8) !bool {
 fn hasTimeoutFlag(args: []const []const u8) bool {
     for (args) |arg| {
         if (std.mem.eql(u8, arg, "--timeout") or
-            std.mem.eql(u8, arg, "-T") or
-            std.mem.startsWith(u8, arg, "--timeout="))
+            std.mem.startsWith(u8, arg, "--timeout=") or
+            std.mem.startsWith(u8, arg, "-T"))
         {
             return true;
         }
