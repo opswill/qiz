@@ -19,7 +19,8 @@ test "default help describes query and navigates to commands" {
     try std.testing.expect(std.mem.find(u8, text, "name that matches a command") != null);
     try std.testing.expect(std.mem.find(u8, text, "subcommand-specific options for diff, check, verify, trace, whois") != null);
     try std.testing.expect(std.mem.find(u8, text, "--tls-server-name") != null);
-    try std.testing.expect(std.mem.find(u8, text, "@server, --server <server>            DNS server (single server; defaults to system resolver)") != null);
+    try std.testing.expect(std.mem.find(u8, text, "@server, --server <server>            DNS server (single server; UDP/TCP default to system") != null);
+    try std.testing.expect(std.mem.find(u8, text, "DoT/DoH/DoQ require explicit @server") != null);
     try std.testing.expect(std.mem.find(u8, text, "<scheme>://host[:port][/path][#opts]") != null);
     try std.testing.expect(std.mem.find(u8, text, "e.g. @tls://1.1.1.1, @https://dns.google/dns-query#http2") != null);
     try std.testing.expect(std.mem.find(u8, text, "@server URI schemes select transport automatically:") != null);
@@ -27,7 +28,8 @@ test "default help describes query and navigates to commands" {
     try std.testing.expect(std.mem.find(u8, text, "--proxy <socks5://[u:p@]host:port>") != null);
     try std.testing.expect(std.mem.find(u8, text, "Exit codes:") != null);
     try std.testing.expect(std.mem.find(u8, text, "--no-proxy") == null);
-    try std.testing.expect(std.mem.find(u8, text, "DoH only (implies --doh):") != null);
+    try std.testing.expect(std.mem.find(u8, text, "DoH only (implies --doh when no protocol/scheme is set):") != null);
+    try std.testing.expect(std.mem.find(u8, text, "--cookie[=hex]                        DNS Cookie (no value=auto; =<16|32..80 hex>)") != null);
     try std.testing.expect(std.mem.find(u8, text, "--doh-header <name:value>             Custom HTTP header; repeatable") != null);
     try std.testing.expect(std.mem.find(u8, text, "-s, --short                           Answer RDATA only") != null);
     try std.testing.expect(std.mem.find(u8, text, "--no-short") == null);
@@ -92,14 +94,14 @@ test "bench help lists workload and shared option groups" {
     try std.testing.expect(std.mem.find(u8, text, "Default auto-sized from concurrency") != null);
     try std.testing.expect(std.mem.find(u8, text, "-P/--protocol <udp|tcp|dot|doh|doq>") != null);
     try std.testing.expect(std.mem.find(u8, text, "Typed file lines conflict with --type") != null);
-    try std.testing.expect(std.mem.find(u8, text, "@server accepts URI schemes (udp/tcp/tls/https/quic://)") != null);
+    try std.testing.expect(std.mem.find(u8, text, "URI schemes (udp/tcp/tls/https/quic://) and #opts overrides are supported on @server.") != null);
     try std.testing.expect(std.mem.find(u8, text, "DoH negotiates HTTP/2 or HTTP/1.1 via ALPN by default;") != null);
-    try std.testing.expect(std.mem.find(u8, text, "Warmup run before measurement") != null);
+    try std.testing.expect(std.mem.find(u8, text, "Warmup count or duration (<n><ms|s|m|h>) before stats") != null);
     try std.testing.expect(std.mem.find(u8, text, "Excluded from --count/--duration and stats") != null);
     try std.testing.expect(std.mem.find(u8, text, "--random-label <1..63>") != null);
     try std.testing.expect(std.mem.find(u8, text, "requires --file-mode random") != null);
     try std.testing.expect(std.mem.find(u8, text, "-v, --verbose") != null);
-    try std.testing.expect(std.mem.find(u8, text, "validation, all, or any") != null);
+    try std.testing.expect(std.mem.find(u8, text, "validation, all/any") != null);
     try std.testing.expect(std.mem.find(u8, text, "130  Interrupted") != null);
     try std.testing.expect(std.mem.find(u8, text, "Run qiz -h") != null);
     try std.testing.expect(std.mem.find(u8, text, "--server-strategy <") == null);
@@ -171,11 +173,23 @@ test "all command helps include Exit codes and keep line width within 100 column
     for (cases) |argv| {
         const text = try appHelp(argv);
         defer std.testing.allocator.free(text);
+        try std.testing.expect(std.mem.find(u8, text, "Examples:") != null);
         try std.testing.expect(std.mem.find(u8, text, "Exit codes:") != null);
         var lines = std.mem.splitScalar(u8, text, '\n');
         while (lines.next()) |line| {
             try std.testing.expect(line.len <= 100);
         }
+    }
+    {
+        const text = try appHelp(&.{ "verify", "-h" });
+        defer std.testing.allocator.free(text);
+        try std.testing.expect(std.mem.find(u8, text, "[+-]<n><s|m|h|d>") != null);
+        try std.testing.expect(std.mem.find(u8, text, "Requires --trust-anchor or --trust-anchor-file") != null);
+    }
+    {
+        const text = try appHelp(&.{ "check", "-h" });
+        defer std.testing.allocator.free(text);
+        try std.testing.expect(std.mem.find(u8, text, "Run qiz -h for network and runtime argument details.") != null);
     }
     for ([_][]const []const u8{ &.{ "diff", "-h" }, &.{ "verify", "-h" }, &.{ "trace", "-h" } }) |argv| {
         const text = try appHelp(argv);

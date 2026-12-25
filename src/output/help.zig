@@ -121,7 +121,7 @@ const query_help =
     \\  qiz [@server] -r <ip> [options]
     \\  qiz [@server] --file <path> [options]
     \\
-    \\Query DNS using the system resolver unless a server is supplied.
+    \\Query DNS using the system resolver unless a server is supplied (DoT/DoH/DoQ require @server).
     \\
     \\Examples:
     \\  qiz example.com AAAA                  Query AAAA via system resolver
@@ -138,7 +138,8 @@ const query_help =
     \\  To query a name that matches a command, add a trailing dot: qiz trace. A
     \\
     \\Target:
-    \\  @server, --server <server>            DNS server (single server; defaults to system resolver)
+    \\  @server, --server <server>            DNS server (single server; UDP/TCP default to system
+    \\                                        resolver; DoT/DoH/DoQ require explicit @server)
     \\                                        Format: host[:port], [ipv6]:port, or
     \\                                        <scheme>://host[:port][/path][#opts]
     \\                                        e.g. @tls://1.1.1.1, @https://dns.google/dns-query#http2
@@ -150,14 +151,15 @@ const query_help =
     \\                                        With --file, supplies types for untyped lines
     \\                                        Typed file lines conflict with --type
     \\  --class <class>                       Query class, default IN; not with --file
-    \\  -r, --reverse <ip>                    Reverse PTR lookup
-    \\  -f, --file <path>                     Query file or '-' for stdin; excludes name/class/-r
+    \\  -r, --reverse <ip>                    Reverse PTR lookup (excludes positional name/type/class)
+    \\  -f, --file <path>                     Query file or '-' for stdin (lines: name [type] [class];
+    \\                                        excludes name/class/-r)
     \\  --search                              Use system DNS search list on NXDOMAIN, default off
-    \\  --ndots <n>                           Dot threshold (0..15) for search list; implies --search
+    \\  --ndots <n>                           Dot threshold (0..15; default system/1); implies --search
     \\  --no-idn                              Disable Punycode conversion (IDN enabled by default)
     \\
     \\Transport:
-    \\  -P, --protocol <udp|tcp|dot|doh|doq>  Select DNS transport
+    \\  -P, --protocol <udp|tcp|dot|doh|doq>  Select DNS transport (default: udp)
     \\  --udp, --tcp, --dot, --doh, --doq     Transport shortcuts
     \\  --no-tcp-fallback                     Disable UDP truncation fallback; UDP only
     \\  Note: @server URI schemes select transport automatically:
@@ -174,7 +176,7 @@ const query_help =
     \\  --tls-ca-file <path>                  Custom CA bundle
     \\  --insecure                            Disable certificate verification
     \\
-    \\DoH only (implies --doh):
+    \\DoH only (implies --doh when no protocol/scheme is set):
     \\  --doh-path <path>                     Endpoint path, default /dns-query
     \\  --doh-method <post|get>               HTTP method, default post
     \\  --doh-header <name:value>             Custom HTTP header; repeatable
@@ -191,8 +193,8 @@ const query_help =
     \\  --no-edns                             Disable EDNS (enabled by default)
     \\  --bufsize <n>                         UDP payload size, default 1232
     \\  --edns-option <code[:hex]>            Raw EDNS option; repeatable
-    \\  --ecs <cidr|ip|0>                     Client Subnet (IP -> /24 or /56; 0 = 0.0.0.0/0)
-    \\  --cookie[=hex]                        DNS Cookie
+    \\  --ecs <cidr|ip|0>                     Client Subnet (IP -> /24 or /56; 0 = 0.0.0.0/0; IN only)
+    \\  --cookie[=hex]                        DNS Cookie (no value=auto; =<16|32..80 hex>)
     \\  --nsid                                Request NSID
     \\  --padding <n>                         EDNS padding block length
     \\
@@ -228,22 +230,27 @@ const diff_help =
     \\
     \\Query two or more DNS servers concurrently and compare their responses.
     \\By default compares RCODE and normalized Answer RRsets (ignoring TTL and order).
-    \\Servers may either all be plain hosts sharing global transport flags, or all use
-    \\URI schemes (e.g. @udp://1.1.1.1 @https://dns.google/dns-query#http2).
+    \\
+    \\Examples:
+    \\  qiz diff @1.1.1.1 @8.8.8.8 example.com A
+    \\  qiz diff @udp://1.1.1.1 @https://dns.google/dns-query#http2 example.com AAAA
     \\
     \\Comparison:
     \\  @server, --server <server>            DNS server; repeatable (at least 2 required)
     \\                                        Supports URI schemes and #<opt>[=<val>][&...] overrides
     \\  --compare <section>                   answer, authority, additional, flags, ttl, or all
-    \\                                        all covers the first four (excluding ttl);
+    \\                                        all covers the first four (excluding ttl); ttl requires
+    \\                                        at least one RR section (alone implies answer);
     \\                                        repeatable or comma-separated; default answer
-    \\  --ttl-tolerance <sec|duration>        Maximum TTL spread (s/m/h/d; implies ttl comparison)
+    \\  --ttl-tolerance <sec|duration>        Max TTL spread (seconds or <n><s|m|h|d>, e.g. 60, 5m)
+    \\                                        Implies ttl comparison
     \\
     \\Target, transport, DNS, EDNS, and runtime:
     \\  -p/--port, -t/--type <type> (single), --class <class>, -r/--reverse <ip>, --no-idn
     \\  -P/--protocol <udp|tcp|dot|doh|doq>, --udp/--tcp/--dot/--doh/--doq, --no-tcp-fallback
     \\  -4/--ipv4, -6/--ipv6, --bind, --proxy, -T/--timeout <n><ms|s|m|h>, --retries
-    \\  --tls-server-name, --tls-ca-file, --insecure, --doh-*, --http*
+    \\  --tls-server-name, --tls-ca-file, --insecure
+    \\  --doh-path, --doh-method, --doh-header, --http-version, --http1/--http2/--http3
     \\  --no-rd, --cd, --ad, --dnssec, --no-edns, --bufsize, --edns-option
     \\  --ecs, --cookie, --nsid, --padding
     \\  Note: Either all servers omit URI schemes (sharing global transport/TLS/DoH flags;
@@ -265,8 +272,8 @@ const diff_help =
     \\  1  Responses differed or one or more servers failed
     \\  2  Invalid arguments
     \\
-    \\Not supported: --file, multiple --type values, -s/--short, -V/--version,
-    \\  --search/--ndots, --root, --parent, --no-tcp-check, --no-edns-check,
+    \\Not supported: -f/--file, multiple --type values, -s/--short, -V/--version,
+    \\  --search/--ndots, -R/--root, --parent, --no-tcp-check, --no-edns-check,
     \\  --follow-cname, --max-queries, verify, whois, and bench options.
     \\
 ;
@@ -276,11 +283,16 @@ const check_help =
     \\  qiz check <zone> [options]
     \\
     \\Check zone delegation consistency and authoritative nameserver health.
-    \\Discovers parent delegation (NS + glue) and probes every NS IP for reachability,
-    \\AA=1 authority, Parent/Child NS match, glue match, SOA serial agreement, TCP, and EDNS.
+    \\Walks from built-in root hints (or --root/--parent) to discover parent delegation (NS + glue)
+    \\and probes every NS IP for reachability, AA=1, NS/glue match, SOA serial, TCP, and EDNS.
+    \\
+    \\Examples:
+    \\  qiz check example.com                 Full delegation and NS health check
+    \\  qiz check example.com --parent 192.5.6.30 -v
     \\
     \\Delegation check:
     \\  -R, --root <server>                   Custom starting root (<ip|host>[:port]); repeatable
+    \\                                        Defaults to built-in root hints
     \\  --parent <server>                     Direct parent server (<ip|host>[:port]); repeatable
     \\                                        Skips root walk; --root still resolves out-of-bailiwick NS
     \\  --max-queries <n>                     Maximum DNS requests, including retries, default 128
@@ -290,6 +302,7 @@ const check_help =
     \\Network and runtime:
     \\  -4/--ipv4, -6/--ipv6, --bind, --proxy, --no-idn
     \\  -T/--timeout <n><ms|s|m|h>, --retries <n>
+    \\  Run qiz -h for network and runtime argument details.
     \\
     \\Output:
     \\  -j, --json                            Structured health report in JSON
@@ -302,8 +315,8 @@ const check_help =
     \\  1  One or more FAIL checks or runtime error
     \\  2  Invalid arguments
     \\
-    \\Not supported: @server/--server, --port, -t/--type, --class, -r/--reverse, --file,
-    \\  -s/--short, -V/--version, --protocol, TLS/DoH, DNS flags, EDNS overrides,
+    \\Not supported: @server/--server, -p/--port, -t/--type, --class, -r/--reverse, -f/--file,
+    \\  -s/--short, -V/--version, -P/--protocol, TLS/DoH options, DNS flags, EDNS overrides,
     \\  --search/--ndots, diff, trace, verify, whois, and bench options.
     \\
 ;
@@ -317,6 +330,10 @@ const verify_help =
     \\Validate DNS responses locally using DNSSEC trust chains.
     \\EDNS and DO=1 are enabled automatically (recursive: RD=1, CD=1; iterative: RD=0).
     \\
+    \\Examples:
+    \\  qiz verify @1.1.1.1 example.com A     Validate via recursive resolver
+    \\  qiz verify -i example.com AAAA -v     Validate iteratively from root servers
+    \\
     \\Validation:
     \\  -i, --iterative                       Resolve iteratively from root authoritative servers
     \\  -R, --root <server>                   Custom root (<ip|host>[:port]) with --iterative; repeatable
@@ -324,8 +341,9 @@ const verify_help =
     \\  --trust-anchor-file <path>            Load DS/DNSKEY, BIND trust-anchors, or IANA XML
     \\                                        Repeatable
     \\  --no-default-anchors                  Disable built-in IANA root trust anchors
+    \\                                        Requires --trust-anchor or --trust-anchor-file
     \\  --verify-time <time>                  Override signature validation time (UTC)
-    \\                                        ISO-8601, YYYYMMDDHHMMSS, Unix sec, or [+-]<n>[s|m|h|d]
+    \\                                        ISO-8601, YYYYMMDDHHMMSS, Unix sec, or [+-]<n><s|m|h|d>
     \\                                        Does not change the DNS data being queried
     \\  --max-queries <n>                     Maximum DNS requests, including retries, default 64
     \\
@@ -333,10 +351,13 @@ const verify_help =
     \\  @server, --server, -p/--port, -t/--type <type> (single), --class (IN only), -r/--reverse
     \\  --no-idn, -P/--protocol <udp|tcp|dot|doh|doq>, --udp/--tcp/--dot/--doh/--doq
     \\  --no-tcp-fallback, -4/--ipv4, -6/--ipv6, --bind, --proxy, -T/--timeout <n><ms|s|m|h>
-    \\  --retries, --tls-server-name, --tls-ca-file, --insecure, --doh-*, --http*
+    \\  --retries, --tls-server-name, --tls-ca-file, --insecure
+    \\  --doh-path, --doh-method, --doh-header, --http-version, --http1/--http2/--http3
     \\  --bufsize, --ecs, --cookie, --nsid, --padding, --edns-option
-    \\  Note: @server accepts URI schemes (udp/tcp/tls/https/quic://) and #opts overrides.
-    \\  Note: --iterative supports UDP/TCP only and excludes @server/--server, --port, TLS, and DoH.
+    \\  Note: Recursive UDP/TCP defaults to system resolver; DoT/DoH/DoQ require @server.
+    \\  URI schemes (udp/tcp/tls/https/quic://) and #opts overrides are supported on @server.
+    \\  Note: --iterative supports UDP/TCP only and excludes @server/--server, -p/--port, TLS/DoH/DoQ.
+    \\  ECS (--ecs) applies only to the target query, not DS/DNSKEY trust-chain queries.
     \\  Run qiz -h for transport, TLS, DoH, and EDNS argument details.
     \\
     \\Output:
@@ -351,7 +372,7 @@ const verify_help =
     \\  2  Invalid arguments or trust anchor configuration
     \\
     \\Not supported: multiple --type values, -s/--short, -V/--version, --no-edns, --no-rd,
-    \\  --cd, --ad, --dnssec, --file, --search/--ndots, --follow-cname, diff, check, whois,
+    \\  --cd, --ad, --dnssec, -f/--file, --search/--ndots, --follow-cname, diff, check, whois,
     \\  and bench options.
     \\
 ;
@@ -365,13 +386,16 @@ const trace_help =
     \\RD=0 and, when EDNS is enabled, DO=1.
     \\This reports DNSSEC records but does not validate a DNSSEC chain.
     \\
+    \\Examples:
+    \\  qiz trace example.com A               Trace delegation from built-in root hints
+    \\  qiz trace www.example.com --follow-cname -v
+    \\
     \\Trace:
     \\  -R, --root <server>                   Custom root (<ip|host>[:port]); repeatable
     \\  --follow-cname                        Restart iterative trace on cross-zone CNAME targets
     \\  --max-queries <n>                     Maximum DNS requests, including retries, default 64
     \\  -P, --protocol <udp|tcp>              Select transport (UDP or TCP only)
-    \\  --udp                                 UDP, default
-    \\  --tcp                                 TCP
+    \\  --udp, --tcp                          Transport shortcuts (default: UDP)
     \\
     \\Target, network, DNS, and EDNS:
     \\  -t/--type <type> (single), --class <class>, -r/--reverse <ip>, --no-idn
@@ -393,8 +417,8 @@ const trace_help =
     \\  1  Incomplete trace, non-authoritative stop, error status, or network failure
     \\  2  Invalid arguments
     \\
-    \\Not supported: @server/--server, --port, --file, multiple --type values, -s/--short,
-    \\  -V/--version, --no-rd, --dnssec, --search/--ndots, DoT/DoH/DoQ, TLS/DoH settings,
+    \\Not supported: @server/--server, -p/--port, -f/--file, multiple --type values, -s/--short,
+    \\  -V/--version, --no-rd, --dnssec, --search/--ndots, DoT/DoH/DoQ, TLS/DoH options,
     \\  diff, check, verify, whois, and bench options.
     \\
 ;
@@ -405,8 +429,14 @@ const whois_help =
     \\
     \\Query RDAP registration data.
     \\
+    \\Examples:
+    \\  qiz whois 8.8.8.8                     IP registration lookup
+    \\  qiz whois AS13335                     ASN registration lookup
+    \\  qiz whois example.com -v              Domain registration with notices and links
+    \\
     \\RDAP:
-    \\  --rdap-base <https-url>               Direct HTTPS RDAP base (overrides default bootstrap)
+    \\  --rdap-base <https-url>               Direct HTTPS RDAP base URL
+    \\                                        Default bootstrap: ARIN -> RDAP.org -> RDAP.net
     \\  -T, --timeout <n><ms|s|m|h>           Network timeout per endpoint, default 3s (unit required)
     \\                                        e.g. 5s or 500ms; excludes host lookup
     \\
@@ -427,10 +457,9 @@ const whois_help =
     \\  1  RDAP server error, not found, or network/TLS failure
     \\  2  Invalid arguments or target syntax
     \\
-    \\Not supported: @server/--server, --port, -r/--reverse, --type, --class, --file,
-    \\  -s/--short, -V/--version, --search/--ndots, DNS transports,
-    \\  DNS flags/EDNS, retries, --no-tcp-fallback, TLS server name, DoH, diff, check, verify,
-    \\  trace, and bench options.
+    \\Not supported: @server/--server, -p/--port, -r/--reverse, -t/--type, --class, -f/--file,
+    \\  -s/--short, -V/--version, --search/--ndots, DNS transports, DNS flags/EDNS, --retries,
+    \\  --no-tcp-fallback, --tls-server-name, DoH options, diff, check, verify, trace, and bench.
     \\
 ;
 
@@ -442,25 +471,29 @@ const bench_help =
     \\
     \\Benchmark DNS queries; retries default to 0.
     \\
+    \\Examples:
+    \\  qiz bench @1.1.1.1 example.com A -c 5000 -C 64
+    \\  qiz bench @https://dns.google -f domains.txt -d 30s --http2 --progress
+    \\
     \\Workload:
     \\  -t, --type <type>                     Query type, default A; repeatable or comma-separated
     \\                                        With --file, supplies types for untyped lines
     \\                                        Typed file lines conflict with --type
     \\  --class <class>                       Query class, default IN; not with --file
     \\  -f, --file <path>                     Query file or '-' for stdin; excludes name/class/-r
-    \\  --file-mode <cycle|random>            File selection, default cycle
-    \\  --shuffle                             Shuffle file once
+    \\  --file-mode <cycle|random>            File selection, default cycle (requires --file)
+    \\  --shuffle                             Shuffle file once (requires --file)
     \\  --seed <n>                            Reproducible random seed (requires --file-mode random,
     \\                                        --shuffle, or --random-label)
-    \\  --random-label <1..63>                Prepend a random label of length 1..63
+    \\  --random-label <1..63>                Prepend a random label of length 1..63 (not with -r)
     \\  -c, --count <n>                       Query count, default 1000
     \\  -d, --duration <n><ms|s|m|h>          Time-limited run (unit required), e.g. 30s
     \\                                        Excludes --count
     \\  -C, --concurrency <n>                 Maximum in-flight queries, default 1
-    \\  --rate <qps>                          Start-rate limit
+    \\  --rate <qps>                          Start-rate limit (default: unlimited)
     \\  --connections <n>                     Protocol connection/session pool size
-    \\                                        Default auto-sized from concurrency
-    \\  --warmup <n|duration>                 Warmup run before measurement
+    \\                                        Default auto-sized from concurrency (not with UDP+--proxy)
+    \\  --warmup <count|duration>             Warmup count or duration (<n><ms|s|m|h>) before stats
     \\                                        Excluded from --count/--duration and stats
     \\  --retries <n>                         Retry count, default 0
     \\
@@ -472,7 +505,8 @@ const bench_help =
     \\  --doh-path, --doh-method, --doh-header, --http-version, --http1/--http2/--http3
     \\  --no-rd, --cd, --ad, --dnssec, --no-edns, --bufsize, --edns-option
     \\  --ecs, --cookie, --nsid, --padding
-    \\  Note: @server accepts URI schemes (udp/tcp/tls/https/quic://) and #opts overrides.
+    \\  Note: UDP/TCP default to system resolver; DoT/DoH/DoQ require @server.
+    \\  URI schemes (udp/tcp/tls/https/quic://) and #opts overrides are supported on @server.
     \\  Note: DoH negotiates HTTP/2 or HTTP/1.1 via ALPN by default;
     \\  pass --http1, --http2, or --http3 to force a version.
     \\  Run qiz -h for target, transport, DNS, and EDNS argument details.
@@ -484,8 +518,9 @@ const bench_help =
     \\  --color <auto|always|never>           Terminal color, default auto (respects NO_COLOR)
     \\  -v, --verbose                         Detailed configuration and error breakdown
     \\                                        With --json, adds diagnostics object
-    \\  --fail <condition>                    timeout, network, rcode, negative, idmismatch,
-    \\                                        validation, all, or any; repeatable or comma-separated
+    \\  --fail <condition>                    Fail exit on condition; repeatable or comma-separated:
+    \\                                        timeout, network, rcode (non-NOERROR), negative
+    \\                                        (NXDOMAIN/NODATA), idmismatch, validation, all/any
     \\  -h, --help                            Show benchmark help
     \\
     \\Exit codes:

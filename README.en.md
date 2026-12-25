@@ -322,7 +322,7 @@ qiz verify @1.1.1.1 example.com A --verify-time 2026-12-09T00:00:00Z --max-queri
 | `--trust-anchor <record>` | Inline `DS` or `DNSKEY` trust anchor; repeatable |
 | `--trust-anchor-file <path>` | Load trust anchors from plain `DS`/`DNSKEY` text, BIND 9 `trust-anchors`, or IANA `root-anchors.xml` (1 MiB limit); repeatable |
 | `--no-default-anchors` | Disable built-in IANA root trust anchors (requires at least one custom anchor) |
-| `--verify-time <time>` | Override RRSIG validity check time (UTC ISO-8601, `YYYYMMDDHHMMSS`, Unix seconds, or `[+-]<n>[s\|m\|h\|d]`); does not affect TLS verification |
+| `--verify-time <time>` | Override RRSIG validity check time (UTC ISO-8601, `YYYYMMDDHHMMSS`, Unix seconds, or `[+-]<n><s\|m\|h\|d>`); does not affect TLS verification |
 | `--max-queries <n>` | Maximum DNS requests per verification (including retries and TCP fallback), default `64` |
 
 **Exit codes:**
