@@ -122,7 +122,7 @@ test "verify help and updated subcommand help match design specification" {
         try std.testing.expect(std.mem.find(u8, text, "BIND trust-anchors") != null);
         try std.testing.expect(std.mem.find(u8, text, "--no-default-anchors") != null);
         try std.testing.expect(std.mem.find(u8, text, "--verify-time <time>") != null);
-        try std.testing.expect(std.mem.find(u8, text, "ISO-8601, YYYYMMDDHHMMSS, Unix sec, or [+-]<n>[s|m|h|d]") != null);
+        try std.testing.expect(std.mem.find(u8, text, "ISO-8601, YYYYMMDDHHMMSS, Unix sec, or [+-]<n><s|m|h|d>") != null);
         try std.testing.expect(std.mem.find(u8, text, "--max-queries <n>") != null);
         try std.testing.expect(std.mem.find(u8, text, "Not supported: multiple --type values, -s/--short, -V/--version") != null);
     }

@@ -337,7 +337,7 @@ fn validateVerify(opts: *const Options, diag: ?*Diagnostic) !void {
     }
     if (opts.verify_time) |vt| {
         if (!isValidVerifyTimeSyntax(vt)) {
-            return fail(diag, error.InvalidVerifyTime, "invalid --verify-time '{s}' (expected UTC ISO-8601, YYYYMMDDHHMMSS, Unix seconds, or [+-]<n>[s|m|h|d])", .{vt});
+            return fail(diag, error.InvalidVerifyTime, "invalid --verify-time '{s}' (expected UTC ISO-8601, YYYYMMDDHHMMSS, Unix seconds, or [+-]<n><s|m|h|d>)", .{vt});
         }
     }
 }

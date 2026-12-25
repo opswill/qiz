@@ -322,7 +322,7 @@ qiz verify @1.1.1.1 example.com A --verify-time 2026-12-09T00:00:00Z --max-queri
 | `--trust-anchor <record>` | 内联自定义 `DS` 或 `DNSKEY` 信任锚，可重复 |
 | `--trust-anchor-file <path>` | 从标准文本 `DS`/`DNSKEY`、BIND 9 `trust-anchors` 或 IANA `root-anchors.xml` 加载信任锚（上限 1 MiB），可重复 |
 | `--no-default-anchors` | 禁用内置 IANA 根信任锚（须至少提供一个自定义锚） |
-| `--verify-time <time>` | 覆盖 RRSIG 有效期验证时间（UTC ISO-8601、`YYYYMMDDHHMMSS`、Unix 秒或 `[+-]<n>[s\|m\|h\|d]`）；不影响 TLS 校验 |
+| `--verify-time <time>` | 覆盖 RRSIG 有效期验证时间（UTC ISO-8601、`YYYYMMDDHHMMSS`、Unix 秒或 `[+-]<n><s\|m\|h\|d>`）；不影响 TLS 校验 |
 | `--max-queries <n>` | 单次验证最大 DNS 请求数（含重试与 TCP fallback），默认 `64` |
 
 **退出码：**
