@@ -198,7 +198,7 @@ pub const Transport = struct {
                 slot.conn = .{ .udp = conn };
             },
             .tcp => {
-                const conn = try tcp_compat.Connection.init(ascii_server.host, ascii_server.port, self.opts.timeout_ms, self.opts.address_family, self.opts.bind_addr, self.opts.bind_port, self.opts.proxy);
+                const conn = try tcp_compat.Connection.init(ascii_server.host, ascii_server.port, self.opts.timeout_ms, self.opts.address_family, self.opts.bind_addr, self.opts.bind_port, null);
                 slot.conn = .{ .tcp = conn };
             },
             .dot => {
@@ -334,7 +334,7 @@ pub const Transport = struct {
         if (self.opts.tcp_fallback and response.len >= 4 and (response[2] & 0x02) != 0) {
             defer allocator.free(response);
             try execute.validateResponseMatchesQuery(allocator, job.packet, response);
-            const tcp_response = try tcp_compat.query(allocator, server.host, server.port, job.packet, self.opts.timeout_ms, self.opts.address_family, self.opts.bind_addr, self.opts.bind_port, self.opts.proxy);
+            const tcp_response = try tcp_compat.query(allocator, server.host, server.port, job.packet, self.opts.timeout_ms, self.opts.address_family, self.opts.bind_addr, self.opts.bind_port, null);
             out_protocol.* = .tcp;
             return tcp_response;
         }
@@ -348,7 +348,7 @@ pub const Transport = struct {
 
         if (slot.conn == .none) {
             const server = self.serverAt(job.server_index);
-            const conn = try tcp_compat.Connection.init(server.host, server.port, self.opts.timeout_ms, self.opts.address_family, self.opts.bind_addr, self.opts.bind_port, self.opts.proxy);
+            const conn = try tcp_compat.Connection.init(server.host, server.port, self.opts.timeout_ms, self.opts.address_family, self.opts.bind_addr, self.opts.bind_port, null);
             slot.conn = .{ .tcp = conn };
         }
         return slot.conn.tcp.query(allocator, job.packet, self.opts.timeout_ms) catch |err| {

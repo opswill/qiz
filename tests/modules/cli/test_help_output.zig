@@ -103,6 +103,7 @@ test "bench help lists workload and shared option groups" {
     try std.testing.expect(std.mem.find(u8, text, "-v, --verbose") != null);
     try std.testing.expect(std.mem.find(u8, text, "validation, all/any") != null);
     try std.testing.expect(std.mem.find(u8, text, "130  Interrupted") != null);
+    try std.testing.expect(std.mem.find(u8, text, "Not supported: -s/--short, -V/--version, --proxy,") != null);
     try std.testing.expect(std.mem.find(u8, text, "Run qiz -h") != null);
     try std.testing.expect(std.mem.find(u8, text, "--server-strategy <") == null);
     try std.testing.expect(std.mem.find(u8, text, "--rdap-base <https-url>") == null);

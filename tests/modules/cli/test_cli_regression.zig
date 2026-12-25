@@ -241,6 +241,31 @@ test "server and proxy parsers enforce strict bracketed IPv6, ports, and host ch
     defer upper_proxy.deinit(std.testing.allocator);
     try std.testing.expectEqualStrings("127.0.0.1", upper_proxy.proxy.?.host);
     try std.testing.expectEqual(@as(u16, 1080), upper_proxy.proxy.?.port);
+
+    var encoded_proxy = try qiz.cli.parse(std.testing.allocator, &.{ "--proxy=socks5://u%3A1:p%40ss%25+1@[::1]:1080", "example.com" });
+    defer encoded_proxy.deinit(std.testing.allocator);
+    try std.testing.expectEqualStrings("::1", encoded_proxy.proxy.?.host);
+    try std.testing.expectEqual(@as(u16, 1080), encoded_proxy.proxy.?.port);
+    try std.testing.expectEqualStrings("u:1", encoded_proxy.proxy.?.username.?);
+    try std.testing.expectEqualStrings("p@ss%+1", encoded_proxy.proxy.?.password.?);
+
+    for ([_][]const u8{
+        "socks5://user:bad%2@127.0.0.1:1080",
+        "socks5://user:bad%GG@127.0.0.1:1080",
+        "socks5://user:bad%00@127.0.0.1:1080",
+        "socks5://u%3A1:p%40ss@127.0.0.1",
+    }) |bad_encoded| {
+        try std.testing.expectError(error.InvalidProxy, qiz.cli.parse(std.testing.allocator, &.{ "--proxy", bad_encoded, "example.com" }));
+    }
+
+    const max_decoded_proxy = "socks5://u%3A1:" ++ @as([254]u8, @splat('a')) ++ "%40@127.0.0.1:1080";
+    var max_ok = try qiz.cli.parse(std.testing.allocator, &.{ "--proxy", max_decoded_proxy, "example.com" });
+    defer max_ok.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 255), max_ok.proxy.?.password.?.len);
+    try std.testing.expectEqual(@as(u8, '@'), max_ok.proxy.?.password.?[254]);
+
+    const long_proxy = "socks5://u%3A1:" ++ @as([255]u8, @splat('a')) ++ "%40@127.0.0.1:1080";
+    try std.testing.expectError(error.Socks5CredentialTooLong, qiz.cli.parse(std.testing.allocator, &.{ "--proxy", long_proxy, "example.com" }));
 }
 
 test "empty --cookie= is rejected while bare --cookie auto-generates" {
