@@ -138,6 +138,17 @@ pub const Proxy = struct {
     port: u16,
     username: ?[]const u8 = null,
     password: ?[]const u8 = null,
+    owned_username: bool = false,
+    owned_password: bool = false,
+
+    pub fn deinit(self: *Proxy, allocator: std.mem.Allocator) void {
+        if (self.owned_username) {
+            if (self.username) |u| allocator.free(u);
+        }
+        if (self.owned_password) {
+            if (self.password) |p| allocator.free(p);
+        }
+    }
 };
 
 pub const Options = struct {
@@ -274,6 +285,7 @@ pub const Options = struct {
 
     pub fn deinit(self: *Options, allocator: std.mem.Allocator) void {
         self.clearOwnedName(allocator);
+        if (self.proxy) |*proxy| proxy.deinit(allocator);
         for (self.servers.items) |*server| server.deinit(allocator);
         for (self.trace_roots.items) |*server| server.deinit(allocator);
         for (self.check_parents.items) |*server| server.deinit(allocator);

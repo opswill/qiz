@@ -386,7 +386,7 @@ qiz bench @quic://dns.adguard-dns.com example.com A --connections 4 --concurrenc
 | `-d, --duration <n><ms\|s\|m\|h>` | 按时长压测，必须带单位（如 `30s`、`5m`） |
 | `-C, --concurrency <n>` | 最大在飞查询数，默认 `1` |
 | `--rate <qps>` | 全局启动限速 |
-| `--connections <n>` | 协议连接或会话池大小，默认按并发与协议自动缩放（UDP + `--proxy` 下不支持） |
+| `--connections <n>` | 协议连接或会话池大小，默认按并发与协议自动缩放 |
 | `--warmup <n\|duration>` | 在正式压测前执行的预热查询数或时长（不计入 `--count`/`--duration` 与统计） |
 | `-f, --file <path>` | 从文件或 `-`（stdin）读取查询集（上限 1 MiB；与位置 `name`、`--class` 互斥；可重复或逗号分隔 `--type` 供未写类型的文件行使用） |
 | `--file-mode <cycle\|random>` | 文件遍历模式，默认 `cycle` |

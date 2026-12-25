@@ -597,18 +597,39 @@ fn isReservedDohHeader(name: []const u8) bool {
     return false;
 }
 
-pub fn parseProxy(raw: []const u8) !options_mod.Proxy {
+pub fn parseProxy(allocator: std.mem.Allocator, raw: []const u8) !options_mod.Proxy {
     const prefix = "socks5://";
     if (!std.ascii.startsWithIgnoreCase(raw, prefix)) return error.UnsupportedProxyScheme;
     var text = raw[prefix.len..];
 
     var username: ?[]const u8 = null;
+    var owned_username_buf: ?[]u8 = null;
+    errdefer if (owned_username_buf) |buf| allocator.free(buf);
     var password: ?[]const u8 = null;
+    var owned_password_buf: ?[]u8 = null;
+    errdefer if (owned_password_buf) |buf| allocator.free(buf);
+
     if (std.mem.findScalarLast(u8, text, '@')) |at| {
         const auth = text[0..at];
         const colon = std.mem.findScalar(u8, auth, ':') orelse return error.InvalidProxy;
-        username = auth[0..colon];
-        password = auth[colon + 1 ..];
+        const raw_user = auth[0..colon];
+        const raw_pass = auth[colon + 1 ..];
+        if (raw_user.len == 0 or raw_pass.len == 0) return error.InvalidProxy;
+
+        const decoded_user = percentDecode(allocator, raw_user) catch |err| switch (err) {
+            error.InvalidServerOption => return error.InvalidProxy,
+            else => return err,
+        };
+        username = decoded_user.slice;
+        owned_username_buf = decoded_user.owned_buf;
+
+        const decoded_pass = percentDecode(allocator, raw_pass) catch |err| switch (err) {
+            error.InvalidServerOption => return error.InvalidProxy,
+            else => return err,
+        };
+        password = decoded_pass.slice;
+        owned_password_buf = decoded_pass.owned_buf;
+
         if (username.?.len == 0 or password.?.len == 0) return error.InvalidProxy;
         if (username.?.len > 255 or password.?.len > 255) return error.Socks5CredentialTooLong;
         text = text[at + 1 ..];
@@ -635,7 +656,14 @@ pub fn parseProxy(raw: []const u8) !options_mod.Proxy {
     for (host) |ch| {
         if (ch <= ' ' or ch == 0x7f) return error.InvalidProxy;
     }
-    return .{ .host = host, .port = port.?, .username = username, .password = password };
+    return .{
+        .host = host,
+        .port = port.?,
+        .username = username,
+        .password = password,
+        .owned_username = owned_username_buf != null,
+        .owned_password = owned_password_buf != null,
+    };
 }
 
 pub const parseType = dns.rr_types.parseType;

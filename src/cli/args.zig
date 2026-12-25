@@ -355,7 +355,7 @@ fn parseInner(
         }
         if (try optionValue(args, &i, "--proxy", failing_value)) |val| {
             try slots.claim(.proxy, 0, "--proxy", first_token, second_token);
-            opts.proxy = try parse_values.parseProxy(val);
+            opts.proxy = try parse_values.parseProxy(allocator, val);
             continue;
         }
         if (std.mem.eql(u8, arg, "--insecure")) {

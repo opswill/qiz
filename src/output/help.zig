@@ -248,7 +248,7 @@ const diff_help =
     \\Target, transport, DNS, EDNS, and runtime:
     \\  -p/--port, -t/--type <type> (single), --class <class>, -r/--reverse <ip>, --no-idn
     \\  -P/--protocol <udp|tcp|dot|doh|doq>, --udp/--tcp/--dot/--doh/--doq, --no-tcp-fallback
-    \\  -4/--ipv4, -6/--ipv6, --bind, --proxy, -T/--timeout <n><ms|s|m|h>, --retries
+    \\  -4/--ipv4, -6/--ipv6, --bind, -T/--timeout <n><ms|s|m|h>, --retries
     \\  --tls-server-name, --tls-ca-file, --insecure
     \\  --doh-path, --doh-method, --doh-header, --http-version, --http1/--http2/--http3
     \\  --no-rd, --cd, --ad, --dnssec, --no-edns, --bufsize, --edns-option
@@ -492,7 +492,7 @@ const bench_help =
     \\  -C, --concurrency <n>                 Maximum in-flight queries, default 1
     \\  --rate <qps>                          Start-rate limit (default: unlimited)
     \\  --connections <n>                     Protocol connection/session pool size
-    \\                                        Default auto-sized from concurrency (not with UDP+--proxy)
+    \\                                        Default auto-sized from concurrency
     \\  --warmup <count|duration>             Warmup count or duration (<n><ms|s|m|h>) before stats
     \\                                        Excluded from --count/--duration and stats
     \\  --retries <n>                         Retry count, default 0
@@ -500,7 +500,7 @@ const bench_help =
     \\Target, transport, DNS, and EDNS:
     \\  @server, --server <server>, -p/--port <n>, -r/--reverse <ip>, --no-idn
     \\  -P/--protocol <udp|tcp|dot|doh|doq>, --udp/--tcp/--dot/--doh/--doq, --no-tcp-fallback
-    \\  -4/--ipv4, -6/--ipv6, --bind, --proxy, -T/--timeout <n><ms|s|m|h>
+    \\  -4/--ipv4, -6/--ipv6, --bind, -T/--timeout <n><ms|s|m|h>
     \\  --tls-server-name, --tls-ca-file, --insecure
     \\  --doh-path, --doh-method, --doh-header, --http-version, --http1/--http2/--http3
     \\  --no-rd, --cd, --ad, --dnssec, --no-edns, --bufsize, --edns-option
@@ -529,7 +529,7 @@ const bench_help =
     \\  2    Invalid arguments
     \\  130  Interrupted (Ctrl+C); prints partial summary
     \\
-    \\Not supported: -s/--short, -V/--version, --search/--ndots,
+    \\Not supported: -s/--short, -V/--version, --proxy, --search/--ndots,
     \\  diff, check, verify, trace, and whois options.
     \\
 ;

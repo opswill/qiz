@@ -404,6 +404,7 @@ fn validateServerList(items: []const Server, opts: *const Options, diag: ?*Diagn
 
 fn validateBench(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.short_requested) return fail(diag, error.OutputConflict, "bench does not support '-s/--short'", .{});
+    if (opts.proxy != null) return fail(diag, error.UnsupportedFeature, "bench does not support '--proxy'", .{});
     if (opts.rdap_base != null) return fail(diag, error.UnsupportedFeature, "bench does not support '--rdap-base'", .{});
     if (opts.trace_roots.items.len != 0) return fail(diag, error.UnsupportedFeature, "bench does not support '--root'", .{});
     if (opts.trace_follow_cname) return fail(diag, error.UnsupportedFeature, "bench does not support '--follow-cname'", .{});
@@ -424,9 +425,6 @@ fn validateBench(opts: *const Options, diag: ?*Diagnostic) !void {
     }
     if (opts.bench_rate == 0) return fail(diag, error.InvalidRate, "--rate must be greater than 0", .{});
     if (opts.bench_connections == 0) return fail(diag, error.InvalidConnections, "--connections must be greater than 0", .{});
-    if (opts.bench_connections != null and opts.proxy != null and opts.protocol == .udp) {
-        return fail(diag, error.UnsupportedFeature, "UDP bench with --proxy does not support --connections", .{});
-    }
     if (opts.bench_concurrency == 0) return fail(diag, error.InvalidCount, "--concurrency must be greater than 0", .{});
     if (opts.bind_port != 0 and (opts.bench_connections orelse opts.bench_concurrency) > 1) {
         return fail(diag, error.UnsupportedFeature, "--bind with an explicit port cannot be combined with multiple connections or concurrency (use --connections 1 or omit the port)", .{});

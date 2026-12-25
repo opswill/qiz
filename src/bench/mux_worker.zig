@@ -164,7 +164,7 @@ pub const Base = struct {
         defer alloc.free(query);
         std.mem.writeInt(u16, query[0..2], id, .big);
 
-        const tcp_resp = tcp_compat.query(alloc, ascii.text, server.port, query, self.opts.timeout_ms, self.opts.address_family, self.opts.bind_addr, self.opts.bind_port, self.opts.proxy) catch |err| {
+        const tcp_resp = tcp_compat.query(alloc, ascii.text, server.port, query, self.opts.timeout_ms, self.opts.address_family, self.opts.bind_addr, self.opts.bind_port, null) catch |err| {
             self.recordFailure(server_index, err, self.nowNs() -| start_ns, token);
             return;
         };

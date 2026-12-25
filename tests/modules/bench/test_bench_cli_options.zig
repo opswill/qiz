@@ -126,9 +126,13 @@ test "bench connections accept udp tcp dot doh and doq" {
     defer udp.deinit(std.testing.allocator);
     try qiz.validate.options(&udp);
 
-    var udp_proxy = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "example.com", "--proxy", "socks5://127.0.0.1:1080", "--connections", "1" });
+    var udp_proxy = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "example.com", "--proxy", "socks5://127.0.0.1:1080" });
     defer udp_proxy.deinit(std.testing.allocator);
     try std.testing.expectError(error.UnsupportedFeature, qiz.validate.options(&udp_proxy));
+
+    var doh_proxy = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "@https://dns.google/dns-query", "example.com", "--proxy", "socks5://127.0.0.1:1080" });
+    defer doh_proxy.deinit(std.testing.allocator);
+    try std.testing.expectError(error.UnsupportedFeature, qiz.validate.options(&doh_proxy));
 
     var tcp = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "example.com", "--tcp", "--connections", "1" });
     defer tcp.deinit(std.testing.allocator);

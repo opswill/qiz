@@ -49,7 +49,6 @@ pub fn windowForIndex(concurrency: usize, conn_count: usize, conn_index: usize, 
 
 fn udpConnectionCount(opts: *const Options) u32 {
     if (opts.bench_connections) |connections| return @min(connections, opts.bench_concurrency);
-    if (opts.proxy != null) return 0;
     if (udpMultiplexingEligible(opts)) return udpMultiplexSocketCount(opts);
     return opts.bench_concurrency;
 }
@@ -78,7 +77,6 @@ pub fn udpIocpMultiplexingEligible(opts: *const Options) bool {
 }
 
 fn udpMultiplexOptionsEligible(opts: *const Options) bool {
-    if (opts.proxy != null) return false;
     if (opts.fail_idmismatch) return false;
     return multiplexBaseEligible(opts);
 }
@@ -86,7 +84,6 @@ fn udpMultiplexOptionsEligible(opts: *const Options) bool {
 pub fn tcpMultiplexingEligible(opts: *const Options) bool {
     if (!io_events.supportsStreamPoller()) return false;
     if (opts.protocol != .tcp and opts.protocol != .dot) return false;
-    if (opts.proxy != null) return false;
     if (opts.fail_idmismatch) return false;
     return multiplexBaseEligible(opts);
 }
