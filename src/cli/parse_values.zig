@@ -192,6 +192,14 @@ pub fn parseDurationSec(text: []const u8) !u32 {
 }
 
 pub fn parseDurationMs(text: []const u8) !u64 {
+    return parseDurationMsInner(text, false);
+}
+
+pub fn parseDurationMsWithUnit(text: []const u8) !u64 {
+    return parseDurationMsInner(text, true);
+}
+
+fn parseDurationMsInner(text: []const u8, require_unit: bool) !u64 {
     if (text.len == 0) return error.InvalidDuration;
     inline for (.{
         .{ "ms", @as(u64, 1) },
@@ -200,10 +208,13 @@ pub fn parseDurationMs(text: []const u8) !u64 {
         .{ "h", @as(u64, 3_600_000) },
     }) |suffix| {
         if (std.mem.endsWith(u8, text, suffix[0])) {
-            const n = std.fmt.parseInt(u64, text[0 .. text.len - suffix[0].len], 10) catch return error.InvalidDuration;
+            const digits = text[0 .. text.len - suffix[0].len];
+            if (digits.len == 0) return error.InvalidDuration;
+            const n = std.fmt.parseInt(u64, digits, 10) catch return error.InvalidDuration;
             return std.math.mul(u64, n, suffix[1]) catch error.InvalidDuration;
         }
     }
+    if (require_unit) return error.InvalidDuration;
     return std.fmt.parseInt(u64, text, 10) catch error.InvalidDuration;
 }
 
@@ -352,7 +363,7 @@ fn parseServer(allocator: std.mem.Allocator, raw: []const u8, port_override: ?u1
     }
 
     var host = text;
-    var port = port_override orelse default_port;
+    var port = if (prefer_uri_port and hint != null) default_port else (port_override orelse default_port);
     var port_explicit = !prefer_uri_port and port_override != null;
     if (text.len > 0 and text[0] == '[') {
         const end = std.mem.findScalar(u8, text, ']') orelse return error.InvalidServer;

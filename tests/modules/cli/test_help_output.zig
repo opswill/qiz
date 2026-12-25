@@ -81,7 +81,8 @@ test "bench help lists workload and shared option groups" {
     try std.testing.expect(std.mem.find(u8, text, "--fail <condition>") != null);
     try std.testing.expect(std.mem.find(u8, text, "repeatable or comma-separated") != null);
     try std.testing.expect(std.mem.find(u8, text, "-c, --count <n>") != null);
-    try std.testing.expect(std.mem.find(u8, text, "-d, --duration <n>[ms|s|m|h]") != null);
+    try std.testing.expect(std.mem.find(u8, text, "-d, --duration <n><ms|s|m|h>") != null);
+    try std.testing.expect(std.mem.find(u8, text, "Default auto-sized from concurrency") != null);
     try std.testing.expect(std.mem.find(u8, text, "-P, --protocol <udp|tcp|dot|doh|doq>") != null);
     try std.testing.expect(std.mem.find(u8, text, "Typed file lines conflict with --type") != null);
     try std.testing.expect(std.mem.find(u8, text, "@server accepts URI schemes (udp/tcp/tls/https/quic://)") != null);

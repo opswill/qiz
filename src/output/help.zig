@@ -227,8 +227,9 @@ const diff_help =
     \\  --tls-server-name, --tls-ca-file, --insecure, --doh-*, --http*
     \\  --rd/--cd/--ad, --dnssec/--no-dnssec, --edns/--no-edns, --bufsize, --edns-option
     \\  --ecs, --cookie, --nsid, --padding
-    \\  Note: DoH options do not imply --doh in diff; -p and --doh-path only apply to servers
-    \\  without an explicit URI port or path. Per-server TLS/DoH overrides may be appended as
+    \\  Note: DoH options do not imply --doh in diff; -p only applies to servers without an
+    \\  explicit URI scheme or port, and --doh-path only applies to servers without an explicit
+    \\  URI path. Per-server TLS/DoH overrides may be appended as
     \\  URI fragments: #<opt>[=<val>][&...] (tls-server-name, tls-ca-file, insecure,
     \\  http-version, http1..3, doh-method, doh-header; RFC 3986 %XX decoding).
     \\  Run qiz -h for full option details.
@@ -303,6 +304,7 @@ const verify_help =
     \\  --trust-anchor-file <path>            Load DS/DNSKEY, BIND trust-anchors, or IANA XML; repeatable
     \\  --no-default-anchors                  Disable built-in IANA root trust anchors
     \\  --verify-time <time>                  Override signature validation time (UTC)
+    \\                                        Format: ISO-8601, YYYYMMDDHHMMSS, Unix seconds, or [+-]<n>[s|m|h|d]
     \\                                        Does not change the DNS data being queried
     \\  --max-queries <n>                     Maximum DNS requests, including retries, default 64
     \\
@@ -418,11 +420,12 @@ const bench_help =
     \\  --seed <n>                            Reproducible random seed
     \\  --random-label <len>                  Add a random left label
     \\  -c, --count <n>                       Query count, default 1000
-    \\  -d, --duration <n>[ms|s|m|h]          Time-limited run, e.g. 30s
+    \\  -d, --duration <n><ms|s|m|h>          Time-limited run (unit required), e.g. 30s
     \\                                        Excludes --count
     \\  -C, --concurrency <n>                 Maximum in-flight queries, default 1
     \\  --rate <qps>                          Start-rate limit
     \\  --connections <n>                     Protocol connection/session pool size
+    \\                                        Default auto-sized from concurrency
     \\  --warmup <n|duration>                 Warmup excluded from statistics
     \\  --retries <n>                         Retry count, default 0
     \\

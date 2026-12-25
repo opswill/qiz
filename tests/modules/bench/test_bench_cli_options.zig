@@ -101,10 +101,17 @@ test "bench fail conditions and progress parse" {
     try qiz.validate.options(&opts);
 }
 
-test "bench duration suffix rejects overflow" {
+test "bench duration suffix rejects overflow and bare numbers" {
     var buf: [32]u8 = undefined;
     const too_large_seconds = try std.mem.print(&buf, "{d}s", .{std.math.maxInt(u64) / 1000 + 1});
     try std.testing.expectError(error.InvalidDuration, qiz.cli.parse(std.testing.allocator, &.{ "bench", "example.com", "--duration", too_large_seconds }));
+    try std.testing.expectError(error.InvalidDuration, qiz.cli.parse(std.testing.allocator, &.{ "bench", "example.com", "--duration", "30" }));
+    try std.testing.expectError(error.InvalidDuration, qiz.cli.parse(std.testing.allocator, &.{ "bench", "example.com", "-d", "30" }));
+    try std.testing.expectError(error.InvalidDuration, qiz.cli.parse(std.testing.allocator, &.{ "bench", "example.com", "-d=s" }));
+
+    var diag: qiz.cli.Diagnostic = .{};
+    try std.testing.expectError(error.InvalidDuration, qiz.cli.parseWithDiagnostic(std.testing.allocator, &.{ "bench", "example.com", "-jd", "30" }, &diag));
+    try std.testing.expect(std.mem.find(u8, diag.message(), "expected <n><ms|s|m|h>") != null);
 }
 
 test "bench count and duration conflict only when count is explicit" {

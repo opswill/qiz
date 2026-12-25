@@ -383,10 +383,10 @@ qiz bench @quic://dns.adguard-dns.com example.com A --connections 4 --concurrenc
 | 参数 | 说明 |
 |---|---|
 | `-c, --count <n>` | 目标查询数，默认 `1000`（与 `--duration` 互斥） |
-| `-d, --duration <n>[ms\|s\|m\|h]` | 按时长压测（如 `30s`、`5m`） |
+| `-d, --duration <n><ms\|s\|m\|h>` | 按时长压测，必须带单位（如 `30s`、`5m`） |
 | `-C, --concurrency <n>` | 最大在飞查询数，默认 `1` |
 | `--rate <qps>` | 全局启动限速 |
-| `--connections <n>` | 协议连接或会话池大小（UDP + `--proxy` 下不支持） |
+| `--connections <n>` | 协议连接或会话池大小，默认按并发与协议自动缩放（UDP + `--proxy` 下不支持） |
 | `--warmup <n\|duration>` | 预热查询数或时长，不计入统计 |
 | `-f, --file <path>` | 从文件或 `-`（stdin）读取查询集（上限 1 MiB；与位置 `name`、`--class` 互斥；可重复或逗号分隔 `--type` 供未写类型的文件行使用） |
 | `--file-mode <cycle\|random>` | 文件遍历模式，默认 `cycle` |
