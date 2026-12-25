@@ -208,6 +208,20 @@ test "bench validates zero warmup, zero random-label, empty jsonl, reverse+rando
     defer seed_only.deinit(std.testing.allocator);
     try std.testing.expectError(error.UnsupportedFeature, qiz.validate.options(&seed_only));
 
+    var seed_cycle_file = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "--file", "queries.txt", "--seed", "7" });
+    defer seed_cycle_file.deinit(std.testing.allocator);
+    var seed_diag: qiz.validate.Diagnostic = .{};
+    try std.testing.expectError(error.UnsupportedFeature, qiz.validate.optionsWithDiagnostic(&seed_cycle_file, &seed_diag));
+    try std.testing.expectEqualStrings("--seed requires --file-mode random, --shuffle, or --random-label", seed_diag.message());
+
+    var seed_shuffle_file = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "--file", "queries.txt", "--shuffle", "--seed", "7" });
+    defer seed_shuffle_file.deinit(std.testing.allocator);
+    try qiz.validate.options(&seed_shuffle_file);
+
+    var seed_random_file = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "--file", "queries.txt", "--file-mode", "random", "--seed", "7" });
+    defer seed_random_file.deinit(std.testing.allocator);
+    try qiz.validate.options(&seed_random_file);
+
     var seed_random_label = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "example.com", "--random-label", "8", "--seed", "7" });
     defer seed_random_label.deinit(std.testing.allocator);
     try qiz.validate.options(&seed_random_label);

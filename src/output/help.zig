@@ -138,7 +138,7 @@ const query_help =
     \\                                        Typed file lines conflict with --type
     \\  --class <class>                       Query class, default IN; not with --file
     \\  -r, --reverse <ip>                    Reverse PTR lookup
-    \\  -f, --file <path>                     Query file or '-' for stdin; excludes name/class
+    \\  -f, --file <path>                     Query file or '-' for stdin; excludes name/class/-r
     \\  --search, --no-search                 Use system DNS search list on NXDOMAIN, default off
     \\  --ndots <n>                           Dot threshold (0..15) for search list; implies --search
     \\  --idn, --no-idn                       Toggle Punycode conversion, default on
@@ -190,7 +190,8 @@ const query_help =
     \\  -v, --verbose                         Detailed human diagnostics (with --json, adds diagnostics object)
     \\
     \\Runtime:
-    \\  -T, --timeout <ms|duration>           Network timeout, default 5000ms; excludes host lookup
+    \\  -T, --timeout <ms|duration>           Network timeout, default 5000ms (e.g. 2s or 500ms; bare number is ms)
+    \\                                        Excludes host lookup
     \\  --retries <n>                         Retry count, default 2
     \\  -h, --help                            Show query help
     \\  -V, --version                         Show version
@@ -381,7 +382,8 @@ const whois_help =
     \\
     \\RDAP:
     \\  --rdap-base <https-url>               Direct HTTPS RDAP base
-    \\  -T, --timeout <ms|duration>           Network timeout, default 3000ms per endpoint; excludes host lookup
+    \\  -T, --timeout <ms|duration>           Network timeout, default 3000ms per endpoint (e.g. 5s or 500ms; bare number is ms)
+    \\                                        Excludes host lookup
     \\
     \\Network, TLS, and IDN:
     \\  -4/--ipv4, -6/--ipv6, --bind, --proxy/--no-proxy
@@ -414,7 +416,7 @@ const bench_help =
     \\                                        With --file, supplies types for untyped lines
     \\                                        Typed file lines conflict with --type
     \\  --class <class>                       Query class, default IN; not with --file
-    \\  -f, --file <path>                     Query file or '-' for stdin; excludes name/class
+    \\  -f, --file <path>                     Query file or '-' for stdin; excludes name/class/-r
     \\  --file-mode <cycle|random>            File selection, default cycle
     \\  --shuffle                             Shuffle file once
     \\  --seed <n>                            Reproducible random seed

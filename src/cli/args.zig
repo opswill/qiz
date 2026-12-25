@@ -646,7 +646,7 @@ fn formatParseDiagnostic(diag: *Diagnostic, err: anyerror, token: []const u8, va
         error.InvalidDuration => if (duration_requires_unit)
             diag.set("invalid duration '{s}' (expected <n><ms|s|m|h>, e.g. 30s or 500ms)", .{subject})
         else
-            diag.set("invalid duration '{s}' (expected <n>[ms|s|m|h])", .{subject}),
+            diag.set("invalid duration '{s}' (expected <n>[ms|s|m|h], e.g. 2s or 500ms; bare number is ms)", .{subject}),
         error.InvalidTtlTolerance => diag.set("invalid --ttl-tolerance '{s}' (expected seconds or <n>[s|m|h|d])", .{subject}),
         error.ReverseTypeConflict => diag.set("-r/--reverse lookup requires PTR type", .{}),
         error.ReversePositionalConflict => diag.set("-r/--reverse cannot be combined with positional argument '{s}'", .{token}),
