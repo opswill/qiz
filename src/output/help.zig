@@ -139,22 +139,22 @@ const query_help =
     \\  --class <class>                       Query class, default IN; not with --file
     \\  -r, --reverse <ip>                    Reverse PTR lookup
     \\  -f, --file <path>                     Query file or '-' for stdin; excludes name/class/-r
-    \\  --search, --no-search                 Use system DNS search list on NXDOMAIN, default off
+    \\  --search                              Use system DNS search list on NXDOMAIN, default off
     \\  --ndots <n>                           Dot threshold (0..15) for search list; implies --search
-    \\  --idn, --no-idn                       Toggle Punycode conversion, default on
+    \\  --no-idn                              Disable Punycode conversion (IDN enabled by default)
     \\
     \\Transport:
     \\  -P, --protocol <udp|tcp|dot|doh|doq>  Select DNS transport
     \\  --udp, --tcp, --dot, --doh, --doq     Transport shortcuts
-    \\  --tcp-fallback, --no-tcp-fallback     UDP truncation fallback; UDP only
+    \\  --no-tcp-fallback                     Disable UDP truncation fallback; UDP only
     \\  Note: @server URI schemes select transport automatically: udp/tcp://, tls:// (DoT), https:// (DoH), quic:// (DoQ).
+    \\  Note: Repeating non-repeatable options or combining conflicting options/URI overrides fails with exit code 2.
     \\
     \\Network:
     \\  -4, --ipv4                            Force IPv4
     \\  -6, --ipv6                            Force IPv6
     \\  --bind <addr>                         Bind source address (addr[#port], ipv4:port, or [ipv6]:port)
     \\  --proxy <socks5://host:port>          SOCKS5 proxy
-    \\  --no-proxy                            Clear any earlier --proxy option
     \\
     \\TLS (DoT, DoH, DoQ only):
     \\  --tls-server-name <name>              TLS SNI and verification name
@@ -169,22 +169,22 @@ const query_help =
     \\  --http1, --http2, --http3             HTTP/1.1, HTTP/2, HTTP/3 shortcuts
     \\
     \\DNS flags:
-    \\  --rd, --no-rd                         Set or clear RD, default on
-    \\  --cd, --no-cd                         Set or clear CD
-    \\  --ad, --no-ad                         Set or clear AD
-    \\  --dnssec, --no-dnssec                 Set or clear EDNS DO
+    \\  --no-rd                               Clear RD (Recursion Desired; enabled by default)
+    \\  --cd                                  Set CD (Checking Disabled)
+    \\  --ad                                  Set AD (Authentic Data)
+    \\  --dnssec                              Set EDNS DO bit
     \\
     \\EDNS:
-    \\  --edns, --no-edns                     Toggle EDNS, default on
+    \\  --no-edns                             Disable EDNS (enabled by default)
     \\  --bufsize <n>                         UDP payload size, default 1232
     \\  --edns-option <code[:hex]>            Raw EDNS option; repeatable
-    \\  --ecs <cidr|ip|0>, --no-ecs           Client Subnet (IP defaults to /24 or /56; 0 = 0.0.0.0/0)
-    \\  --cookie[=hex], --no-cookie           DNS Cookie
-    \\  --nsid, --no-nsid                     NSID
-    \\  --padding <n>, --no-padding           Padding
+    \\  --ecs <cidr|ip|0>                     Client Subnet (IP defaults to /24 or /56; 0 = 0.0.0.0/0)
+    \\  --cookie[=hex]                        DNS Cookie
+    \\  --nsid                                Request NSID
+    \\  --padding <n>                         EDNS padding block length
     \\
     \\Output:
-    \\  -s, --short, --no-short               Answer RDATA only
+    \\  -s, --short                           Answer RDATA only (excludes --json and --verbose)
     \\  -j, --json                            JSON document
     \\  --color <auto|always|never>           Terminal color, default auto (respects NO_COLOR)
     \\  -v, --verbose                         Detailed human diagnostics (with --json, adds diagnostics object)
@@ -211,7 +211,8 @@ const diff_help =
     \\
     \\Query two or more DNS servers concurrently and compare their responses.
     \\By default compares RCODE and normalized Answer RRsets (ignoring TTL and order).
-    \\Servers may mix protocols via URI schemes (e.g. @1.1.1.1 @https://dns.google/dns-query).
+    \\Servers may either all be plain hosts sharing global transport flags, or all use
+    \\URI schemes (e.g. @udp://1.1.1.1 @https://dns.google/dns-query#http2).
     \\
     \\Comparison:
     \\  @server, --server <server>            DNS server; repeatable (at least 2 required)
@@ -222,16 +223,17 @@ const diff_help =
     \\  --ttl-tolerance <sec|duration>        Maximum allowed TTL spread (s/m/h/d; implies ttl comparison)
     \\
     \\Target, transport, DNS, EDNS, and runtime:
-    \\  -p/--port, -t/--type <type> (single), --class <class>, -r/--reverse <ip>, --idn/--no-idn
-    \\  -P/--protocol <udp|tcp|dot|doh|doq>, --udp/--tcp/--dot/--doh/--doq, --tcp-fallback
-    \\  -4/--ipv4, -6/--ipv6, --bind, --proxy/--no-proxy, -T/--timeout <ms|duration>, --retries
+    \\  -p/--port, -t/--type <type> (single), --class <class>, -r/--reverse <ip>, --no-idn
+    \\  -P/--protocol <udp|tcp|dot|doh|doq>, --udp/--tcp/--dot/--doh/--doq, --no-tcp-fallback
+    \\  -4/--ipv4, -6/--ipv6, --bind, --proxy, -T/--timeout <ms|duration>, --retries
     \\  --tls-server-name, --tls-ca-file, --insecure, --doh-*, --http*
-    \\  --rd/--cd/--ad, --dnssec/--no-dnssec, --edns/--no-edns, --bufsize, --edns-option
+    \\  --no-rd, --cd, --ad, --dnssec, --no-edns, --bufsize, --edns-option
     \\  --ecs, --cookie, --nsid, --padding
-    \\  Note: DoH options do not imply --doh in diff; -p only applies to servers without an
-    \\  explicit URI scheme or port, and --doh-path only applies to servers without an explicit
-    \\  URI path. Per-server TLS/DoH overrides may be appended as
-    \\  URI fragments: #<opt>[=<val>][&...] (tls-server-name, tls-ca-file, insecure,
+    \\  Note: Either all servers omit URI schemes (sharing global transport/TLS/DoH flags;
+    \\  DoH flags imply --doh, and -p conflicts with explicit @host:port), or all servers
+    \\  specify a URI scheme (global protocol/port/TLS/DoH/--no-tcp-fallback flags are
+    \\  disallowed; configure each server via <scheme>://host[:port][/path][#opts]).
+    \\  URI fragments accept #<opt>[=<val>][&...] (tls-server-name, tls-ca-file, insecure,
     \\  http-version, http1..3, doh-method, doh-header; RFC 3986 %XX decoding).
     \\  Run qiz -h for full option details.
     \\
@@ -246,8 +248,8 @@ const diff_help =
     \\  1  Responses differed or one or more servers failed
     \\  2  Invalid arguments
     \\
-    \\Not supported: --file, multiple --type values, --short/--no-short, -V/--version,
-    \\  --search/--no-search/--ndots, --root, --parent, --no-tcp-check, --no-edns-check,
+    \\Not supported: --file, multiple --type values, -s/--short, -V/--version,
+    \\  --search/--ndots, --root, --parent, --no-tcp-check, --no-edns-check,
     \\  --follow-cname, --max-queries, verify, whois, and bench options.
     \\
 ;
@@ -269,7 +271,7 @@ const check_help =
     \\  --no-edns-check                       Skip EDNS0 compatibility check
     \\
     \\Network and runtime:
-    \\  -4/--ipv4, -6/--ipv6, --bind, --proxy/--no-proxy, --idn/--no-idn
+    \\  -4/--ipv4, -6/--ipv6, --bind, --proxy, --no-idn
     \\  -T/--timeout <ms|duration>, --retries <n>
     \\
     \\Output:
@@ -284,8 +286,8 @@ const check_help =
     \\  2  Invalid arguments
     \\
     \\Not supported: @server/--server, --port, -t/--type, --class, -r/--reverse, --file,
-    \\  --short/--no-short, -V/--version, --protocol, TLS/DoH, DNS flags, EDNS overrides,
-    \\  --search/--no-search/--ndots, diff, trace, verify, whois, and bench options.
+    \\  -s/--short, -V/--version, --protocol, TLS/DoH, DNS flags, EDNS overrides,
+    \\  --search/--ndots, diff, trace, verify, whois, and bench options.
     \\
 ;
 
@@ -310,9 +312,9 @@ const verify_help =
     \\  --max-queries <n>                     Maximum DNS requests, including retries, default 64
     \\
     \\Target, transport, and runtime:
-    \\  @server, --server, -p/--port, -t/--type, --class (IN only), -r/--reverse, --idn/--no-idn
-    \\  -P/--protocol <udp|tcp|dot|doh|doq>, --udp/--tcp/--dot/--doh/--doq, --tcp-fallback
-    \\  -4/--ipv4, -6/--ipv6, --bind, --proxy/--no-proxy, -T/--timeout <ms|duration>, --retries
+    \\  @server, --server, -p/--port, -t/--type, --class (IN only), -r/--reverse, --no-idn
+    \\  -P/--protocol <udp|tcp|dot|doh|doq>, --udp/--tcp/--dot/--doh/--doq, --no-tcp-fallback
+    \\  -4/--ipv4, -6/--ipv6, --bind, --proxy, -T/--timeout <ms|duration>, --retries
     \\  --tls-server-name, --tls-ca-file, --insecure, --doh-*, --http*
     \\  --bufsize, --ecs, --cookie, --nsid, --padding, --edns-option
     \\  Note: @server accepts URI schemes (udp/tcp/tls/https/quic://) and #opts overrides.
@@ -330,9 +332,8 @@ const verify_help =
     \\  1  Validation failure (BOGUS, INDETERMINATE) or runtime error
     \\  2  Invalid arguments or trust anchor configuration
     \\
-    \\Not supported: --short/--no-short, -V/--version, --no-edns, --rd/--no-rd, --cd/--no-cd,
-    \\  --ad/--no-ad, --dnssec/--no-dnssec, --file, --search/--no-search/--ndots,
-    \\  --follow-cname, diff, check, whois, and bench options.
+    \\Not supported: -s/--short, -V/--version, --no-edns, --no-rd, --cd, --ad, --dnssec,
+    \\  --file, --search/--ndots, --follow-cname, diff, check, whois, and bench options.
     \\
 ;
 
@@ -354,10 +355,10 @@ const trace_help =
     \\  --tcp                                 TCP
     \\
     \\Target, network, DNS, and EDNS:
-    \\  -t/--type <type>, --class <class>, -r/--reverse <ip>, --idn/--no-idn
-    \\  --tcp-fallback/--no-tcp-fallback, -4/--ipv4, -6/--ipv6, --bind, --proxy/--no-proxy
+    \\  -t/--type <type>, --class <class>, -r/--reverse <ip>, --no-idn
+    \\  --no-tcp-fallback, -4/--ipv4, -6/--ipv6, --bind, --proxy
     \\  -T/--timeout <ms|duration>, --retries <n>
-    \\  --cd/--no-cd, --ad/--no-ad, --edns/--no-edns, --bufsize <n>, --edns-option
+    \\  --cd, --ad, --no-edns, --bufsize <n>, --edns-option
     \\  --ecs, --cookie, --nsid, --padding
     \\  Note: RD=0 (no recursion) is fixed; DO=1 (request DNSSEC records) is fixed with EDNS.
     \\  Run qiz -h for target, network, DNS, and EDNS argument details.
@@ -368,8 +369,8 @@ const trace_help =
     \\  -v, --verbose                         Detailed human diagnostics
     \\  -h, --help                            Show trace help
     \\
-    \\Not supported: @server/--server, --port, --file, --short/--no-short,
-    \\  -V/--version, --rd/--no-rd, --dnssec/--no-dnssec, --search/--no-search/--ndots,
+    \\Not supported: @server/--server, --port, --file, -s/--short,
+    \\  -V/--version, --no-rd, --dnssec, --search/--ndots,
     \\  DoT/DoH/DoQ, TLS/DoH settings, diff, check, verify, whois, and bench options.
     \\
 ;
@@ -386,8 +387,8 @@ const whois_help =
     \\                                        Excludes host lookup
     \\
     \\Network, TLS, and IDN:
-    \\  -4/--ipv4, -6/--ipv6, --bind, --proxy/--no-proxy
-    \\  --tls-ca-file <path>, --insecure, --idn/--no-idn
+    \\  -4/--ipv4, -6/--ipv6, --bind, --proxy
+    \\  --tls-ca-file <path>, --insecure, --no-idn
     \\  Run qiz -h for network, TLS, and IDN argument details.
     \\
     \\Output:
@@ -397,8 +398,8 @@ const whois_help =
     \\  -h, --help                            Show whois help
     \\
     \\Not supported: @server/--server, --port, -r/--reverse, --type, --class, --file,
-    \\  --short/--no-short, -V/--version, --search/--no-search/--ndots, DNS transports,
-    \\  DNS flags/EDNS, retries, TCP fallback, TLS server name, DoH, diff, check, verify,
+    \\  -s/--short, -V/--version, --search/--ndots, DNS transports,
+    \\  DNS flags/EDNS, retries, --no-tcp-fallback, TLS server name, DoH, diff, check, verify,
     \\  trace, and bench options.
     \\
 ;
@@ -432,12 +433,12 @@ const bench_help =
     \\  --retries <n>                         Retry count, default 0
     \\
     \\Target, transport, DNS, and EDNS:
-    \\  @server, --server <server>, -p/--port <n>, -r/--reverse <ip>, --idn/--no-idn
-    \\  -P, --protocol <udp|tcp|dot|doh|doq>, --udp/--tcp/--dot/--doh/--doq, --tcp-fallback
-    \\  -4/--ipv4, -6/--ipv6, --bind, --proxy/--no-proxy, -T/--timeout <ms|duration>
+    \\  @server, --server <server>, -p/--port <n>, -r/--reverse <ip>, --no-idn
+    \\  -P, --protocol <udp|tcp|dot|doh|doq>, --udp/--tcp/--dot/--doh/--doq, --no-tcp-fallback
+    \\  -4/--ipv4, -6/--ipv6, --bind, --proxy, -T/--timeout <ms|duration>
     \\  --tls-server-name, --tls-ca-file, --insecure
     \\  --doh-path, --doh-method, --doh-header, --http-version, --http1/--http2/--http3
-    \\  --rd/--cd/--ad, --dnssec/--no-dnssec, --edns, --bufsize, --edns-option
+    \\  --no-rd, --cd, --ad, --dnssec, --no-edns, --bufsize, --edns-option
     \\  --ecs, --cookie, --nsid, --padding
     \\  Note: @server accepts URI schemes (udp/tcp/tls/https/quic://) and #opts overrides.
     \\  Note: DoH defaults to HTTP/1.1; pass --http2 or --http3 explicitly.
@@ -453,7 +454,7 @@ const bench_help =
     \\  -h, --help                            Show benchmark help
     \\
     \\A run with zero successful responses exits nonzero.
-    \\Not supported: --short/--no-short, --verbose, -V/--version, --search/--no-search/--ndots,
+    \\Not supported: -s/--short, --verbose, -V/--version, --search/--ndots,
     \\  diff, check, verify, trace, and whois options.
     \\
 ;

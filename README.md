@@ -158,15 +158,16 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 | `--class <class>` | 查询 class，默认 `IN` |
 | `-r, --reverse <ip>` | IPv4 / IPv6 PTR 反向查询 |
 | `-f, --file <path>` | 批量查询文件（传 `-` 从 stdin 读取），每行 `name [type] [class]`（支持 `#` 注释，文件上限 1 MiB） |
-| `--search`, `--no-search` | 遇 `NXDOMAIN` 时按系统 DNS 搜索域列表展开查询（默认关闭；FQDN 及 `-r/--reverse` 不展开） |
+| `--search` | 遇 `NXDOMAIN` 时按系统 DNS 搜索域列表展开查询（默认关闭；FQDN 及 `-r/--reverse` 不展开） |
 | `--ndots <n>` | 搜索域展开的点号阈值（`0..15`，默认取系统配置或 `1`；隐式启用 `--search`） |
-| `--idn`, `--no-idn` | 开关 Unicode label 的 Punycode 转换（默认开启，不执行完整 IDNA2008 校验） |
+| `--no-idn` | 禁用 Unicode label 的 Punycode 转换（默认开启，不执行完整 IDNA2008 校验） |
 | `-h, --help` | 显示帮助 |
 | `-V, --version` | 显示版本号（仅顶层 `qiz`） |
 | `-v, --verbose` | 输出完整 header、section、EDNS、transport/TLS/HTTP 诊断与 wire hex |
 
 > [!NOTE]
-> 普通 query 中 `--file` 不能与位置 `name` 或显式 `--class` 同时使用；可搭配单个、重复或逗号分隔的 `-t/--type` 为未写类型的文件行指定查询类型（若文件行已自带类型，则与 `--type` 冲突报错）。
+> - 普通 query 中 `--file` 不能与位置 `name` 或显式 `--class` 同时使用；可搭配单个、重复或逗号分隔的 `-t/--type` 为未写类型的文件行指定查询类型（若文件行已自带类型，则与 `--type` 冲突报错）。
+> - CLI 采用严格无 last-wins 规则：除明确可累积参数外，重复传入同一选项（含短/长别名）报 `DuplicateOption`，互斥选项或单 server URI 与全局同名选项冲突报 `OptionConflict`（退出码 `2`）。
 
 ### 协议与网络
 
@@ -177,7 +178,6 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 | `-4, --ipv4`, `-6, --ipv6` | 强制 IPv4 或 IPv6 |
 | `--bind <addr>` | 绑定本地源地址和可选端口（支持 `addr[#port]`、`ipv4:port`、`[ipv6]:port`） |
 | `--proxy <socks5://[user:pass@]host:port>` | 使用 SOCKS5 代理（端口必填；UDP/DoH3/DoQ 需代理支持 UDP ASSOCIATE） |
-| `--no-proxy` | 清除此前指定的 `--proxy` 选项 |
 
 **Server URI、默认端口与 `#fragment` 逐 Server 覆盖：**
 
@@ -192,8 +192,8 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 - URI scheme 会自动选择传输协议与默认端口，无需再额外指定 `--dot`/`--doh`/`--doq`。
 - 显式 scheme 的 `@server` URI 末尾支持 `#<opt>[=<val>][&...]`（`&` 分隔，纯 RFC 3986 `%XX` 解码，不将 `+` 视为空格），直接复用现有参数名：
   - **TLS（DoT / DoH / DoQ）**：`tls-server-name=<name>`、`tls-ca-file=<path>`、`insecure`
-  - **DoH**：`http-version=<1.1|2|3>`、`http1` / `http2` / `http3`、`doh-method=<post|get>`、`doh-header=<name:value>`（可重复，同名头覆盖全局 `--doh-header`）
-- 优先级遵循 **URI 局部 > 全局 CLI > 默认值**；错误诊断与日志会自动剥离 `#fragment`，避免凭证泄漏。
+  - **DoH**：`http-version=<1.1|2|3>`、`http1` / `http2` / `http3`、`doh-method=<post|get>`、`doh-header=<name:value>`（可重复；单 server 下异名头与全局 `--doh-header` 合并，同名头冲突报错）
+- 单 server 模式下，URI 中显式指定的端口、路径或 `#<opt>` 与同名全局 CLI 选项同时出现会报 `OptionConflict`（禁止静默覆盖）；错误诊断会自动剥离 `#fragment`。
 
 ```sh
 # 对比同一 DoH 节点的 HTTP/2 与 HTTP/3
@@ -230,17 +230,17 @@ EDNS 默认开启，默认 UDP payload size 为 `1232`；遇 `BADVERS`/`FORMERR`
 
 | 参数 | 说明 |
 |---|---|
-| `--rd`, `--no-rd` | 设置或清除 RD（默认开启） |
-| `--cd`, `--no-cd` | 设置或清除 CD |
-| `--ad`, `--no-ad` | 设置或清除 AD |
-| `--dnssec`, `--no-dnssec` | 设置或清除 EDNS DO bit |
-| `--edns`, `--no-edns` | 启用或禁用 EDNS |
+| `--no-rd` | 清除 RD（默认开启） |
+| `--cd` | 设置 CD |
+| `--ad` | 设置 AD |
+| `--dnssec` | 设置 EDNS DO bit |
+| `--no-edns` | 禁用 EDNS（默认开启） |
 | `--bufsize <n>` | EDNS UDP payload size，默认 `1232` |
 | `--edns-option <code[:hex]>` | 添加原始 EDNS option，可重复 |
-| `--ecs <cidr\|ip\|0>`, `--no-ecs` | 发送/禁用 EDNS Client Subnet（裸 IP 默认 `/24` 或 `/56`，`0` 为 opt-out） |
-| `--cookie[=hex]`, `--no-cookie` | 发送/禁用 DNS Cookie（省略值时自动生成；传值须使用 `--cookie=<hex>`） |
-| `--nsid`, `--no-nsid` | 请求/禁用 NSID |
-| `--padding <n>`, `--no-padding` | 添加/禁用固定长度 EDNS padding |
+| `--ecs <cidr\|ip\|0>` | 发送 EDNS Client Subnet（裸 IP 默认 `/24` 或 `/56`，`0` 为 opt-out） |
+| `--cookie[=hex]` | 发送 DNS Cookie（省略值时自动生成；传值须使用 `--cookie=<hex>`） |
+| `--nsid` | 请求 NSID |
+| `--padding <n>` | 添加固定长度 EDNS padding |
 
 > [!NOTE]
 > `--no-edns` 不能与 DNSSEC、ECS、Cookie、NSID、padding、bufsize 或 raw EDNS option 同时使用。
@@ -249,13 +249,13 @@ EDNS 默认开启，默认 UDP payload size 为 `1232`；遇 `BADVERS`/`FORMERR`
 
 | 参数 | 说明 |
 |---|---|
-| `-s, --short`, `--no-short` | 仅输出 answer RDATA（与 `--json`、`--verbose` 互斥；永不着色） |
+| `-s, --short` | 仅输出 answer RDATA（与 `--json`、`--verbose` 互斥；永不着色） |
 | `-j, --json` | 输出 JSON 文档（含 `resolved_ip`；配合 `-v/--verbose` 输出 `diagnostics`；多类型/`--file` 下返回 `responses` 数组；永不着色） |
 | `--color <auto\|always\|never>` | 控制所有子命令的终端着色（默认 `auto`：`stdout`/`stderr` 独立检测 TTY，遵循非空 `NO_COLOR` 与 `TERM=dumb`） |
 | `-v, --verbose` | 在 human 输出后追加 header、完整 section、EDNS、TLS/DoH 诊断与 wire hex |
 | `-T, --timeout <ms\|duration>` | 单次网络超时，支持纯毫秒或 `<n>[ms\|s\|m\|h]`，默认 `5000ms`（不含系统 hostname lookup） |
 | `--retries <n>` | 重试次数（query 默认 `2`，bench 默认 `0`） |
-| `--tcp-fallback`, `--no-tcp-fallback` | UDP 响应 `TC=1` 时自动 TCP 重试（默认开启，仅 UDP 有效） |
+| `--no-tcp-fallback` | 禁用 UDP 响应 `TC=1` 时的自动 TCP 重试（默认开启，仅 UDP 有效） |
 
 ---
 
@@ -263,11 +263,11 @@ EDNS 默认开启，默认 UDP payload size 为 `1232`；遇 `BADVERS`/`FORMERR`
 
 ### `qiz diff` — 多 Server 响应差异对比
 
-并发向 2 台及以上 DNS 服务器发起查询并比对响应结果，默认比对 RCODE 与规范化排序后的 Answer RRset（自动忽略动态 TTL 与记录顺序）。支持按各 server 的 URI scheme 混用不同协议（例如对比本地 UDP 递归与公共 DoH）。
+并发向 2 台及以上 DNS 服务器发起查询并比对响应结果，默认比对 RCODE 与规范化排序后的 Answer RRset（自动忽略动态 TTL 与记录顺序）。支持两种严格隔离模式：**无 scheme 同构模式**（全部 server 共享全局协议/端口/TLS/DoH 参数）与 **URI scheme 自描述模式**（全部 server 显式带 `scheme://` 并在各自 URI 中配置端口、路径与 `#opts`，禁止半混写或叠加全局传输类参数）。
 
 ```sh
 qiz diff @1.1.1.1 @8.8.8.8 example.com A
-qiz diff @192.168.1.1 @https://dns.google/dns-query example.com A --http2
+qiz diff @udp://192.168.1.1 @https://dns.google/dns-query#http2 example.com A
 qiz diff @https://1.1.1.1/dns-query#http2 @https://1.1.1.1/dns-query#http3 example.com A
 qiz diff @1.1.1.1 @8.8.8.8 example.com A --compare answer,flags --ttl-tolerance 10s --json
 ```
@@ -278,7 +278,7 @@ qiz diff @1.1.1.1 @8.8.8.8 example.com A --compare answer,flags --ttl-tolerance 
 | `--compare <section>` | 比对维度：`answer`、`authority`、`additional`、`flags`、`ttl`、`all`（`all` 等价于前四项，不含 `ttl`；可重复或逗号分隔，默认 `answer`） |
 | `--ttl-tolerance <sec\|duration>` | 允许的 TTL 最大偏差，支持纯秒数或 `<n>[s\|m\|h\|d]`（隐式开启 `ttl` 比对） |
 
-- 支持 `-r/--reverse`、`-v/--verbose`、`--json` 及全局传输/TLS/DoH/DNS/EDNS 参数；拒绝 `--file`、多 `-t/--type`、`--short`、`--search`/`--ndots` 与 `-V`。
+- 支持 `-r/--reverse`、`-v/--verbose`、`--json` 及 DNS/EDNS/网络参数；无 scheme 模式下可使用全局传输/TLS/DoH 参数（DoH 参数隐式启用 `--doh`，`-p` 与 `@host:port` 冲突）；拒绝 `--file`、多 `-t/--type`、`--short`、`--search`/`--ndots` 与 `-V`。
 - 退出码：`0` = 所有 server 均响应且在选定维度下完全一致；`1` = 存在差异或任一 server 查询失败；`2` = 参数错误。
 
 ### `qiz check` — 域委派与权威 NS 健康检查
@@ -367,7 +367,7 @@ qiz whois --rdap-base https://rdap.arin.net/registry/ 8.8.8.8
 ```
 
 - 默认按 ARIN Bootstrap → RDAP.org → RDAP.net 顺序导航；`--rdap-base <https-url>` 可直接指定端点。
-- 默认超时 `3000` ms（可用 `--timeout` 覆盖）；支持 `-4/-6`、`--bind`、`--proxy`、`--tls-ca-file`、`--insecure`、`--idn/--no-idn`、`--json`、`-v`。
+- 默认超时 `3000` ms（可用 `--timeout` 覆盖）；支持 `-4/-6`、`--bind`、`--proxy`、`--tls-ca-file`、`--insecure`、`--no-idn`、`--json`、`-v`。
 
 ### `qiz bench` — 轻量压测
 

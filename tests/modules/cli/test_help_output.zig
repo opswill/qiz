@@ -22,10 +22,11 @@ test "default help describes query and navigates to commands" {
     try std.testing.expect(std.mem.find(u8, text, "<scheme>://host[:port][/path][#opts]") != null);
     try std.testing.expect(std.mem.find(u8, text, "e.g. @tls://1.1.1.1, @https://dns.google/dns-query#http2") != null);
     try std.testing.expect(std.mem.find(u8, text, "@server URI schemes select transport automatically: udp/tcp://, tls:// (DoT), https:// (DoH), quic:// (DoQ).") != null);
-    try std.testing.expect(std.mem.find(u8, text, "Clear any earlier --proxy option") != null);
+    try std.testing.expect(std.mem.find(u8, text, "--no-proxy") == null);
     try std.testing.expect(std.mem.find(u8, text, "DoH only (implies --doh):") != null);
     try std.testing.expect(std.mem.find(u8, text, "--doh-header <name:value>             Custom HTTP header; repeatable") != null);
-    try std.testing.expect(std.mem.find(u8, text, "-s, --short, --no-short") != null);
+    try std.testing.expect(std.mem.find(u8, text, "-s, --short                           Answer RDATA only") != null);
+    try std.testing.expect(std.mem.find(u8, text, "--no-short") == null);
     try std.testing.expect(std.mem.find(u8, text, "-j, --json") != null);
     try std.testing.expect(std.mem.find(u8, text, "--edns-option <code[:hex]>            Raw EDNS option; repeatable") != null);
     try std.testing.expect(std.mem.find(u8, text, "may be repeated") == null);
@@ -33,7 +34,8 @@ test "default help describes query and navigates to commands" {
     try std.testing.expect(std.mem.find(u8, text, "-r, --reverse <ip>") != null);
     try std.testing.expect(std.mem.find(u8, text, "-4, --ipv4") != null);
     try std.testing.expect(std.mem.find(u8, text, "-6, --ipv6") != null);
-    try std.testing.expect(std.mem.find(u8, text, "--dnssec, --no-dnssec") != null);
+    try std.testing.expect(std.mem.find(u8, text, "--dnssec                              Set EDNS DO bit") != null);
+    try std.testing.expect(std.mem.find(u8, text, "--no-dnssec") == null);
     try std.testing.expect(std.mem.find(u8, text, "--concurrency <n>") == null);
     try std.testing.expect(std.mem.find(u8, text, "+short") == null);
     try std.testing.expect(std.mem.find(u8, text, "+trace") == null);
@@ -50,7 +52,7 @@ test "trace help is scoped to iterative queries" {
     try std.testing.expect(std.mem.find(u8, text, "-j, --json                            Structured delegation chain in JSON") != null);
     try std.testing.expect(std.mem.find(u8, text, "--max-queries") != null);
     try std.testing.expect(std.mem.find(u8, text, "-P, --protocol <udp|tcp>") != null);
-    try std.testing.expect(std.mem.find(u8, text, "--rd/--no-rd, --dnssec/--no-dnssec") != null);
+    try std.testing.expect(std.mem.find(u8, text, "--no-rd, --dnssec") != null);
     try std.testing.expect(std.mem.find(u8, text, "RD=0") != null);
     try std.testing.expect(std.mem.find(u8, text, "DO=1 (request DNSSEC records) is fixed with EDNS") != null);
     try std.testing.expect(std.mem.find(u8, text, "does not validate a DNSSEC chain") != null);
@@ -65,7 +67,8 @@ test "whois help is scoped to RDAP" {
     try std.testing.expect(std.mem.find(u8, text, "qiz whois <ip|cidr|asn|domain>") != null);
     try std.testing.expect(std.mem.find(u8, text, "--rdap-base <https-url>") != null);
     try std.testing.expect(std.mem.find(u8, text, "Network timeout, default 3000") != null);
-    try std.testing.expect(std.mem.find(u8, text, "--no-proxy") != null);
+    try std.testing.expect(std.mem.find(u8, text, "--proxy") != null);
+    try std.testing.expect(std.mem.find(u8, text, "--no-proxy") == null);
     try std.testing.expect(std.mem.find(u8, text, "--doh-method <post|get>") == null);
 }
 

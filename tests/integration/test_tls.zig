@@ -463,7 +463,7 @@ test "diff applies per-server URI #fragment TLS and DoH overrides across DoH1 an
     var h2_joined = false;
     defer if (!h2_joined) h2_thread.join();
 
-    const s1 = try a.print("@https://127.0.0.1:{d}/dns-query#http1&doh-method=get&doh-header=Authorization: Bearer tok-h1&tls-ca-file={s}", .{ h1_port, h1_tls.cert_path });
+    const s1 = try a.print("@https://127.0.0.1:{d}/dns-query#http1&doh-method=get&doh-header=Authorization: Bearer tok-h1&doh-header=X-Shared: global&tls-ca-file={s}", .{ h1_port, h1_tls.cert_path });
     defer a.free(s1);
     const s2 = try a.print("@https://127.0.0.1:{d}/dns-query#http2&doh-header=Authorization: Bearer tok-h2+plus=&doh-header=X-Shared: override%26val&insecure", .{h2_port});
     defer a.free(s2);
@@ -475,8 +475,6 @@ test "diff applies per-server URI #fragment TLS and DoH overrides across DoH1 an
         s2,
         "example.com",
         "A",
-        "--doh-header",
-        "X-Shared: global",
         "--retries=0",
         "--timeout=5000",
         "--json",

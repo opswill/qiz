@@ -38,6 +38,7 @@ pub fn optionsWithDiagnostic(opts: *const Options, diag: ?*Diagnostic) !void {
 
     if (opts.timeout_ms == 0) return fail(diag, error.InvalidTimeout, "--timeout must be greater than 0", .{});
     if (opts.port_override == 0) return fail(diag, error.InvalidPort, "--port must be between 1 and 65535", .{});
+    try validateSingleServerUriConflicts(opts, diag);
     for (opts.servers.items) |server| {
         if (server.port == 0) return fail(diag, error.InvalidPort, "server '{s}' port must be between 1 and 65535", .{server.original});
         if (idn.hasNonAscii(server.host)) {
@@ -104,11 +105,9 @@ pub fn optionsWithDiagnostic(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.proxy) |proxy| {
         if (proxy.port == 0) return fail(diag, error.InvalidProxy, "proxy port must be between 1 and 65535", .{});
     }
-    if (hasAnyProtocol(opts, .doh)) {
-        for (opts.servers.items) |server| {
-            if (server.effectiveProtocol(opts.protocol) == .doh and !validRequestTarget(server.doh_path)) {
-                return fail(diag, error.InvalidDohPath, "DoH path '{s}' must start with '/' and contain no whitespace or '#'", .{server.doh_path});
-            }
+    for (opts.servers.items) |server| {
+        if (server.effectiveProtocol(opts.protocol) == .doh and !validRequestTarget(server.doh_path)) {
+            return fail(diag, error.InvalidDohPath, "DoH path '{s}' must start with '/' and contain no whitespace or '#'", .{server.doh_path});
         }
     }
     if (opts.tls_ca_file) |path| {
@@ -123,23 +122,59 @@ pub fn optionsWithDiagnostic(opts: *const Options, diag: ?*Diagnostic) !void {
             if (!std.unicode.utf8ValidateSlice(sni)) return fail(diag, error.InvalidIdnName, "--tls-server-name is not valid UTF-8", .{});
         }
     }
-    if (!hasAnyProtocol(opts, .doh) and (opts.doh_path_set or opts.doh_method_set or opts.http_version_set or opts.doh_headers.items.len != 0)) {
+    if (opts.protocol != .doh and (opts.doh_path_set or opts.doh_method_set or opts.http_version_set or opts.doh_headers.items.len != 0)) {
         return fail(diag, error.ProtocolConflict, "DoH options (--doh-path, --doh-method, --doh-header, --http-version) require a DoH server or --doh", .{});
     }
-    if (opts.tls_options_set and !hasAnyTlsProtocol(opts)) {
-        if (opts.command == .diff) {
-            return fail(diag, error.ProtocolConflict, "TLS options (--tls-server-name, --tls-ca-file, --insecure) require at least one DoT, DoH, or DoQ server", .{});
-        }
+    if (opts.tls_options_set and opts.protocol != .dot and opts.protocol != .doh and opts.protocol != .doq) {
         return fail(diag, error.ProtocolConflict, "TLS options (--tls-server-name, --tls-ca-file, --insecure) are only valid for DoT, DoH, or DoQ (not '{s}')", .{@tagName(opts.protocol)});
     }
-    if (opts.tcp_fallback_set and !hasAnyProtocol(opts, .udp)) {
-        if (opts.command == .diff) {
-            return fail(diag, error.ProtocolConflict, "--tcp-fallback/--no-tcp-fallback requires at least one UDP server", .{});
-        }
-        return fail(diag, error.ProtocolConflict, "--tcp-fallback/--no-tcp-fallback is only valid for UDP (not '{s}')", .{@tagName(opts.protocol)});
+    if (opts.tcp_fallback_set and opts.protocol != .udp) {
+        return fail(diag, error.ProtocolConflict, "--no-tcp-fallback is only valid for UDP (not '{s}')", .{@tagName(opts.protocol)});
     }
     if (opts.command != .diff and opts.protocol != .udp and opts.protocol != .tcp and opts.servers.items.len == 0) {
         return fail(diag, error.MissingServer, "protocol '{s}' requires an explicit @server", .{@tagName(opts.protocol)});
+    }
+}
+
+fn validateSingleServerUriConflicts(opts: *const Options, diag: ?*Diagnostic) !void {
+    if (opts.command == .diff or opts.servers.items.len != 1) return;
+    const server = opts.servers.items[0];
+    if (opts.protocol_set) {
+        if (server.protocol_hint) |hint| {
+            if (hint != opts.protocol) {
+                return fail(diag, error.ProtocolConflict, "server '{s}' scheme conflicts with explicit protocol '{s}'", .{ server.original, @tagName(opts.protocol) });
+            }
+        }
+    }
+    if (server.port_explicit and opts.port_override != null) {
+        return fail(diag, error.OptionConflict, "conflicting options '-p' and explicit port in server '{s}'", .{server.original});
+    }
+    if (server.doh_path_explicit and opts.doh_path_set) {
+        return fail(diag, error.OptionConflict, "conflicting options '--doh-path' and explicit path in server '{s}'", .{server.original});
+    }
+    if (server.tls_server_name != null and opts.tls_server_name != null) {
+        return fail(diag, error.OptionConflict, "conflicting options '--tls-server-name' and '#tls-server-name' on server '{s}'", .{server.original});
+    }
+    if (server.tls_ca_file != null and opts.tls_ca_file != null) {
+        return fail(diag, error.OptionConflict, "conflicting options '--tls-ca-file' and '#tls-ca-file' on server '{s}'", .{server.original});
+    }
+    if (server.insecure != null and opts.insecure) {
+        return fail(diag, error.OptionConflict, "conflicting options '--insecure' and '#insecure' on server '{s}'", .{server.original});
+    }
+    if (server.http_version) |srv_hv| {
+        if (opts.http_version_set) {
+            return fail(diag, error.OptionConflict, "conflicting options '--{s}' and '#{s}' on server '{s}'", .{ @tagName(opts.http_version), @tagName(srv_hv), server.original });
+        }
+    }
+    if (server.doh_method != null and opts.doh_method_set) {
+        return fail(diag, error.OptionConflict, "conflicting options '--doh-method' and '#doh-method' on server '{s}'", .{server.original});
+    }
+    for (server.doh_headers.items) |srv_hdr| {
+        for (opts.doh_headers.items) |global_hdr| {
+            if (std.mem.eql(u8, srv_hdr.lower_name, global_hdr.lower_name)) {
+                return fail(diag, error.OptionConflict, "conflicting DoH header '{s}' in '--doh-header' and '#doh-header' on server '{s}'", .{ srv_hdr.name, server.original });
+            }
+        }
     }
 }
 
@@ -151,20 +186,11 @@ fn hasAnyProtocol(opts: *const Options, target: Protocol) bool {
     return false;
 }
 
-fn hasAnyTlsProtocol(opts: *const Options) bool {
-    if (opts.command != .diff) return opts.protocol == .dot or opts.protocol == .doh or opts.protocol == .doq;
-    for (opts.servers.items) |server| {
-        const p = server.effectiveProtocol(opts.protocol);
-        if (p == .dot or p == .doh or p == .doq) return true;
-    }
-    return false;
-}
-
 fn validateDiff(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.servers.items.len < 2) {
         return fail(diag, error.MissingServer, "diff requires at least two @server/--server arguments", .{});
     }
-    if (opts.short_option_set) return fail(diag, error.OutputConflict, "diff does not support '--short' or '--no-short'", .{});
+    if (opts.short_requested) return fail(diag, error.OutputConflict, "diff does not support '-s/--short'", .{});
     if (opts.query_file != null) return fail(diag, error.UnsupportedFeature, "diff does not support '--file'", .{});
     if (opts.rdap_base != null) return fail(diag, error.UnsupportedFeature, "diff does not support '--rdap-base'", .{});
     if (opts.trace_roots.items.len != 0) return fail(diag, error.UnsupportedFeature, "diff does not support '--root'", .{});
@@ -173,16 +199,37 @@ fn validateDiff(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.verify_options_set) return fail(diag, error.UnsupportedFeature, "diff does not support verify options", .{});
     if (opts.bench_options_set) return fail(diag, error.UnsupportedFeature, "diff does not support benchmark options", .{});
     if (opts.check_options_set) return fail(diag, error.UnsupportedFeature, "diff does not support check options", .{});
-    if (opts.search_options_set) return fail(diag, error.UnsupportedFeature, "diff does not support --search/--no-search/--ndots", .{});
+    if (opts.search_options_set) return fail(diag, error.UnsupportedFeature, "diff does not support --search/--ndots", .{});
     if (opts.diff_compare.ttl and !opts.diff_compare.answer and !opts.diff_compare.authority and !opts.diff_compare.additional) {
         return fail(diag, error.CompareConflict, "TTL comparison requires at least one RR section (answer, authority, or additional)", .{});
     }
-    if (opts.protocol_set) {
+    var scheme_count: usize = 0;
+    for (opts.servers.items) |server| {
+        if (server.protocol_hint != null) scheme_count += 1;
+    }
+    if (scheme_count > 0 and scheme_count < opts.servers.items.len) {
+        return fail(diag, error.OptionConflict, "diff cannot mix plain servers and URI scheme servers; specify a scheme on all servers or none", .{});
+    }
+    if (scheme_count == opts.servers.items.len) {
+        if (opts.protocol_set) {
+            return fail(diag, error.OptionConflict, "diff with URI scheme servers does not allow global protocol options (-P/--protocol, --udp..--doq)", .{});
+        }
+        if (opts.port_override != null) {
+            return fail(diag, error.OptionConflict, "diff with URI scheme servers does not allow global -p/--port; specify :port in each server URI", .{});
+        }
+        if (opts.tcp_fallback_set) {
+            return fail(diag, error.OptionConflict, "diff with URI scheme servers does not allow global --no-tcp-fallback", .{});
+        }
+        if (opts.tls_options_set) {
+            return fail(diag, error.OptionConflict, "diff with URI scheme servers does not allow global TLS options; use #<opt> in each server URI", .{});
+        }
+        if (opts.doh_path_set or opts.doh_method_set or opts.http_version_set or opts.doh_headers.items.len != 0) {
+            return fail(diag, error.OptionConflict, "diff with URI scheme servers does not allow global DoH options; use /path or #<opt> in each server URI", .{});
+        }
+    } else if (opts.port_override != null) {
         for (opts.servers.items) |server| {
-            if (server.protocol_hint) |hint| {
-                if (hint != opts.protocol) {
-                    return fail(diag, error.ProtocolConflict, "server '{s}' scheme conflicts with explicit protocol '{s}'", .{ server.original, @tagName(opts.protocol) });
-                }
+            if (server.port_explicit) {
+                return fail(diag, error.OptionConflict, "conflicting options '-p' and explicit port in server '{s}'", .{server.original});
             }
         }
     }
@@ -199,13 +246,13 @@ fn validateCheck(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.dns_flags_set or opts.edns_options_set or opts.tcp_fallback_set) {
         return fail(diag, error.UnsupportedFeature, "check manages DNS flags, EDNS, and TCP probing automatically", .{});
     }
-    if (opts.short_option_set) return fail(diag, error.OutputConflict, "check does not support '--short' or '--no-short'", .{});
+    if (opts.short_requested) return fail(diag, error.OutputConflict, "check does not support '-s/--short'", .{});
     if (opts.rdap_base != null) return fail(diag, error.UnsupportedFeature, "check does not support '--rdap-base'", .{});
     if (opts.trace_follow_cname) return fail(diag, error.UnsupportedFeature, "check does not support '--follow-cname'", .{});
     if (opts.verify_options_set) return fail(diag, error.UnsupportedFeature, "check does not support verify options", .{});
     if (opts.bench_options_set) return fail(diag, error.UnsupportedFeature, "check does not support benchmark options", .{});
     if (opts.diff_options_set) return fail(diag, error.UnsupportedFeature, "check does not support diff options", .{});
-    if (opts.search_options_set) return fail(diag, error.UnsupportedFeature, "check does not support --search/--no-search/--ndots", .{});
+    if (opts.search_options_set) return fail(diag, error.UnsupportedFeature, "check does not support --search/--ndots", .{});
     if (opts.max_queries == 0) return fail(diag, error.InvalidCount, "--max-queries must be greater than 0", .{});
     try validateServerList(opts.trace_roots.items, opts, diag, "root");
     try validateServerList(opts.check_parents.items, opts, diag, "parent");
@@ -229,19 +276,18 @@ fn validateQuery(opts: *const Options, diag: ?*Diagnostic) !void {
     }
     if (opts.ndots) |ndots| {
         if (ndots > 15) return fail(diag, error.InvalidNdots, "--ndots must be between 0 and 15", .{});
-        if (!opts.search) return fail(diag, error.SearchConflict, "--ndots cannot be combined with --no-search", .{});
     }
 }
 
 fn validateVerify(opts: *const Options, diag: ?*Diagnostic) !void {
-    if (opts.short_option_set) return fail(diag, error.OutputConflict, "verify does not support '--short' or '--no-short'", .{});
+    if (opts.short_requested) return fail(diag, error.OutputConflict, "verify does not support '-s/--short'", .{});
     if (opts.query_file != null) return fail(diag, error.UnsupportedFeature, "verify does not support '--file'", .{});
     if (opts.rdap_base != null) return fail(diag, error.UnsupportedFeature, "verify does not support '--rdap-base'", .{});
     if (opts.trace_follow_cname) return fail(diag, error.UnsupportedFeature, "verify does not support '--follow-cname'", .{});
     if (opts.bench_options_set) return fail(diag, error.UnsupportedFeature, "verify does not support benchmark options", .{});
     if (opts.diff_options_set) return fail(diag, error.UnsupportedFeature, "verify does not support diff options", .{});
     if (opts.check_options_set) return fail(diag, error.UnsupportedFeature, "verify does not support check options", .{});
-    if (opts.search_options_set) return fail(diag, error.UnsupportedFeature, "verify does not support --search/--no-search/--ndots", .{});
+    if (opts.search_options_set) return fail(diag, error.UnsupportedFeature, "verify does not support --search/--ndots", .{});
     if (opts.verify_iterative) {
         if (opts.servers.items.len != 0) {
             return fail(diag, error.UnsupportedFeature, "verify --iterative does not accept @server/--server; use --root <server> instead", .{});
@@ -271,7 +317,7 @@ fn validateVerify(opts: *const Options, diag: ?*Diagnostic) !void {
         return fail(diag, error.UnsupportedFeature, "verify requires EDNS with DO=1; --no-edns is not supported", .{});
     }
     if (opts.dns_flags_set) {
-        return fail(diag, error.UnsupportedFeature, "verify manages RD, CD, AD, and DO automatically; DNS flag overrides (--rd/--cd/--ad/--dnssec) are not supported", .{});
+        return fail(diag, error.UnsupportedFeature, "verify manages RD, CD, AD, and DO automatically; DNS flag overrides (--no-rd/--cd/--ad/--dnssec) are not supported", .{});
     }
     if (opts.max_queries == 0) {
         return fail(diag, error.InvalidCount, "--max-queries must be greater than 0", .{});
@@ -305,9 +351,9 @@ fn validateTrace(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.bench_options_set) return fail(diag, error.UnsupportedFeature, "trace does not support benchmark options", .{});
     if (opts.diff_options_set) return fail(diag, error.UnsupportedFeature, "trace does not support diff options", .{});
     if (opts.check_options_set) return fail(diag, error.UnsupportedFeature, "trace does not support check options", .{});
-    if (opts.search_options_set) return fail(diag, error.UnsupportedFeature, "trace does not support --search/--no-search/--ndots", .{});
-    if (opts.short_option_set) {
-        return fail(diag, error.OutputConflict, "trace does not support '--short' or '--no-short'", .{});
+    if (opts.search_options_set) return fail(diag, error.UnsupportedFeature, "trace does not support --search/--ndots", .{});
+    if (opts.short_requested) {
+        return fail(diag, error.OutputConflict, "trace does not support '-s/--short'", .{});
     }
     if (opts.protocol != .udp and opts.protocol != .tcp) {
         return fail(diag, error.ProtocolConflict, "trace only supports UDP or TCP (not '{s}')", .{@tagName(opts.protocol)});
@@ -316,7 +362,7 @@ fn validateTrace(opts: *const Options, diag: ?*Diagnostic) !void {
         return fail(diag, error.ProtocolConflict, "trace does not support TLS or DoH options", .{});
     }
     if (opts.trace_fixed_flags_set) {
-        return fail(diag, error.UnsupportedFeature, "trace fixes RD=0 and DO=1; --rd/--no-rd/--dnssec/--no-dnssec cannot override them", .{});
+        return fail(diag, error.UnsupportedFeature, "trace fixes RD=0 and DO=1; --no-rd/--dnssec cannot override them", .{});
     }
     if (opts.max_queries == 0) return fail(diag, error.InvalidCount, "--max-queries must be greater than 0", .{});
     try validateRoots(opts, diag);
@@ -357,7 +403,7 @@ fn validateServerList(items: []const Server, opts: *const Options, diag: ?*Diagn
 }
 
 fn validateBench(opts: *const Options, diag: ?*Diagnostic) !void {
-    if (opts.short_option_set) return fail(diag, error.OutputConflict, "bench does not support '--short' or '--no-short'", .{});
+    if (opts.short_requested) return fail(diag, error.OutputConflict, "bench does not support '-s/--short'", .{});
     if (opts.verbose) return fail(diag, error.UnsupportedFeature, "bench does not support '--verbose'", .{});
     if (opts.rdap_base != null) return fail(diag, error.UnsupportedFeature, "bench does not support '--rdap-base'", .{});
     if (opts.trace_roots.items.len != 0) return fail(diag, error.UnsupportedFeature, "bench does not support '--root'", .{});
@@ -366,7 +412,7 @@ fn validateBench(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.verify_options_set) return fail(diag, error.UnsupportedFeature, "bench does not support verify options", .{});
     if (opts.diff_options_set) return fail(diag, error.UnsupportedFeature, "bench does not support diff options", .{});
     if (opts.check_options_set) return fail(diag, error.UnsupportedFeature, "bench does not support check options", .{});
-    if (opts.search_options_set) return fail(diag, error.UnsupportedFeature, "bench does not support --search/--no-search/--ndots", .{});
+    if (opts.search_options_set) return fail(diag, error.UnsupportedFeature, "bench does not support --search/--ndots", .{});
     if (opts.servers.items.len > 1) return fail(diag, error.MultipleServersUnsupported, "bench only supports a single @server/--server", .{});
     if (opts.bench_count == 0) return fail(diag, error.InvalidCount, "--count must be greater than 0", .{});
     if (opts.bench_duration_ms == 0) return fail(diag, error.InvalidDuration, "--duration must be greater than 0", .{});
@@ -414,14 +460,14 @@ fn validateRdap(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.name == null and !opts.help and !opts.version) {
         return fail(diag, error.MissingName, "missing RDAP target (<ip|cidr|asn|domain>)", .{});
     }
-    if (opts.short_option_set) return fail(diag, error.UnsupportedFeature, "whois does not support '--short' or '--no-short'", .{});
+    if (opts.short_requested) return fail(diag, error.UnsupportedFeature, "whois does not support '-s/--short'", .{});
     if (opts.retries_set) return fail(diag, error.UnsupportedFeature, "whois does not support '--retries'", .{});
     if (opts.servers.items.len != 0 or opts.protocol_set) {
         return fail(diag, error.UnsupportedFeature, "whois does not support DNS @server or protocol options", .{});
     }
     if (opts.dns_target_options_set) return fail(diag, error.UnsupportedFeature, "whois does not support DNS target options (-r/--reverse, --type, --class, --port, --file)", .{});
     if (opts.dns_flags_set or opts.edns_options_set or opts.tcp_fallback_set) {
-        return fail(diag, error.UnsupportedFeature, "whois does not support DNS flags, EDNS, or --tcp-fallback options", .{});
+        return fail(diag, error.UnsupportedFeature, "whois does not support DNS flags, EDNS, or --no-tcp-fallback options", .{});
     }
     if (opts.trace_roots.items.len != 0 or opts.trace_follow_cname or opts.max_queries_set or opts.verify_options_set or opts.bench_options_set or opts.diff_options_set or opts.check_options_set or opts.search_options_set) {
         return fail(diag, error.UnsupportedFeature, "whois does not support trace, verify, diff, check, search, or benchmark options", .{});

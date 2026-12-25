@@ -158,15 +158,16 @@ Class names that are not built in require `CLASS<n>` or a number. For example, s
 | `--class <class>` | Query class, default `IN` |
 | `-r, --reverse <ip>` | Reverse PTR lookup (IPv4 or IPv6) |
 | `-f, --file <path>` | Batch query file (or `-` for stdin) with `name [type] [class]` per line (`#` comments supported; 1 MiB limit) |
-| `--search`, `--no-search` | Expand queries using the system DNS search list on `NXDOMAIN` (off by default; skipped for FQDNs and `-r/--reverse`) |
+| `--search` | Expand queries using the system DNS search list on `NXDOMAIN` (off by default; skipped for FQDNs and `-r/--reverse`) |
 | `--ndots <n>` | Dot threshold (`0..15`) for search-list ordering (defaults to system config or `1`; implies `--search`) |
-| `--idn`, `--no-idn` | Toggle Punycode conversion for Unicode labels (enabled by default; does not run full IDNA2008 validation) |
+| `--no-idn` | Disable Punycode conversion for Unicode labels (enabled by default; does not run full IDNA2008 validation) |
 | `-h, --help` | Show help |
 | `-V, --version` | Show version (top-level `qiz` only) |
 | `-v, --verbose` | Print full DNS header, sections, EDNS, transport/TLS/HTTP diagnostics, and wire hex |
 
 > [!NOTE]
-> In normal query mode, `--file` cannot be combined with a positional `name` or explicit `--class`; single, repeatable, or comma-separated `-t/--type` may be supplied for untyped lines (lines that already include a type conflict with `--type`).
+> - In normal query mode, `--file` cannot be combined with a positional `name` or explicit `--class`; single, repeatable, or comma-separated `-t/--type` may be supplied for untyped lines (lines that already include a type conflict with `--type`).
+> - CLI parsing enforces strict no-last-wins rules: repeating any non-repeatable option (including short/long aliases) fails with `DuplicateOption`, and mutually exclusive options or conflicting single-server URI overrides fail with `OptionConflict` (exit code `2`).
 
 ### Protocols and Networking
 
@@ -177,7 +178,6 @@ Class names that are not built in require `CLASS<n>` or a number. For example, s
 | `-4, --ipv4`, `-6, --ipv6` | Force IPv4 or IPv6 |
 | `--bind <addr>` | Bind local source address and optional port (`addr[#port]`, `ipv4:port`, or `[ipv6]:port`) |
 | `--proxy <socks5://[user:pass@]host:port>` | SOCKS5 proxy (port required; UDP/DoH3/DoQ require UDP ASSOCIATE support) |
-| `--no-proxy` | Clear any earlier `--proxy` option |
 
 **Server URIs, default ports, and per-server `#fragment` overrides:**
 
@@ -192,8 +192,8 @@ Class names that are not built in require `CLASS<n>` or a number. For example, s
 - URI schemes select the transport and default port automatically (no need to also pass `--dot`/`--doh`/`--doq`).
 - Explicit-scheme `@server` URIs accept trailing `#<opt>[=<val>][&...]` overrides (`&`-separated, RFC 3986 `%XX` percent-decoded without treating `+` as space) reusing existing option names:
   - **TLS (DoT / DoH / DoQ)**: `tls-server-name=<name>`, `tls-ca-file=<path>`, `insecure`
-  - **DoH**: `http-version=<1.1|2|3>`, `http1` / `http2` / `http3`, `doh-method=<post|get>`, and repeatable `doh-header=<name:value>` (overrides same-name global `--doh-header`)
-- Precedence is **URI override > global CLI flag > default**; `#fragment` is redacted from diagnostics to avoid leaking credentials.
+  - **DoH**: `http-version=<1.1|2|3>`, `http1` / `http2` / `http3`, `doh-method=<post|get>`, and repeatable `doh-header=<name:value>` (distinct header names merge with global `--doh-header`; same-name headers conflict)
+- In single-server commands, an explicit URI port, path, or `#<opt>` conflicts with the corresponding global CLI option (`OptionConflict`, no silent override); `#fragment` is stripped from diagnostics.
 
 ```sh
 # Compare HTTP/2 vs HTTP/3 against the same DoH endpoint
@@ -230,17 +230,17 @@ EDNS is enabled by default with a `1232`-byte UDP payload size. `BADVERS`/`FORME
 
 | Option | Description |
 |---|---|
-| `--rd`, `--no-rd` | Set or clear RD (enabled by default) |
-| `--cd`, `--no-cd` | Set or clear CD |
-| `--ad`, `--no-ad` | Set or clear AD |
-| `--dnssec`, `--no-dnssec` | Set or clear EDNS DO bit |
-| `--edns`, `--no-edns` | Enable or disable EDNS |
+| `--no-rd` | Clear RD (enabled by default) |
+| `--cd` | Set CD |
+| `--ad` | Set AD |
+| `--dnssec` | Set EDNS DO bit |
+| `--no-edns` | Disable EDNS (enabled by default) |
 | `--bufsize <n>` | EDNS UDP payload size, default `1232` |
 | `--edns-option <code[:hex]>` | Add raw EDNS option; repeatable |
-| `--ecs <cidr\|ip\|0>`, `--no-ecs` | Send or disable EDNS Client Subnet (bare IPs default to `/24` or `/56`; `0` sends opt-out) |
-| `--cookie[=hex]`, `--no-cookie` | Send or disable DNS Cookie (auto-generated when value is omitted; pass explicit value as `--cookie=<hex>`) |
-| `--nsid`, `--no-nsid` | Request or disable NSID |
-| `--padding <n>`, `--no-padding` | Add or disable fixed-length EDNS padding |
+| `--ecs <cidr\|ip\|0>` | Send EDNS Client Subnet (bare IPs default to `/24` or `/56`; `0` sends opt-out) |
+| `--cookie[=hex]` | Send DNS Cookie (auto-generated when value is omitted; pass explicit value as `--cookie=<hex>`) |
+| `--nsid` | Request NSID |
+| `--padding <n>` | Add fixed-length EDNS padding |
 
 > [!NOTE]
 > `--no-edns` cannot be combined with DNSSEC, ECS, Cookie, NSID, padding, bufsize, or raw EDNS options.
@@ -249,13 +249,13 @@ EDNS is enabled by default with a `1232`-byte UDP payload size. `BADVERS`/`FORME
 
 | Option | Description |
 |---|---|
-| `-s, --short`, `--no-short` | Print answer RDATA only (mutually exclusive with `--json` and `--verbose`; never colorized) |
+| `-s, --short` | Print answer RDATA only (mutually exclusive with `--json` and `--verbose`; never colorized) |
 | `-j, --json` | Emit a JSON document (includes `resolved_ip`; with `-v/--verbose`, includes `diagnostics`; multi-type and `--file` emit a `responses` array; never colorized) |
 | `--color <auto\|always\|never>` | Control ANSI terminal color across all commands (default `auto`: checks TTY independently per stream, respects non-empty `NO_COLOR` and `TERM=dumb`) |
 | `-v, --verbose` | Append header, full sections, EDNS, TLS/DoH diagnostics, and wire hex to human output |
 | `-T, --timeout <ms\|duration>` | Per-query network timeout in ms or `<n>[ms\|s\|m\|h]`, default `5000ms` (excludes system hostname lookup) |
 | `--retries <n>` | Retry count (`2` by default for query, `0` for `bench`) |
-| `--tcp-fallback`, `--no-tcp-fallback` | Retry over TCP when a UDP response has `TC=1` (enabled by default; UDP only) |
+| `--no-tcp-fallback` | Disable automatic TCP retry when a UDP response has `TC=1` (enabled by default; UDP only) |
 
 ---
 
@@ -263,11 +263,11 @@ EDNS is enabled by default with a `1232`-byte UDP payload size. `BADVERS`/`FORME
 
 ### `qiz diff` — Multi-Server Response Diff
 
-Queries two or more DNS servers concurrently and compares their responses. By default it compares RCODE and normalized, sorted Answer RRsets (ignoring dynamic TTL and record order). Servers may mix protocols via URI schemes (e.g. comparing a local UDP resolver against public DoH).
+Queries two or more DNS servers concurrently and compares their responses. By default it compares RCODE and normalized, sorted Answer RRsets (ignoring dynamic TTL and record order). Supports two strictly isolated modes: **plain homogeneous mode** (all servers omit URI schemes and share global protocol/port/TLS/DoH flags) and **URI scheme mode** (all servers include `scheme://` with per-server ports, paths, and `#opts`; half-mixing plain and scheme servers or passing global transport flags is disallowed).
 
 ```sh
 qiz diff @1.1.1.1 @8.8.8.8 example.com A
-qiz diff @192.168.1.1 @https://dns.google/dns-query example.com A --http2
+qiz diff @udp://192.168.1.1 @https://dns.google/dns-query#http2 example.com A
 qiz diff @https://1.1.1.1/dns-query#http2 @https://1.1.1.1/dns-query#http3 example.com A
 qiz diff @1.1.1.1 @8.8.8.8 example.com A --compare answer,flags --ttl-tolerance 10s --json
 ```
@@ -278,7 +278,7 @@ qiz diff @1.1.1.1 @8.8.8.8 example.com A --compare answer,flags --ttl-tolerance 
 | `--compare <section>` | Comparison scope: `answer`, `authority`, `additional`, `flags`, `ttl`, or `all` (`all` covers the first four, excluding `ttl`; repeatable or comma-separated; default `answer`) |
 | `--ttl-tolerance <sec\|duration>` | Maximum allowed TTL spread in seconds or `<n>[s\|m\|h\|d]` (implies `ttl` comparison) |
 
-- Supports `-r/--reverse`, `-v/--verbose`, `--json`, and global transport/TLS/DoH/DNS/EDNS options; rejects `--file`, multiple `-t/--type`, `--short`, `--search`/`--ndots`, and `-V`.
+- Supports `-r/--reverse`, `-v/--verbose`, `--json`, and DNS/EDNS/network options; in plain mode global transport/TLS/DoH flags are supported (DoH flags imply `--doh`, and `-p` conflicts with explicit `@host:port`); rejects `--file`, multiple `-t/--type`, `--short`, `--search`/`--ndots`, and `-V`.
 - Exit codes: `0` = all servers responded and matched; `1` = responses differed or any server failed; `2` = invalid arguments.
 
 ### `qiz check` — Delegation & Authoritative NS Health Check
@@ -367,7 +367,7 @@ qiz whois --rdap-base https://rdap.arin.net/registry/ 8.8.8.8
 ```
 
 - Follows ARIN Bootstrap → RDAP.org → RDAP.net by default; `--rdap-base <https-url>` targets an endpoint directly.
-- Default timeout is `3000` ms (overridable via `--timeout`); supports `-4/-6`, `--bind`, `--proxy`, `--tls-ca-file`, `--insecure`, `--idn/--no-idn`, `--json`, and `-v`.
+- Default timeout is `3000` ms (overridable via `--timeout`); supports `-4/-6`, `--bind`, `--proxy`, `--tls-ca-file`, `--insecure`, `--no-idn`, `--json`, and `-v`.
 
 ### `qiz bench` — Lightweight DNS Benchmark
 

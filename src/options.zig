@@ -90,7 +90,9 @@ pub const EffectiveServerOptions = struct {
     merged_headers: std.ArrayList(HttpHeader) = .empty,
 
     pub fn init(allocator: std.mem.Allocator, base: *const Options, server: Server) !EffectiveServerOptions {
+        if (base.server_overrides_applied) return .{ .opts = base.* };
         var self: EffectiveServerOptions = .{ .opts = base.* };
+        self.opts.server_overrides_applied = true;
         self.opts.protocol = server.effectiveProtocol(base.protocol);
         if (server.tls_server_name) |sni| {
             self.opts.tls_server_name = sni;
@@ -116,14 +118,7 @@ pub const EffectiveServerOptions = struct {
             errdefer self.merged_headers.deinit(allocator);
             try self.merged_headers.ensureTotalCapacity(allocator, base.doh_headers.items.len + server.doh_headers.items.len);
             for (base.doh_headers.items) |global_hdr| {
-                var overridden = false;
-                for (server.doh_headers.items) |local_hdr| {
-                    if (std.mem.eql(u8, global_hdr.lower_name, local_hdr.lower_name)) {
-                        overridden = true;
-                        break;
-                    }
-                }
-                if (!overridden) self.merged_headers.appendAssumeCapacity(global_hdr);
+                self.merged_headers.appendAssumeCapacity(global_hdr);
             }
             for (server.doh_headers.items) |local_hdr| {
                 self.merged_headers.appendAssumeCapacity(local_hdr);
@@ -160,6 +155,7 @@ pub const Options = struct {
     doh_method: DohMethod = .post,
     doh_method_set: bool = false,
     doh_headers: std.ArrayList(HttpHeader) = .empty,
+    server_overrides_applied: bool = false,
     http_version: HttpVersion = .http1,
     http_version_set: bool = false,
     tls_server_name: ?[]const u8 = null,
@@ -181,7 +177,6 @@ pub const Options = struct {
     color_enabled: bool = false,
     stderr_color_enabled: bool = false,
     short_requested: bool = false,
-    short_option_set: bool = false,
     json_requested: bool = false,
     verbose: bool = false,
     idn_enabled: bool = true,
