@@ -210,7 +210,7 @@ test "diff cli handles compare ttl normalization, conflicts, address family, por
         try std.testing.expectError(error.AddressFamilyConflict, qiz.validate.options(&mixed_bind));
     }
 
-    // -p and --doh-path preserve explicit URI port/path in diff regardless of argument order.
+    // -p and --doh-path preserve explicit URI scheme/port/path in diff regardless of argument order.
     {
         var port_after = try qiz.cli.parse(a, &.{ "diff", "@1.1.1.1:5301", "@8.8.8.8", "-p", "5353", "example.com" });
         defer port_after.deinit(a);
@@ -224,6 +224,22 @@ test "diff cli handles compare ttl normalization, conflicts, address family, por
         try qiz.validate.options(&port_before);
         try std.testing.expectEqual(@as(u16, 5301), port_before.servers.items[0].port);
         try std.testing.expectEqual(@as(u16, 5353), port_before.servers.items[1].port);
+    }
+    {
+        var hetero_port_after = try qiz.cli.parse(a, &.{ "diff", "@1.1.1.1", "@https://dns.google/dns-query", "@tls://1.1.1.1", "-p", "5353", "example.com" });
+        defer hetero_port_after.deinit(a);
+        try qiz.validate.options(&hetero_port_after);
+        try std.testing.expectEqual(@as(u16, 5353), hetero_port_after.servers.items[0].port);
+        try std.testing.expectEqual(@as(u16, 443), hetero_port_after.servers.items[1].port);
+        try std.testing.expectEqual(@as(u16, 853), hetero_port_after.servers.items[2].port);
+    }
+    {
+        var hetero_port_before = try qiz.cli.parse(a, &.{ "diff", "-p", "5353", "@1.1.1.1", "@https://dns.google/dns-query", "@tls://1.1.1.1", "example.com" });
+        defer hetero_port_before.deinit(a);
+        try qiz.validate.options(&hetero_port_before);
+        try std.testing.expectEqual(@as(u16, 5353), hetero_port_before.servers.items[0].port);
+        try std.testing.expectEqual(@as(u16, 443), hetero_port_before.servers.items[1].port);
+        try std.testing.expectEqual(@as(u16, 853), hetero_port_before.servers.items[2].port);
     }
     {
         var path_after = try qiz.cli.parse(a, &.{ "diff", "@https://dns.google/custom", "@https://1.1.1.1", "--doh-path", "/v2", "example.com" });

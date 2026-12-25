@@ -383,10 +383,10 @@ qiz bench @quic://dns.adguard-dns.com example.com A --connections 4 --concurrenc
 | Option | Description |
 |---|---|
 | `-c, --count <n>` | Target query count, default `1000` (mutually exclusive with `--duration`) |
-| `-d, --duration <n>[ms\|s\|m\|h]` | Time-limited run (e.g., `30s`, `5m`) |
+| `-d, --duration <n><ms\|s\|m\|h>` | Time-limited run, unit required (e.g., `30s`, `5m`) |
 | `-C, --concurrency <n>` | Maximum in-flight queries, default `1` |
 | `--rate <qps>` | Global dispatch rate limit |
-| `--connections <n>` | Protocol connection/session pool size (not supported with UDP + `--proxy`) |
+| `--connections <n>` | Protocol connection/session pool size, auto-sized from concurrency by default (not supported with UDP + `--proxy`) |
 | `--warmup <n\|duration>` | Warmup count or duration excluded from statistics |
 | `-f, --file <path>` | Query dataset file or `-` for stdin (1 MiB limit; excludes positional `name` and `--class`; repeatable or comma-separated `--type` supplies types for untyped lines) |
 | `--file-mode <cycle\|random>` | File traversal mode, default `cycle` |

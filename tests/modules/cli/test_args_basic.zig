@@ -160,9 +160,13 @@ test "reverse IPv6 becomes PTR query name" {
     try std.testing.expectEqualStrings("1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa.", opts.name.?);
 }
 
-test "reverse query rejects non PTR type" {
+test "reverse query rejects non PTR type and positional arguments" {
     try std.testing.expectError(error.ReverseTypeConflict, qiz.cli.parse(std.testing.allocator, &.{ "-r", "1.2.3.4", "-t", "A" }));
     try std.testing.expectError(error.ReverseTypeConflict, qiz.cli.parse(std.testing.allocator, &.{ "-t", "A", "-r", "1.2.3.4" }));
+
+    var diag: qiz.cli.Diagnostic = .{};
+    try std.testing.expectError(error.ReversePositionalConflict, qiz.cli.parseWithDiagnostic(std.testing.allocator, &.{ "-r", "1.2.3.4", "PTR" }, &diag));
+    try std.testing.expect(std.mem.find(u8, diag.message(), "-r/--reverse cannot be combined with positional argument 'PTR'") != null);
 }
 
 test "server uri sets protocol and path" {
