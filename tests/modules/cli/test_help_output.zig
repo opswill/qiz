@@ -41,6 +41,7 @@ test "default help describes query and navigates to commands" {
     try std.testing.expect(std.mem.find(u8, text, "-4, --ipv4") != null);
     try std.testing.expect(std.mem.find(u8, text, "-6, --ipv6") != null);
     try std.testing.expect(std.mem.find(u8, text, "--dnssec                              Set EDNS DO bit") != null);
+    try std.testing.expect(std.mem.find(u8, text, "--padding <n>                         Fixed EDNS padding length in bytes") != null);
     try std.testing.expect(std.mem.find(u8, text, "--no-dnssec") == null);
     try std.testing.expect(std.mem.find(u8, text, "--concurrency <n>") == null);
     try std.testing.expect(std.mem.find(u8, text, "+short") == null);
@@ -89,6 +90,7 @@ test "bench help lists workload and shared option groups" {
     try std.testing.expect(std.mem.find(u8, text, "-C, --concurrency <n>") != null);
     try std.testing.expect(std.mem.find(u8, text, "--fail <condition>") != null);
     try std.testing.expect(std.mem.find(u8, text, "repeatable or comma-separated") != null);
+    try std.testing.expect(std.mem.find(u8, text, "-f, --file <path>                     Query file or '-' for stdin (lines: name [type] [class];") != null);
     try std.testing.expect(std.mem.find(u8, text, "-c, --count <n>") != null);
     try std.testing.expect(std.mem.find(u8, text, "-d, --duration <n><ms|s|m|h>") != null);
     try std.testing.expect(std.mem.find(u8, text, "Default auto-sized from concurrency") != null);
@@ -177,19 +179,39 @@ test "all command helps include Exit codes and keep line width within 100 column
         try std.testing.expect(std.mem.find(u8, text, "Examples:") != null);
         try std.testing.expect(std.mem.find(u8, text, "Exit codes:") != null);
         var lines = std.mem.splitScalar(u8, text, '\n');
+        var in_examples = false;
         while (lines.next()) |line| {
             try std.testing.expect(line.len <= 100);
+            if (std.mem.eql(u8, line, "Examples:")) {
+                in_examples = true;
+                continue;
+            }
+            if (in_examples) {
+                if (line.len == 0) {
+                    in_examples = false;
+                } else {
+                    try std.testing.expect(std.mem.startsWith(u8, line, "  qiz "));
+                    try std.testing.expect(std.mem.find(u8, line[2..], "  ") != null);
+                }
+            }
         }
+    }
+    {
+        const text = try appHelp(&.{ "diff", "-h" });
+        defer std.testing.allocator.free(text);
+        try std.testing.expect(std.mem.find(u8, text, "--bind, --proxy,") != null);
     }
     {
         const text = try appHelp(&.{ "verify", "-h" });
         defer std.testing.allocator.free(text);
-        try std.testing.expect(std.mem.find(u8, text, "[+-]<n><s|m|h|d>") != null);
+        try std.testing.expect(std.mem.find(u8, text, "(+|-)<n><s|m|h|d>") != null);
+        try std.testing.expect(std.mem.find(u8, text, "qiz verify -i [-R <server>] -r <ip> [options]") != null);
         try std.testing.expect(std.mem.find(u8, text, "Requires --trust-anchor or --trust-anchor-file") != null);
     }
     {
         const text = try appHelp(&.{ "check", "-h" });
         defer std.testing.allocator.free(text);
+        try std.testing.expect(std.mem.find(u8, text, "--no-tcp-fallback") != null);
         try std.testing.expect(std.mem.find(u8, text, "Run qiz -h for network and runtime argument details.") != null);
     }
     for ([_][]const []const u8{ &.{ "diff", "-h" }, &.{ "verify", "-h" }, &.{ "trace", "-h" } }) |argv| {

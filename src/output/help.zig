@@ -196,7 +196,7 @@ const query_help =
     \\  --ecs <cidr|ip|0>                     Client Subnet (IP -> /24 or /56; 0 = 0.0.0.0/0; IN only)
     \\  --cookie[=hex]                        DNS Cookie (no value=auto; =<16|32..80 hex>)
     \\  --nsid                                Request NSID
-    \\  --padding <n>                         EDNS padding block length
+    \\  --padding <n>                         Fixed EDNS padding length in bytes
     \\
     \\Output:
     \\  -s, --short                           Answer RDATA only (excludes --json and --verbose)
@@ -232,8 +232,8 @@ const diff_help =
     \\By default compares RCODE and normalized Answer RRsets (ignoring TTL and order).
     \\
     \\Examples:
-    \\  qiz diff @1.1.1.1 @8.8.8.8 example.com A
-    \\  qiz diff @udp://1.1.1.1 @https://dns.google/dns-query#http2 example.com AAAA
+    \\  qiz diff @1.1.1.1 @8.8.8.8 example.com A                       Compare A records over UDP
+    \\  qiz diff @udp://1.1.1.1 @https://dns.google#http2 example.com  Compare UDP vs DoH (HTTP/2)
     \\
     \\Comparison:
     \\  @server, --server <server>            DNS server; repeatable (at least 2 required)
@@ -246,12 +246,12 @@ const diff_help =
     \\                                        Implies ttl comparison
     \\
     \\Target, transport, DNS, EDNS, and runtime:
-    \\  -p/--port, -t/--type <type> (single), --class <class>, -r/--reverse <ip>, --no-idn
+    \\  -p/--port <n>, -t/--type <type> (single), --class <class>, -r/--reverse <ip>, --no-idn
     \\  -P/--protocol <udp|tcp|dot|doh|doq>, --udp/--tcp/--dot/--doh/--doq, --no-tcp-fallback
-    \\  -4/--ipv4, -6/--ipv6, --bind, -T/--timeout <n><ms|s|m|h>, --retries
+    \\  -4/--ipv4, -6/--ipv6, --bind, --proxy, -T/--timeout <n><ms|s|m|h>, --retries <n>
     \\  --tls-server-name, --tls-ca-file, --insecure
     \\  --doh-path, --doh-method, --doh-header, --http-version, --http1/--http2/--http3
-    \\  --no-rd, --cd, --ad, --dnssec, --no-edns, --bufsize, --edns-option
+    \\  --no-rd, --cd, --ad, --dnssec, --no-edns, --bufsize <n>, --edns-option
     \\  --ecs, --cookie, --nsid, --padding
     \\  Note: Either all servers omit URI schemes (sharing global transport/TLS/DoH flags;
     \\  DoH flags imply --doh, and -p conflicts with explicit @host:port), or all servers
@@ -287,8 +287,8 @@ const check_help =
     \\and probes every NS IP for reachability, AA=1, NS/glue match, SOA serial, TCP, and EDNS.
     \\
     \\Examples:
-    \\  qiz check example.com                 Full delegation and NS health check
-    \\  qiz check example.com --parent 192.5.6.30 -v
+    \\  qiz check example.com                         Full delegation and NS health check
+    \\  qiz check example.com --parent 192.5.6.30 -v  Check directly from a parent server
     \\
     \\Delegation check:
     \\  -R, --root <server>                   Custom starting root (<ip|host>[:port]); repeatable
@@ -316,8 +316,8 @@ const check_help =
     \\  2  Invalid arguments
     \\
     \\Not supported: @server/--server, -p/--port, -t/--type, --class, -r/--reverse, -f/--file,
-    \\  -s/--short, -V/--version, -P/--protocol, TLS/DoH options, DNS flags, EDNS overrides,
-    \\  --search/--ndots, diff, trace, verify, whois, and bench options.
+    \\  -s/--short, -V/--version, -P/--protocol, --no-tcp-fallback, TLS/DoH options, DNS flags,
+    \\  EDNS overrides, --search/--ndots, diff, trace, verify, whois, and bench options.
     \\
 ;
 
@@ -325,7 +325,8 @@ const verify_help =
     \\Usage:
     \\  qiz verify [@server] <name> [type] [class] [options]
     \\  qiz verify [@server] -r <ip> [options]
-    \\  qiz verify -i [-R <server>] <name> [type] [options]
+    \\  qiz verify -i [-R <server>] <name> [type] [class] [options]
+    \\  qiz verify -i [-R <server>] -r <ip> [options]
     \\
     \\Validate DNS responses locally using DNSSEC trust chains.
     \\EDNS and DO=1 are enabled automatically (recursive: RD=1, CD=1; iterative: RD=0).
@@ -343,17 +344,18 @@ const verify_help =
     \\  --no-default-anchors                  Disable built-in IANA root trust anchors
     \\                                        Requires --trust-anchor or --trust-anchor-file
     \\  --verify-time <time>                  Override signature validation time (UTC)
-    \\                                        ISO-8601, YYYYMMDDHHMMSS, Unix sec, or [+-]<n><s|m|h|d>
+    \\                                        ISO-8601, YYYYMMDDHHMMSS, Unix sec, or (+|-)<n><s|m|h|d>
     \\                                        Does not change the DNS data being queried
     \\  --max-queries <n>                     Maximum DNS requests, including retries, default 64
     \\
     \\Target, transport, and runtime:
-    \\  @server, --server, -p/--port, -t/--type <type> (single), --class (IN only), -r/--reverse
-    \\  --no-idn, -P/--protocol <udp|tcp|dot|doh|doq>, --udp/--tcp/--dot/--doh/--doq
-    \\  --no-tcp-fallback, -4/--ipv4, -6/--ipv6, --bind, --proxy, -T/--timeout <n><ms|s|m|h>
-    \\  --retries, --tls-server-name, --tls-ca-file, --insecure
+    \\  @server, --server <server>, -p/--port <n>, -t/--type <type> (single), --class (IN only)
+    \\  -r/--reverse <ip>, --no-idn
+    \\  -P/--protocol <udp|tcp|dot|doh|doq>, --udp/--tcp/--dot/--doh/--doq, --no-tcp-fallback
+    \\  -4/--ipv4, -6/--ipv6, --bind, --proxy, -T/--timeout <n><ms|s|m|h>, --retries <n>
+    \\  --tls-server-name, --tls-ca-file, --insecure
     \\  --doh-path, --doh-method, --doh-header, --http-version, --http1/--http2/--http3
-    \\  --bufsize, --ecs, --cookie, --nsid, --padding, --edns-option
+    \\  --bufsize <n>, --edns-option, --ecs, --cookie, --nsid, --padding
     \\  Note: Recursive UDP/TCP defaults to system resolver; DoT/DoH/DoQ require @server.
     \\  URI schemes (udp/tcp/tls/https/quic://) and #opts overrides are supported on @server.
     \\  Note: --iterative supports UDP/TCP only and excludes @server/--server, -p/--port, TLS/DoH/DoQ.
@@ -387,8 +389,8 @@ const trace_help =
     \\This reports DNSSEC records but does not validate a DNSSEC chain.
     \\
     \\Examples:
-    \\  qiz trace example.com A               Trace delegation from built-in root hints
-    \\  qiz trace www.example.com --follow-cname -v
+    \\  qiz trace example.com A                      Trace delegation from built-in root hints
+    \\  qiz trace www.example.com --follow-cname -v  Follow cross-zone CNAME with verbose details
     \\
     \\Trace:
     \\  -R, --root <server>                   Custom root (<ip|host>[:port]); repeatable
@@ -469,18 +471,20 @@ const bench_help =
     \\  qiz bench [@server] -r <ip> [options]
     \\  qiz bench [@server] --file <path> [options]
     \\
-    \\Benchmark DNS queries; retries default to 0.
+    \\Benchmark DNS queries with concurrency, rate limiting, and latency percentiles.
+    \\Defaults to the system resolver for UDP/TCP (DoT/DoH/DoQ require @server); retries default to 0.
     \\
     \\Examples:
-    \\  qiz bench @1.1.1.1 example.com A -c 5000 -C 64
-    \\  qiz bench @https://dns.google -f domains.txt -d 30s --http2 --progress
+    \\  qiz bench @1.1.1.1 example.com A -c 5000 -C 64                       5000 UDP queries (C=64)
+    \\  qiz bench @https://dns.google -f list.txt -d 30s --http2 --progress  30s DoH2 run with progress
     \\
     \\Workload:
     \\  -t, --type <type>                     Query type, default A; repeatable or comma-separated
     \\                                        With --file, supplies types for untyped lines
     \\                                        Typed file lines conflict with --type
     \\  --class <class>                       Query class, default IN; not with --file
-    \\  -f, --file <path>                     Query file or '-' for stdin; excludes name/class/-r
+    \\  -f, --file <path>                     Query file or '-' for stdin (lines: name [type] [class];
+    \\                                        excludes name/class/-r)
     \\  --file-mode <cycle|random>            File selection, default cycle (requires --file)
     \\  --shuffle                             Shuffle file once (requires --file)
     \\  --seed <n>                            Reproducible random seed (requires --file-mode random,
@@ -503,7 +507,7 @@ const bench_help =
     \\  -4/--ipv4, -6/--ipv6, --bind, -T/--timeout <n><ms|s|m|h>
     \\  --tls-server-name, --tls-ca-file, --insecure
     \\  --doh-path, --doh-method, --doh-header, --http-version, --http1/--http2/--http3
-    \\  --no-rd, --cd, --ad, --dnssec, --no-edns, --bufsize, --edns-option
+    \\  --no-rd, --cd, --ad, --dnssec, --no-edns, --bufsize <n>, --edns-option
     \\  --ecs, --cookie, --nsid, --padding
     \\  Note: UDP/TCP default to system resolver; DoT/DoH/DoQ require @server.
     \\  URI schemes (udp/tcp/tls/https/quic://) and #opts overrides are supported on @server.
