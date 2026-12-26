@@ -338,7 +338,7 @@ qiz verify @1.1.1.1 example.com A --verify-time 2026-12-09T00:00:00Z --max-queri
 
 ### `qiz trace` — 迭代追踪
 
-独立的 UDP/TCP 迭代查询，默认从内置 root hints 起步，可用 `-R, --root <ip|host>[:port]`（可重复）指定自定义起始服务器。固定发送 `RD=0`，EDNS 开启时固定 `DO=1`，展示 DNSSEC 记录但不做本地密码学验签。
+独立的 UDP/TCP 迭代查询，默认从内置 root hints 起步，可用 `-R, --root <ip|host>[:port]`（IPv6 带端口用 `[ipv6]:port`，可重复）指定自定义起始服务器。固定发送 `RD=0`，EDNS 开启时固定 `DO=1`，展示 DNSSEC 记录但不做本地密码学验签。
 
 ```sh
 qiz trace example.com A

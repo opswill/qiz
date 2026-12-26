@@ -28,7 +28,7 @@ test "default help describes query and navigates to commands" {
     try std.testing.expect(std.mem.find(u8, text, "Reverse PTR lookup (excludes positional name/type/class") != null);
     try std.testing.expect(std.mem.find(u8, text, "Skipped for FQDN (trailing '.') and -r/--reverse") != null);
     try std.testing.expect(std.mem.find(u8, text, "@server URI schemes select transport automatically:") != null);
-    try std.testing.expect(std.mem.find(u8, text, "default: ALPN h2/http1.1") != null);
+    try std.testing.expect(std.mem.find(u8, text, "default: ALPN h2, http/1.1") != null);
     try std.testing.expect(std.mem.find(u8, text, "--proxy <socks5://[u:p@]host:port>") != null);
     try std.testing.expect(std.mem.find(u8, text, "Exit codes:") != null);
     try std.testing.expect(std.mem.find(u8, text, "--no-proxy") == null);
@@ -57,7 +57,7 @@ test "trace help is scoped to iterative queries" {
     defer std.testing.allocator.free(text);
 
     try std.testing.expect(std.mem.find(u8, text, "qiz trace <name>") != null);
-    try std.testing.expect(std.mem.find(u8, text, "-R, --root <server>                   Custom root (<ip|host>[:port]); repeatable") != null);
+    try std.testing.expect(std.mem.find(u8, text, "-R, --root <server>                   Custom root (<ip|host>[:port], [ipv6]:port); repeatable") != null);
     try std.testing.expect(std.mem.find(u8, text, "--edns-option") != null);
     try std.testing.expect(std.mem.find(u8, text, "may be repeated") == null);
     try std.testing.expect(std.mem.find(u8, text, "-j, --json                            Structured delegation chain in JSON") != null);
@@ -100,7 +100,7 @@ test "bench help lists workload and shared option groups" {
     try std.testing.expect(std.mem.find(u8, text, "-d, --duration <n><ms|s|m|h>") != null);
     try std.testing.expect(std.mem.find(u8, text, "Default auto-sized from concurrency") != null);
     try std.testing.expect(std.mem.find(u8, text, "-P/--protocol <udp|tcp|dot|doh|doq>") != null);
-    try std.testing.expect(std.mem.find(u8, text, "Typed file lines conflict with --type") != null);
+    try std.testing.expect(std.mem.find(u8, text, "typed file lines conflict with --type") != null);
     try std.testing.expect(std.mem.find(u8, text, "URI schemes (udp/tcp/tls/https/quic://) and #opts overrides are supported on @server.") != null);
     try std.testing.expect(std.mem.find(u8, text, "DoH negotiates HTTP/2 or HTTP/1.1 via ALPN by default;") != null);
     try std.testing.expect(std.mem.find(u8, text, "Using --bind with an explicit port requires --connections 1 (or --concurrency 1).") != null);

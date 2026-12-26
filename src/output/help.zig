@@ -183,7 +183,7 @@ const query_help =
     \\  --doh-path <path>                     Endpoint path, default /dns-query
     \\  --doh-method <post|get>               HTTP method, default post
     \\  --doh-header <name:value>             Custom HTTP header; repeatable
-    \\  --http-version <1.1|2|3>              Force HTTP version (default: ALPN h2/http1.1)
+    \\  --http-version <1.1|2|3>              Force HTTP version (default: ALPN h2, http/1.1)
     \\  --http1, --http2, --http3             HTTP/1.1, HTTP/2, HTTP/3 shortcuts
     \\
     \\DNS flags:
@@ -295,9 +295,9 @@ const check_help =
     \\  qiz check example.com --parent 192.5.6.30 -v  Check directly from a parent server
     \\
     \\Delegation check:
-    \\  -R, --root <server>                   Custom starting root (<ip|host>[:port]); repeatable
+    \\  -R, --root <server>                   Custom root (<ip|host>[:port], [ipv6]:port); repeatable
     \\                                        Defaults to built-in root hints
-    \\  --parent <server>                     Direct parent server (<ip|host>[:port]); repeatable
+    \\  --parent <server>                     Direct parent (<ip|host>[:port], [ipv6]:port); repeatable
     \\                                        Skips root walk; --root still resolves out-of-bailiwick NS
     \\  --max-queries <n>                     Maximum DNS requests, including retries, default 128
     \\  --no-tcp-check                        Skip TCP SOA connectivity check
@@ -341,7 +341,8 @@ const verify_help =
     \\
     \\Validation:
     \\  -i, --iterative                       Resolve iteratively from root authoritative servers
-    \\  -R, --root <server>                   Custom root (<ip|host>[:port]) with --iterative; repeatable
+    \\  -R, --root <server>                   Custom root (<ip|host>[:port], [ipv6]:port); repeatable
+    \\                                        Requires --iterative
     \\  --trust-anchor <record>               Inline DS or DNSKEY trust anchor; repeatable
     \\                                        e.g. ". IN DS 20326 8 2 <hex>"
     \\  --trust-anchor-file <path>            Load DS/DNSKEY, BIND trust-anchors, or IANA XML
@@ -353,7 +354,7 @@ const verify_help =
     \\                                        Does not change the DNS data being queried
     \\  --max-queries <n>                     Maximum DNS requests, including retries, default 64
     \\
-    \\Target, transport, and runtime:
+    \\Target, transport, EDNS, and runtime:
     \\  @server, --server, -p/--port, -t/--type <type> (single), --class (IN only)
     \\  -r/--reverse, --no-idn
     \\  -P/--protocol <udp|tcp|dot|doh|doq>, --udp/--tcp/--dot/--doh/--doq, --no-tcp-fallback
@@ -398,20 +399,20 @@ const trace_help =
     \\  qiz trace www.example.com --follow-cname -v  Follow cross-zone CNAME with verbose details
     \\
     \\Trace:
-    \\  -R, --root <server>                   Custom root (<ip|host>[:port]); repeatable
+    \\  -R, --root <server>                   Custom root (<ip|host>[:port], [ipv6]:port); repeatable
     \\  --follow-cname                        Restart iterative trace on cross-zone CNAME targets
     \\  --max-queries <n>                     Maximum DNS requests, including retries, default 64
     \\  -P, --protocol <udp|tcp>              Select transport (UDP or TCP only; default: udp)
     \\  --udp, --tcp                          Transport shortcuts
     \\
-    \\Target, network, DNS, and EDNS:
+    \\Target, network, DNS, EDNS, and runtime:
     \\  -t/--type <type> (single), --class, -r/--reverse, --no-idn
     \\  --no-tcp-fallback, -4/--ipv4, -6/--ipv6, --bind, --proxy
     \\  -T/--timeout <n><ms|s|m|h>, --retries
     \\  --cd, --ad, --no-edns, --bufsize, --edns-option
     \\  --ecs, --cookie[=hex], --nsid, --padding
     \\  Note: RD=0 (no recursion) is fixed; DO=1 (request DNSSEC records) is fixed with EDNS.
-    \\  Run qiz -h for target, network, DNS, and EDNS argument details.
+    \\  Run qiz -h for target, network, DNS, EDNS, and runtime argument details.
     \\
     \\Output:
     \\  -j, --json                            Structured delegation chain in JSON
@@ -486,7 +487,7 @@ const bench_help =
     \\Workload:
     \\  -t, --type <type>                     Query type, default A; repeatable or comma-separated
     \\                                        Duplicates kept (weighting); with --file, supplies types
-    \\                                        for untyped lines; Typed file lines conflict with --type
+    \\                                        for untyped lines; typed file lines conflict with --type
     \\  --class <class>                       Query class, default IN; not with --file
     \\  -r, --reverse <ip>                    Reverse PTR lookup (excludes positional name/type/class
     \\                                        and --file)
@@ -508,7 +509,7 @@ const bench_help =
     \\                                        Excluded from --count/--duration and stats
     \\  --retries <n>                         Retry count, default 0
     \\
-    \\Target, transport, DNS, and EDNS:
+    \\Target, transport, DNS, EDNS, and runtime:
     \\  @server, --server, -p/--port, --no-idn
     \\  -P/--protocol <udp|tcp|dot|doh|doq>, --udp/--tcp/--dot/--doh/--doq, --no-tcp-fallback
     \\  -4/--ipv4, -6/--ipv6, --bind, -T/--timeout <n><ms|s|m|h>
@@ -521,7 +522,7 @@ const bench_help =
     \\  DoH negotiates HTTP/2 or HTTP/1.1 via ALPN by default;
     \\  pass --http1, --http2, or --http3 to force a version.
     \\  Using --bind with an explicit port requires --connections 1 (or --concurrency 1).
-    \\  Run qiz -h for target, transport, DNS, and EDNS argument details.
+    \\  Run qiz -h for target, transport, DNS, EDNS, and runtime argument details.
     \\
     \\Output and failure policy:
     \\  --progress                            Periodic progress on stderr
