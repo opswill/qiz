@@ -23,6 +23,10 @@ test "default help describes query and navigates to commands" {
     try std.testing.expect(std.mem.find(u8, text, "DoT/DoH/DoQ require explicit @server") != null);
     try std.testing.expect(std.mem.find(u8, text, "<scheme>://host[:port][/path][#opts]") != null);
     try std.testing.expect(std.mem.find(u8, text, "e.g. @tls://1.1.1.1, @https://dns.google/dns-query#http2") != null);
+    try std.testing.expect(std.mem.find(u8, text, "#opts (#<opt>[=<val>][&...], scheme:// only, %XX):") != null);
+    try std.testing.expect(std.mem.find(u8, text, "flags: insecure, http1, http2, http3") != null);
+    try std.testing.expect(std.mem.find(u8, text, "Reverse PTR lookup (excludes positional name/type/class") != null);
+    try std.testing.expect(std.mem.find(u8, text, "Skipped for FQDN (trailing '.') and -r/--reverse") != null);
     try std.testing.expect(std.mem.find(u8, text, "@server URI schemes select transport automatically:") != null);
     try std.testing.expect(std.mem.find(u8, text, "default: ALPN h2/http1.1") != null);
     try std.testing.expect(std.mem.find(u8, text, "--proxy <socks5://[u:p@]host:port>") != null);
@@ -37,7 +41,7 @@ test "default help describes query and navigates to commands" {
     try std.testing.expect(std.mem.find(u8, text, "--edns-option <code[:hex]>            Raw EDNS option; repeatable") != null);
     try std.testing.expect(std.mem.find(u8, text, "may be repeated") == null);
     try std.testing.expect(std.mem.find(u8, text, "--http-version <1.1|2|3>") != null);
-    try std.testing.expect(std.mem.find(u8, text, "-r, --reverse <ip>") != null);
+    try std.testing.expect(std.mem.find(u8, text, "-r, --reverse <ip>                    Reverse PTR lookup (excludes positional name/type/class") != null);
     try std.testing.expect(std.mem.find(u8, text, "-4, --ipv4") != null);
     try std.testing.expect(std.mem.find(u8, text, "-6, --ipv6") != null);
     try std.testing.expect(std.mem.find(u8, text, "--dnssec                              Set EDNS DO bit") != null);
@@ -58,7 +62,7 @@ test "trace help is scoped to iterative queries" {
     try std.testing.expect(std.mem.find(u8, text, "may be repeated") == null);
     try std.testing.expect(std.mem.find(u8, text, "-j, --json                            Structured delegation chain in JSON") != null);
     try std.testing.expect(std.mem.find(u8, text, "--max-queries") != null);
-    try std.testing.expect(std.mem.find(u8, text, "-P, --protocol <udp|tcp>") != null);
+    try std.testing.expect(std.mem.find(u8, text, "-P, --protocol <udp|tcp>              Select transport (UDP or TCP only; default: udp)") != null);
     try std.testing.expect(std.mem.find(u8, text, "--no-rd, --dnssec") != null);
     try std.testing.expect(std.mem.find(u8, text, "RD=0") != null);
     try std.testing.expect(std.mem.find(u8, text, "DO=1 (request DNSSEC records) is fixed with EDNS") != null);
@@ -85,7 +89,7 @@ test "bench help lists workload and shared option groups" {
 
     try std.testing.expect(std.mem.find(u8, text, "qiz bench [@server]") != null);
     try std.testing.expect(std.mem.find(u8, text, "@server, --server, -p/--port, --no-idn") != null);
-    try std.testing.expect(std.mem.find(u8, text, "-r, --reverse <ip>") != null);
+    try std.testing.expect(std.mem.find(u8, text, "-r, --reverse <ip>                    Reverse PTR lookup (excludes positional name/type/class") != null);
     try std.testing.expect(std.mem.find(u8, text, "-t, --type <type>                     Query type, default A; repeatable") != null);
     try std.testing.expect(std.mem.find(u8, text, "may be repeated") == null);
     try std.testing.expect(std.mem.find(u8, text, "-C, --concurrency <n>") != null);
@@ -99,6 +103,7 @@ test "bench help lists workload and shared option groups" {
     try std.testing.expect(std.mem.find(u8, text, "Typed file lines conflict with --type") != null);
     try std.testing.expect(std.mem.find(u8, text, "URI schemes (udp/tcp/tls/https/quic://) and #opts overrides are supported on @server.") != null);
     try std.testing.expect(std.mem.find(u8, text, "DoH negotiates HTTP/2 or HTTP/1.1 via ALPN by default;") != null);
+    try std.testing.expect(std.mem.find(u8, text, "Using --bind with an explicit port requires --connections 1 (or --concurrency 1).") != null);
     try std.testing.expect(std.mem.find(u8, text, "Warmup count or duration (<n><ms|s|m|h>) before stats") != null);
     try std.testing.expect(std.mem.find(u8, text, "Excluded from --count/--duration and stats") != null);
     try std.testing.expect(std.mem.find(u8, text, "--random-label <1..63>") != null);
@@ -209,6 +214,7 @@ test "all command helps include Exit codes and keep line width within 100 column
         try std.testing.expect(std.mem.find(u8, text, "(+|-)<n><s|m|h|d>") != null);
         try std.testing.expect(std.mem.find(u8, text, "qiz verify -i [-R <server>] -r <ip> [options]") != null);
         try std.testing.expect(std.mem.find(u8, text, "Requires --trust-anchor or --trust-anchor-file") != null);
+        try std.testing.expect(std.mem.find(u8, text, "anchors match longest suffix (no fallback)") != null);
     }
     {
         const text = try appHelp(&.{ "check", "-h" });

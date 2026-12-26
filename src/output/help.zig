@@ -143,18 +143,21 @@ const query_help =
     \\                                        Format: host[:port], [ipv6]:port, or
     \\                                        <scheme>://host[:port][/path][#opts]
     \\                                        e.g. @tls://1.1.1.1, @https://dns.google/dns-query#http2
-    \\                                        #opts (requires scheme://, &-separated, %XX):
-    \\                                        tls-server-name, tls-ca-file, insecure, http-version,
-    \\                                        http1..3, doh-method, doh-header
+    \\                                        #opts (#<opt>[=<val>][&...], scheme:// only, %XX):
+    \\                                        tls-server-name=<v>, tls-ca-file=<v>, doh-method=<v>,
+    \\                                        http-version=<v>, doh-header=<k:v> (repeatable),
+    \\                                        flags: insecure, http1, http2, http3
     \\  -p, --port <n>                        Override server port
     \\  -t, --type <type>                     Query type, default A; repeatable or comma-separated
-    \\                                        With --file, supplies types for untyped lines
-    \\                                        Typed file lines conflict with --type
+    \\                                        Deduplicated; with --file, supplies types for untyped
+    \\                                        lines (typed file lines conflict with --type)
     \\  --class <class>                       Query class, default IN; not with --file
-    \\  -r, --reverse <ip>                    Reverse PTR lookup (excludes positional name/type/class)
+    \\  -r, --reverse <ip>                    Reverse PTR lookup (excludes positional name/type/class
+    \\                                        and --file)
     \\  -f, --file <path>                     Query file or '-' for stdin (lines: name [type] [class];
     \\                                        excludes name/class/-r)
     \\  --search                              Use system DNS search list on NXDOMAIN, default off
+    \\                                        Skipped for FQDN (trailing '.') and -r/--reverse
     \\  --ndots <n>                           Dot threshold (0..15; default system/1); implies --search
     \\  --no-idn                              Disable Punycode conversion (IDN enabled by default)
     \\
@@ -253,12 +256,14 @@ const diff_help =
     \\  --doh-path, --doh-method, --doh-header, --http-version, --http1/--http2/--http3
     \\  --no-rd, --cd, --ad, --dnssec, --no-edns, --bufsize, --edns-option
     \\  --ecs, --cookie[=hex], --nsid, --padding
-    \\  Note: Either all servers omit URI schemes (sharing global transport/TLS/DoH flags;
-    \\  DoH flags imply --doh, and -p conflicts with explicit @host:port), or all servers
-    \\  specify a URI scheme (global protocol/port/TLS/DoH/--no-tcp-fallback flags are
-    \\  disallowed; configure each server via <scheme>://host[:port][/path][#opts]).
-    \\  URI fragments accept #<opt>[=<val>][&...] (tls-server-name, tls-ca-file, insecure,
-    \\  http-version, http1..3, doh-method, doh-header; RFC 3986 %XX decoding).
+    \\  Note: Either all servers omit URI schemes, or all specify a URI scheme (no mixing):
+    \\    Plain servers: share global transport/TLS/DoH flags (DoH flags imply --doh;
+    \\    -p conflicts with explicit @host:port).
+    \\    URI servers: disallow global protocol/port/TLS/DoH/--no-tcp-fallback flags;
+    \\    configure each via <scheme>://host[:port][/path][#opts].
+    \\  URI fragments accept #<opt>[=<val>][&...] (RFC 3986 %XX decoding):
+    \\    tls-server-name=<v>, tls-ca-file=<v>, doh-method=<v>, http-version=<v>,
+    \\    doh-header=<k:v> (repeatable), flags: insecure, http1, http2, http3.
     \\  Run qiz -h for full option details.
     \\
     \\Output:
@@ -340,7 +345,7 @@ const verify_help =
     \\  --trust-anchor <record>               Inline DS or DNSKEY trust anchor; repeatable
     \\                                        e.g. ". IN DS 20326 8 2 <hex>"
     \\  --trust-anchor-file <path>            Load DS/DNSKEY, BIND trust-anchors, or IANA XML
-    \\                                        Repeatable
+    \\                                        Repeatable; anchors match longest suffix (no fallback)
     \\  --no-default-anchors                  Disable built-in IANA root trust anchors
     \\                                        Requires --trust-anchor or --trust-anchor-file
     \\  --verify-time <time>                  Override signature validation time (UTC)
@@ -396,8 +401,8 @@ const trace_help =
     \\  -R, --root <server>                   Custom root (<ip|host>[:port]); repeatable
     \\  --follow-cname                        Restart iterative trace on cross-zone CNAME targets
     \\  --max-queries <n>                     Maximum DNS requests, including retries, default 64
-    \\  -P, --protocol <udp|tcp>              Select transport (UDP or TCP only)
-    \\  --udp, --tcp                          Transport shortcuts (default: UDP)
+    \\  -P, --protocol <udp|tcp>              Select transport (UDP or TCP only; default: udp)
+    \\  --udp, --tcp                          Transport shortcuts
     \\
     \\Target, network, DNS, and EDNS:
     \\  -t/--type <type> (single), --class, -r/--reverse, --no-idn
@@ -480,10 +485,11 @@ const bench_help =
     \\
     \\Workload:
     \\  -t, --type <type>                     Query type, default A; repeatable or comma-separated
-    \\                                        With --file, supplies types for untyped lines
-    \\                                        Typed file lines conflict with --type
+    \\                                        Duplicates kept (weighting); with --file, supplies types
+    \\                                        for untyped lines; Typed file lines conflict with --type
     \\  --class <class>                       Query class, default IN; not with --file
-    \\  -r, --reverse <ip>                    Reverse PTR lookup (excludes name/type/class/--file)
+    \\  -r, --reverse <ip>                    Reverse PTR lookup (excludes positional name/type/class
+    \\                                        and --file)
     \\  -f, --file <path>                     Query file or '-' for stdin (lines: name [type] [class];
     \\                                        excludes name/class/-r)
     \\  --file-mode <cycle|random>            File selection, default cycle (requires --file)
@@ -514,6 +520,7 @@ const bench_help =
     \\  URI schemes (udp/tcp/tls/https/quic://) and #opts overrides are supported on @server.
     \\  DoH negotiates HTTP/2 or HTTP/1.1 via ALPN by default;
     \\  pass --http1, --http2, or --http3 to force a version.
+    \\  Using --bind with an explicit port requires --connections 1 (or --concurrency 1).
     \\  Run qiz -h for target, transport, DNS, and EDNS argument details.
     \\
     \\Output and failure policy:
