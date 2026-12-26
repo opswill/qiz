@@ -11,11 +11,12 @@ test "default help describes query and navigates to commands" {
     defer std.testing.allocator.free(text);
 
     try std.testing.expect(std.mem.find(u8, text, "qiz [@server] --file <path>") != null);
+    try std.testing.expect(std.mem.find(u8, text, "qiz <command> [options]") != null);
     try std.testing.expect(std.mem.find(u8, text, "qiz trace -h") != null);
     try std.testing.expect(std.mem.find(u8, text, "qiz whois -h") != null);
     try std.testing.expect(std.mem.find(u8, text, "qiz bench -h") != null);
     try std.testing.expect(std.mem.find(u8, text, "Examples:") != null);
-    try std.testing.expect(std.mem.find(u8, text, "Other commands:").? < std.mem.find(u8, text, "Target:").?);
+    try std.testing.expect(std.mem.find(u8, text, "Commands:").? < std.mem.find(u8, text, "Target:").?);
     try std.testing.expect(std.mem.find(u8, text, "name that matches a command") != null);
     try std.testing.expect(std.mem.find(u8, text, "subcommand-specific options for diff, check, verify, trace, whois") != null);
     try std.testing.expect(std.mem.find(u8, text, "--tls-server-name") != null);
@@ -38,6 +39,8 @@ test "default help describes query and navigates to commands" {
     try std.testing.expect(std.mem.find(u8, text, "-s, --short                           Answer RDATA only") != null);
     try std.testing.expect(std.mem.find(u8, text, "--no-short") == null);
     try std.testing.expect(std.mem.find(u8, text, "-j, --json") != null);
+    try std.testing.expect(std.mem.find(u8, text, "Full DNS/transport details and wire hex") != null);
+    try std.testing.expect(std.mem.find(u8, text, "With --json, adds diagnostics") != null);
     try std.testing.expect(std.mem.find(u8, text, "--edns-option <code[:hex]>            Raw EDNS option; repeatable") != null);
     try std.testing.expect(std.mem.find(u8, text, "may be repeated") == null);
     try std.testing.expect(std.mem.find(u8, text, "--http-version <1.1|2|3>") != null);
@@ -61,6 +64,7 @@ test "trace help is scoped to iterative queries" {
     try std.testing.expect(std.mem.find(u8, text, "--edns-option") != null);
     try std.testing.expect(std.mem.find(u8, text, "may be repeated") == null);
     try std.testing.expect(std.mem.find(u8, text, "-j, --json                            Structured delegation chain in JSON") != null);
+    try std.testing.expect(std.mem.find(u8, text, "With --json, adds bootstrap servers and hop timing") != null);
     try std.testing.expect(std.mem.find(u8, text, "--max-queries") != null);
     try std.testing.expect(std.mem.find(u8, text, "-P, --protocol <udp|tcp>              Select transport (UDP or TCP only; default: udp)") != null);
     try std.testing.expect(std.mem.find(u8, text, "--no-rd, --dnssec") != null);
@@ -78,6 +82,7 @@ test "whois help is scoped to RDAP" {
     try std.testing.expect(std.mem.find(u8, text, "qiz whois <ip|cidr|asn|domain>") != null);
     try std.testing.expect(std.mem.find(u8, text, "--rdap-base <https-url>") != null);
     try std.testing.expect(std.mem.find(u8, text, "Network timeout per endpoint, default 3s") != null);
+    try std.testing.expect(std.mem.find(u8, text, "Raw RDAP JSON document") != null);
     try std.testing.expect(std.mem.find(u8, text, "--proxy") != null);
     try std.testing.expect(std.mem.find(u8, text, "--no-proxy") == null);
     try std.testing.expect(std.mem.find(u8, text, "--doh-method <post|get>") == null);
@@ -103,7 +108,7 @@ test "bench help lists workload and shared option groups" {
     try std.testing.expect(std.mem.find(u8, text, "typed file lines conflict with --type") != null);
     try std.testing.expect(std.mem.find(u8, text, "URI schemes (udp/tcp/tls/https/quic://) and #opts overrides are supported on @server.") != null);
     try std.testing.expect(std.mem.find(u8, text, "DoH negotiates HTTP/2 or HTTP/1.1 via ALPN by default;") != null);
-    try std.testing.expect(std.mem.find(u8, text, "Using --bind with an explicit port requires --connections 1 (or --concurrency 1).") != null);
+    try std.testing.expect(std.mem.find(u8, text, "Using --bind with an explicit port requires --connections 1 (or default with --concurrency 1).") != null);
     try std.testing.expect(std.mem.find(u8, text, "Warmup count or duration (<n><ms|s|m|h>) before stats") != null);
     try std.testing.expect(std.mem.find(u8, text, "Excluded from --count/--duration and stats") != null);
     try std.testing.expect(std.mem.find(u8, text, "--random-label <1..63>") != null);
@@ -207,6 +212,7 @@ test "all command helps include Exit codes and keep line width within 100 column
         const text = try appHelp(&.{ "diff", "-h" });
         defer std.testing.allocator.free(text);
         try std.testing.expect(std.mem.find(u8, text, "--bind, --proxy,") != null);
+        try std.testing.expect(std.mem.find(u8, text, "With --json, adds diagnostics per server") != null);
     }
     {
         const text = try appHelp(&.{ "verify", "-h" });
@@ -215,6 +221,7 @@ test "all command helps include Exit codes and keep line width within 100 column
         try std.testing.expect(std.mem.find(u8, text, "qiz verify -i [-R <server>] -r <ip> [options]") != null);
         try std.testing.expect(std.mem.find(u8, text, "Requires --trust-anchor or --trust-anchor-file") != null);
         try std.testing.expect(std.mem.find(u8, text, "anchors match longest suffix (no fallback)") != null);
+        try std.testing.expect(std.mem.find(u8, text, "With --json, adds queries array") != null);
     }
     {
         const text = try appHelp(&.{ "check", "-h" });

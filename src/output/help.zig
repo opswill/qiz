@@ -120,6 +120,7 @@ const query_help =
     \\  qiz [@server] <name> [type] [class] [options]
     \\  qiz [@server] -r <ip> [options]
     \\  qiz [@server] --file <path> [options]
+    \\  qiz <command> [options]
     \\
     \\Query DNS using the system resolver unless a server is supplied (DoT/DoH/DoQ require @server).
     \\
@@ -128,7 +129,7 @@ const query_help =
     \\  qiz @https://dns.google example.com   Query A over DoH (ALPN h2/h1)
     \\  qiz @tls://1.1.1.1 -r 8.8.8.8 -s      Reverse PTR lookup over DoT
     \\
-    \\Other commands:
+    \\Commands:
     \\  qiz diff -h                           Compare DNS responses across servers
     \\  qiz check -h                          Check zone delegation and authoritative NS health
     \\  qiz verify -h                         Local DNSSEC chain validation
@@ -205,7 +206,8 @@ const query_help =
     \\  -s, --short                           Answer RDATA only (excludes --json and --verbose)
     \\  -j, --json                            JSON document
     \\  --color <auto|always|never>           Terminal color, default auto (respects NO_COLOR)
-    \\  -v, --verbose                         Detailed human diagnostics (with --json, adds diagnostics)
+    \\  -v, --verbose                         Full DNS/transport details and wire hex
+    \\                                        With --json, adds diagnostics
     \\
     \\Runtime:
     \\  -T, --timeout <n><ms|s|m|h>           Network timeout, default 5s (unit required, e.g. 2s)
@@ -270,6 +272,7 @@ const diff_help =
     \\  -j, --json                            Structured comparison report in JSON
     \\  --color <auto|always|never>           Terminal color, default auto (respects NO_COLOR)
     \\  -v, --verbose                         Show all sections, resolved IPs, flags, and diagnostics
+    \\                                        With --json, adds diagnostics per server
     \\  -h, --help                            Show diff help
     \\
     \\Exit codes:
@@ -372,6 +375,7 @@ const verify_help =
     \\  -j, --json                            Structured validation report in JSON
     \\  --color <auto|always|never>           Terminal color, default auto (respects NO_COLOR)
     \\  -v, --verbose                         Detailed validation steps, sub-queries, and EDE
+    \\                                        With --json, adds queries array
     \\  -h, --help                            Show verify help
     \\
     \\Exit codes:
@@ -418,6 +422,7 @@ const trace_help =
     \\  -j, --json                            Structured delegation chain in JSON
     \\  --color <auto|always|never>           Terminal color, default auto (respects NO_COLOR)
     \\  -v, --verbose                         Detailed human diagnostics
+    \\                                        With --json, adds bootstrap servers and hop timing
     \\  -h, --help                            Show trace help
     \\
     \\Exit codes:
@@ -454,7 +459,7 @@ const whois_help =
     \\  Run qiz -h for network, TLS, and IDN argument details.
     \\
     \\Output:
-    \\  -j, --json                            Compact RDAP JSON document
+    \\  -j, --json                            Raw RDAP JSON document
     \\  --color <auto|always|never>           Terminal color, default auto (respects NO_COLOR)
     \\  -v, --verbose                         Human details, notices, and links
     \\                                        With --json, adds attempts on error
@@ -521,7 +526,7 @@ const bench_help =
     \\  URI schemes (udp/tcp/tls/https/quic://) and #opts overrides are supported on @server.
     \\  DoH negotiates HTTP/2 or HTTP/1.1 via ALPN by default;
     \\  pass --http1, --http2, or --http3 to force a version.
-    \\  Using --bind with an explicit port requires --connections 1 (or --concurrency 1).
+    \\  Using --bind with an explicit port requires --connections 1 (or default with --concurrency 1).
     \\  Run qiz -h for target, transport, DNS, EDNS, and runtime argument details.
     \\
     \\Output and failure policy:
