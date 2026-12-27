@@ -415,6 +415,9 @@ fn validateBench(opts: *const Options, diag: ?*Diagnostic) !void {
     if (opts.search_options_set) return fail(diag, error.UnsupportedFeature, "bench does not support --search/--ndots", .{});
     if (opts.servers.items.len > 1) return fail(diag, error.MultipleServersUnsupported, "bench only supports a single @server/--server", .{});
     if (opts.bench_count == 0) return fail(diag, error.InvalidCount, "--count must be greater than 0", .{});
+    const max_ms = std.math.maxInt(u64) / std.time.ns_per_ms;
+    if ((opts.bench_duration_ms orelse 0) > max_ms or (opts.bench_warmup_duration_ms orelse 0) > max_ms)
+        return fail(diag, error.InvalidDuration, "--duration and --warmup cannot exceed {d}ms", .{max_ms});
     if (opts.bench_duration_ms == 0) return fail(diag, error.InvalidDuration, "--duration must be greater than 0", .{});
     if (opts.bench_count_set and opts.bench_duration_ms != null) {
         return fail(diag, error.BenchCountDurationConflict, "--count cannot be combined with --duration", .{});

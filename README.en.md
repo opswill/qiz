@@ -158,12 +158,14 @@ Class names that are not built in require `CLASS<n>` or a number. For example, s
 | `--class <class>` | Query class, default `IN` |
 | `-r, --reverse <ip>` | Reverse PTR lookup (IPv4 or IPv6) |
 | `-f, --file <path>` | Batch query file (or `-` for stdin) with `name [type] [class]` per line (`#` comments supported; 1 MiB limit) |
-| `--search` | Expand queries using the system DNS search list on `NXDOMAIN` (off by default; skipped for FQDNs and `-r/--reverse`) |
+| `--search` | Use `ndots` to order the bare name and search-domain candidates. Continue on `NXDOMAIN`. Off by default. FQDNs and reverse lookups skip expansion. |
 | `--ndots <n>` | Dot threshold (`0..15`) for search-list ordering (defaults to system config or `1`; implies `--search`) |
 | `--no-idn` | Disable Punycode conversion for Unicode labels (enabled by default; does not run full IDNA2008 validation) |
 | `-h, --help` | Show help |
 | `-V, --version` | Show version (top-level `qiz` only) |
 | `-v, --verbose` | Print full DNS header, sections, EDNS, transport/TLS/HTTP diagnostics, and wire hex |
+
+Both query and bench validate the file before sending requests. A malformed line reports its line number and exits with code `2`. Batch query JSON streams the `responses` array in input order. A failed lookup gets an error entry and processing continues.
 
 > [!NOTE]
 > - In normal query mode, `--file` cannot be combined with a positional `name` or explicit `--class`; single, repeatable, or comma-separated `-t/--type` may be supplied for untyped lines (lines that already include a type conflict with `--type`).
@@ -296,10 +298,10 @@ qiz check internal.example --root 10.0.0.53:5353
 |---|---|
 | `-R, --root <server>` | Custom starting root server (`<ip\|host>[:port]`); repeatable |
 | `--parent <server>` | Direct parent authoritative server (`<ip\|host>[:port]`); repeatable |
-| `--max-queries <n>` | Maximum DNS requests (including retries), default `128` |
+| `--max-queries <n>` | Maximum DNS requests (including retries and TCP fallback), default `128` |
 | `--no-tcp-check` | Skip TCP SOA connectivity check |
 | `--no-edns-check` | Skip EDNS0 compatibility check |
-
+- Running out of requests or time leaves checks incomplete and returns exit code `1`. Untested endpoints do not count as unreachable. Glue is checked per endpoint and selected address family. Missing evidence produces a warning. TCP SOA requires an authoritative SOA record for the zone.
 - Exit codes: `0` = `PASS` or `WARN` (no `FAIL` checks); `1` = one or more `FAIL` checks or runtime error; `2` = invalid arguments.
 
 ### `qiz verify` — Local DNSSEC Chain Validation
@@ -338,7 +340,7 @@ qiz verify @1.1.1.1 example.com A --verify-time 2026-12-09T00:00:00Z --max-queri
 
 ### `qiz trace` — Iterative Trace
 
-Standalone iterative UDP/TCP trace starting from built-in root hints or repeatable `-R, --root <ip|host>[:port]` servers. Always sends `RD=0`, and `DO=1` when EDNS is enabled; displays DNSSEC records without performing local cryptographic validation.
+Standalone iterative UDP/TCP trace starting from built-in root hints or repeatable `-R, --root <ip|host>[:port]` servers. Iterative requests use `RD=0`, and `DO=1` when EDNS is enabled; displays DNSSEC records without performing local cryptographic validation.
 
 ```sh
 qiz trace example.com A
@@ -349,7 +351,7 @@ qiz trace -r 1.1.1.1 --verbose
 ```
 
 - `--max-queries <n>` defaults to `64` (including retries and TCP fallbacks); supports `--json` (structured per-hop delegation chain), CD/AD, EDNS, `-4/-6`, `--bind`, `--proxy`, `--timeout`, `--retries`, and `-v`.
-- When NS glue is unavailable, resolves NS addresses iteratively via custom `--root` servers or falls back to the system resolver for built-in root hints (noted in output); fails over to the next NS on timeout or `FORMERR`/`SERVFAIL`/`NOTIMP`/`REFUSED`; does not follow cross-zone CNAME chains by default (pass `--follow-cname` to restart iterative trace across zones with loop detection).
+- When NS glue is unavailable, resolves NS addresses iteratively via custom `--root` servers or falls back to the system resolver for built-in root hints (noted in output); fails over to the next NS on timeout or `FORMERR`/`SERVFAIL`/`NOTIMP`/`REFUSED`; does not follow cross-zone CNAME chains by default (pass `--follow-cname` to restart iterative trace across zones with loop detection). System lookups set `RD=1`. Direct lookups to a loopback resolver omit the source address and port when `--bind` specifies a non-loopback address.
 - Exits `0` only on an authoritative `NOERROR` or authoritative `NXDOMAIN` response; exits non-zero otherwise.
 - Rejects `@server`/`--server`, `--port`, `--file`, `--short`, DoT/DoH/DoQ, and RD/DO overrides.
 
@@ -367,7 +369,7 @@ qiz whois --rdap-base https://rdap.arin.net/registry/ 8.8.8.8
 ```
 
 - Follows ARIN Bootstrap → RDAP.org → RDAP.net by default; `--rdap-base <https-url>` targets an endpoint directly.
-- Default timeout is `3s` (overridable via `--timeout <n><ms|s|m|h>`); supports `-4/-6`, `--bind`, `--proxy`, `--tls-ca-file`, `--insecure`, `--no-idn`, `--json`, and `-v`.
+- The default timeout per RDAP service, including redirects, is `3s` (overridable via `--timeout <n><ms|s|m|h>`); supports `-4/-6`, `--bind`, `--proxy`, `--tls-ca-file`, `--insecure`, `--no-idn`, `--json`, and `-v`.
 
 ### `qiz bench` — Lightweight DNS Benchmark
 
@@ -395,11 +397,13 @@ qiz bench @quic://dns.adguard-dns.com example.com A --connections 4 --concurrenc
 | `--progress` | Print live progress, window QPS, and failure count to stderr every 500 ms |
 | `-v, --verbose` | Print detailed configuration and error breakdown (with `--json`, adds `diagnostics` object) |
 | `--fail <condition>` | Failure criteria (repeatable or comma-separated): `timeout`, `network`, `rcode`, `negative`, `idmismatch`, `validation`, `all`, or `any` |
-| `-j, --json` / `--jsonl <path>` | Summary JSON / per-query JSON Lines output |
+| `-j, --json` / `--jsonl <path>` | Summary JSON / per-query JSON Lines. The output overwrites existing contents and must be a different file from the input |
 
 **Key behavior:**
 
-- DoH benchmarks negotiate HTTP/2 or HTTP/1.1 via ALPN by default (matching regular queries); pass `--http1`, `--http2`, or `--http3` explicitly (or `#http1`/`#http2`/`#http3` in `@https://...`) to force a version. Both the human header (`DoH/1.1`, `DoH/2`, `DoH/3`) and `bench.server.http_version` in `--json` output report the active HTTP version.
+- DoH benchmarks negotiate HTTP/2 or HTTP/1.1 via ALPN by default (matching regular queries); pass `--http1`, `--http2`, or `--http3` explicitly (or `#http1`/`#http2`/`#http3` in `@https://...`) to force a version. Both the human header (`DoH/1.1`, `DoH/2`, `DoH/3`) and `bench.server.http_version` in `--json` output report the active HTTP version. A failed ALPN probe stops the benchmark before measurement.
+- `--duration` and time-based `--warmup` accept up to `18446744073709ms`.
+- `--fail negative` counts `NXDOMAIN` and `NODATA`. A complete `NOERROR` response counts as `NODATA` if it lacks the requested type and has an authority SOA, or if the answer is empty and the authority section has no NS. A referral alone does not count.
 - When `--connections` exceeds `--concurrency`, `qiz` prints a notice/warning on `stderr` (multiplexed modes cap effective connections at concurrency; serial/worker pools cycle across the configured connections).
 - First `Ctrl+C` (`SIGINT`/`SIGTERM`) stops dispatching new queries, prints partial statistics (`"interrupted":true` in JSON), and exits `130`; a second signal terminates immediately.
 - Latency percentiles are approximated with a fixed-memory histogram (`percentiles_approximate` in JSON); `qps` counts successful responses, `attempt_qps` counts all attempts, and a run with zero successes exits non-zero.

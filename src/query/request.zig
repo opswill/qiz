@@ -12,9 +12,45 @@ pub const QueryLine = struct {
     has_type: bool,
 };
 
+pub const QueryFile = struct {
+    input: ?std.Io.File = null,
+    owns_input: bool = false,
+    content: []u8 = &.{},
+    queries: std.ArrayList(QueryLine) = .empty,
+    line: usize = 0,
+
+    pub fn deinit(self: *QueryFile, io: std.Io, allocator: std.mem.Allocator) void {
+        if (self.owns_input) self.input.?.close(io);
+        self.queries.deinit(allocator);
+        allocator.free(self.content);
+    }
+
+    pub fn load(self: *QueryFile, io: std.Io, allocator: std.mem.Allocator, opts: *const Options) !void {
+        const path = opts.query_file orelse return;
+        const stdin = std.mem.eql(u8, path, "-");
+        self.input = if (stdin) std.Io.File.stdin() else try std.Io.Dir.cwd().openFile(io, path, .{});
+        self.owns_input = !stdin;
+        var buf: [4096]u8 = undefined;
+        var reader = self.input.?.readerStreaming(io, &buf);
+        self.content = reader.interface.allocRemaining(allocator, .limited(1024 * 1024)) catch |err| switch (err) {
+            error.StreamTooLong => return error.FileTooBig,
+            error.ReadFailed => return reader.err orelse error.ReadFailed,
+            else => return err,
+        };
+        try parseLines(allocator, self.content, &self.queries, opts, &self.line);
+        if (self.queries.items.len == 0) return error.EmptyQueryFile;
+    }
+};
+
 pub fn parseQueryFile(allocator: std.mem.Allocator, content: []const u8, out: *std.ArrayList(QueryLine)) !void {
+    var line: usize = 0;
+    try parseLines(allocator, content, out, null, &line);
+}
+
+fn parseLines(allocator: std.mem.Allocator, content: []const u8, out: *std.ArrayList(QueryLine), options: ?*const Options, number: *usize) !void {
     var lines = std.mem.splitScalar(u8, content, '\n');
     while (lines.next()) |raw| {
+        number.* += 1;
         const line = std.mem.trim(u8, raw, " \t\r");
         if (line.len == 0 or line[0] == '#') continue;
         var fields = std.mem.tokenizeAny(u8, line, " \t");
@@ -23,6 +59,17 @@ pub fn parseQueryFile(allocator: std.mem.Allocator, content: []const u8, out: *s
         const qtype = if (qtype_text) |s| try dns.rr_types.parseType(s) else 1;
         const qclass = if (fields.next()) |s| try dns.rr_types.parseClass(s) else 1;
         if (fields.next() != null) return error.InvalidQueryFileLine;
+        if (options) |opts| {
+            if (qtype_text != null) {
+                if (opts.bench_types.items.len != 0) return error.BenchFileTypeConflict;
+                if (opts.query_types.items.len != 0) return error.QueryFileTypeConflict;
+            }
+            if (opts.ecs != null and qclass != 1) return error.EcsClassConflict;
+            if (idn.hasNonAscii(name)) {
+                if (!opts.idn_enabled) return error.UnsupportedFeature;
+                if (!std.unicode.utf8ValidateSlice(name)) return error.InvalidIdnName;
+            }
+        }
         try out.append(allocator, .{ .name = name, .qtype = qtype, .qclass = qclass, .has_type = qtype_text != null });
     }
 }

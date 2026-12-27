@@ -266,19 +266,20 @@ const FetchContext = struct {
 
         const srv = self.opts.servers.items[exec_res.server_index];
         if (!self.captured_transport) {
+            if (!std.mem.eql(u8, self.result.server_host, srv.host)) {
+                const host = try allocator.dupe(u8, srv.host);
+                allocator.free(self.result.server_host);
+                self.result.server_host = host;
+            }
             self.captured_transport = true;
-            if (self.result.server_host.len != 0) allocator.free(self.result.server_host);
-            self.result.server_host = try allocator.dupe(u8, srv.host);
             self.result.server_port = srv.port;
             self.result.protocol = exec_res.protocol;
             self.result.http_version = exec_res.http_version;
             self.result.http_version_known = true;
-            if (exec_res.resolved_ip) |ip| {
-                if (self.result.resolved_ip) |old| allocator.free(old);
-                self.result.resolved_ip = try allocator.dupe(u8, ip);
-            }
-            self.result.diagnostics.deinit(allocator);
-            self.result.diagnostics = try exec_res.diagnostics.clone(allocator);
+            self.result.resolved_ip = exec_res.resolved_ip;
+            exec_res.resolved_ip = null;
+            self.result.diagnostics = exec_res.diagnostics;
+            exec_res.diagnostics = .{};
         }
 
         const rcode = extractFullRcode(exec_res.response);
@@ -355,11 +356,9 @@ const FetchContext = struct {
             out.server_host = &.{};
             self.result.server_port = out.server_port;
             self.result.protocol = out.protocol;
-            if (out.resolved_ip) |ip| {
-                if (self.result.resolved_ip) |old| allocator.free(old);
-                self.result.resolved_ip = ip;
-                out.resolved_ip = null;
-            }
+            if (self.result.resolved_ip) |old| allocator.free(old);
+            self.result.resolved_ip = out.resolved_ip;
+            out.resolved_ip = null;
             self.result.diagnostics.deinit(allocator);
             self.result.diagnostics = out.diagnostics;
             out.diagnostics = .{};

@@ -50,15 +50,25 @@ pub const Budget = struct {
     remaining_requests: *u32,
     deadline: std.Io.Clock.Timestamp,
     requests_sent: u32 = 0,
+    stopped: ?error{ QueryLimitExceeded, DeadlineExceeded } = null,
 
     /// Pre-deducts one DNS request against `remaining_requests` and clamps `max_timeout_ms`
     /// against the remaining monotonic deadline before any network I/O is attempted.
     pub fn acquire(self: *Budget, max_timeout_ms: u32) error{ QueryLimitExceeded, DeadlineExceeded }!u32 {
         const now = std.Io.Clock.Timestamp.now(self.io, .awake);
         const rem_ms = now.durationTo(self.deadline).raw.toMilliseconds();
-        if (rem_ms <= 0) return error.DeadlineExceeded;
-        if (self.remaining_requests.* == 0) return error.QueryLimitExceeded;
-        self.remaining_requests.* -= 1;
+        if (rem_ms <= 0) {
+            self.stopped = error.DeadlineExceeded;
+            return error.DeadlineExceeded;
+        }
+        // Concurrent check workers share the remaining count, but keep local deadlines and totals.
+        var left = @atomicLoad(u32, self.remaining_requests, .monotonic);
+        while (left != 0) {
+            left = @cmpxchgWeak(u32, self.remaining_requests, left, left - 1, .monotonic, .monotonic) orelse break;
+        } else {
+            self.stopped = error.QueryLimitExceeded;
+            return error.QueryLimitExceeded;
+        }
         self.requests_sent += 1;
         const clamped: i64 = @min(@as(i64, max_timeout_ms), rem_ms);
         return @intCast(@max(@as(i64, 1), clamped));

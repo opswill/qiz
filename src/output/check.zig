@@ -79,8 +79,11 @@ fn printHuman(w: *std.Io.Writer, opts: *const Options, result: *const CheckResul
                 try s.print(w, .muted, " ({s})", .{probe.ip});
             }
             try w.writeAll("  ");
+            if (probe.stopped) |reason| {
+                try s.print(w, .warn, "incomplete={s}  ", .{reason});
+            }
             if (!probe.reachable) {
-                try s.write(w, .err, probe.err_name orelse "Unreachable");
+                if (probe.stopped == null) try s.write(w, .err, probe.err_name orelse "Unreachable");
             } else {
                 const rc_name = dns_text.rcodeName(probe.rcode, &rcode_buf);
                 try s.write(w, if (probe.rcode == 0 and probe.aa) .ok else .err, rc_name);
@@ -88,7 +91,7 @@ fn printHuman(w: *std.Io.Writer, opts: *const Options, result: *const CheckResul
                 if (probe.soa_serial) |serial| {
                     try w.print("  soa={d}", .{serial});
                 } else {
-                    try s.write(w, .warn, "  soa=missing");
+                    try s.write(w, .warn, if (probe.soa_stopped) "  soa=incomplete" else "  soa=missing");
                 }
                 if (probe.tcp_ok) |ok| {
                     try w.writeAll("  tcp=");
@@ -170,6 +173,10 @@ fn printJson(w: *std.Io.Writer, result: *const CheckResult) !void {
             probe.aa,
             probe.elapsed_ms,
         });
+        if (probe.stopped) |reason| {
+            try w.writeAll(",\"incomplete\":");
+            try dns_text.writeJsonString(w, reason);
+        }
         if (probe.err_name) |err_name| {
             try w.writeAll(",\"error\":");
             try dns_text.writeJsonString(w, err_name);

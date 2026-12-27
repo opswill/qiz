@@ -15,6 +15,7 @@ pub fn evaluateChecks(allocator: std.mem.Allocator, result: *CheckResult) !void 
     }
     try addCheck(allocator, result, "delegation", .pass, "found {d} delegated NS record(s) for '{s}'", .{ result.parent_ns.items.len, result.zone });
 
+    var stopped_count: usize = 0;
     var unreachable_count: usize = 0;
     var family_missing_count: usize = 0;
     var reachable_ok_count: usize = 0;
@@ -27,7 +28,9 @@ pub fn evaluateChecks(allocator: std.mem.Allocator, result: *CheckResult) !void 
         if (probe.ip.len != 0 and !containsSlice(unique_ips.items, probe.ip)) {
             try unique_ips.append(allocator, probe.ip);
         }
+        if (probe.stopped != null) stopped_count += 1;
         if (!probe.reachable) {
+            if (probe.stopped != null) continue;
             if (probe.err_name) |ename| {
                 if (std.mem.eql(u8, ename, "NoAddressForFamily")) {
                     family_missing_count += 1;
@@ -43,14 +46,23 @@ pub fn evaluateChecks(allocator: std.mem.Allocator, result: *CheckResult) !void 
         }
     }
 
-    if (unreachable_count != 0 or bad_rcode_count != 0 or reachable_ok_count == 0) {
+    if (stopped_count != 0) {
+        try addCheck(allocator, result, "query_budget", .fail, "checks incomplete on {d} endpoint(s) due to query limit or deadline", .{stopped_count});
+    }
+    if (unreachable_count != 0 or bad_rcode_count != 0 or (reachable_ok_count == 0 and stopped_count == 0)) {
         try addCheck(allocator, result, "ns_reachability", .fail, "{d} unreachable and {d} error-rcode probe(s) out of {d}", .{ unreachable_count + if (reachable_ok_count == 0) family_missing_count else 0, bad_rcode_count, result.probes.items.len });
+    } else if (stopped_count != 0) {
+        try addCheck(allocator, result, "ns_reachability", .warn, "{d} endpoint(s) responded with NOERROR before the budget or deadline was reached", .{reachable_ok_count});
     } else if (family_missing_count != 0) {
         try addCheck(allocator, result, "ns_reachability", .warn, "all {d} available endpoint(s) responded with NOERROR ({d} NS lack an address in the requested IP family)", .{ reachable_ok_count, family_missing_count });
     } else {
         try addCheck(allocator, result, "ns_reachability", .pass, "all {d} NS endpoint(s) responded with NOERROR", .{result.probes.items.len});
     }
 
+    if (stopped_count != 0 and reachable_ok_count == 0) {
+        finalizeStatus(result);
+        return;
+    }
     if (lame_count != 0) {
         try addCheck(allocator, result, "ns_authority", .fail, "{d} NS endpoint(s) returned non-authoritative response (AA=0, lame delegation)", .{lame_count});
     } else if (reachable_ok_count != 0) {
@@ -93,6 +105,7 @@ pub fn evaluateChecks(allocator: std.mem.Allocator, result: *CheckResult) !void 
     }
 
     if (!std.mem.eql(u8, result.zone, ".")) {
+        var incomplete: usize = 0;
         var missing_glue: usize = 0;
         var glue_mismatch: usize = 0;
         var glue_missing_in_parent: usize = 0;
@@ -109,42 +122,30 @@ pub fn evaluateChecks(allocator: std.mem.Allocator, result: *CheckResult) !void 
             }
             if (!has_glue) missing_glue += 1;
 
-            var auth_ips: std.ArrayList([]const u8) = .empty;
-            defer auth_ips.deinit(allocator);
-            var any_checked = false;
+            var tested = false;
             for (result.probes.items) |probe| {
-                if (!std.ascii.eqlIgnoreCase(probe.ns_name, pns)) continue;
-                if (!probe.glue_checked and probe.authoritative_glue_ips.items.len == 0) continue;
-                any_checked = true;
-                for (probe.authoritative_glue_ips.items) |ip| {
-                    if (!containsSlice(auth_ips.items, ip)) {
-                        try auth_ips.append(allocator, ip);
-                    }
-                }
-            }
-            if (any_checked) {
+                if (!std.ascii.eqlIgnoreCase(probe.ns_name, pns) or probe.ip.len == 0) continue;
+                tested = true;
+                if ((result.address_family != .ipv6 and !probe.glue_ipv4_checked) or
+                    (result.address_family != .ipv4 and !probe.glue_ipv6_checked)) incomplete += 1;
                 for (result.parent_glue.items) |g| {
                     if (!std.ascii.eqlIgnoreCase(g.ns_name, pns)) continue;
-                    if (result.address_family == .ipv4 and g.family != 4) continue;
-                    if (result.address_family == .ipv6 and g.family != 6) continue;
-                    if (!containsSlice(auth_ips.items, g.ip)) glue_mismatch += 1;
+                    if (if (g.family == 4) !probe.glue_ipv4_checked else !probe.glue_ipv6_checked) continue;
+                    if (!containsSlice(probe.authoritative_glue_ips.items, g.ip)) glue_mismatch += 1;
                 }
-                for (auth_ips.items) |ip| {
-                    var in_parent = false;
+                for (probe.authoritative_glue_ips.items) |ip| {
                     for (result.parent_glue.items) |g| {
-                        if (!std.ascii.eqlIgnoreCase(g.ns_name, pns)) continue;
-                        if (std.mem.eql(u8, g.ip, ip)) {
-                            in_parent = true;
-                            break;
-                        }
-                    }
-                    if (!in_parent) glue_missing_in_parent += 1;
+                        if (std.ascii.eqlIgnoreCase(g.ns_name, pns) and std.mem.eql(u8, g.ip, ip)) break;
+                    } else glue_missing_in_parent += 1;
                 }
             }
+            if (!tested) incomplete += 1;
         }
         if (in_bailiwick_count > 0) {
             if (missing_glue != 0 or glue_mismatch != 0) {
                 try addCheck(allocator, result, "glue_consistency", .fail, "in-bailiwick glue error ({d} missing, {d} mismatching authoritative A/AAAA)", .{ missing_glue, glue_mismatch });
+            } else if (incomplete != 0) {
+                try addCheck(allocator, result, "glue_consistency", .warn, "incomplete authoritative A/AAAA checks ({d} incomplete, {d} address omissions observed)", .{ incomplete, glue_missing_in_parent });
             } else if (glue_missing_in_parent != 0) {
                 try addCheck(allocator, result, "glue_consistency", .warn, "parent glue omits {d} authoritative A/AAAA address(es) for in-bailiwick NS", .{glue_missing_in_parent});
             } else {
@@ -156,7 +157,9 @@ pub fn evaluateChecks(allocator: std.mem.Allocator, result: *CheckResult) !void 
     var expected_serial: ?u32 = null;
     var serial_mismatch = false;
     var missing_soa: usize = 0;
+    var soa_incomplete = false;
     for (result.probes.items) |probe| {
+        if (probe.soa_stopped or (!probe.reachable and probe.stopped != null)) soa_incomplete = true;
         if (!probe.reachable or !probe.aa or probe.rcode != 0) continue;
         if (probe.soa_serial) |serial| {
             if (expected_serial) |exp| {
@@ -164,16 +167,18 @@ pub fn evaluateChecks(allocator: std.mem.Allocator, result: *CheckResult) !void 
             } else {
                 expected_serial = serial;
             }
-        } else {
+        } else if (!probe.soa_stopped) {
             missing_soa += 1;
         }
     }
-    if (expected_serial == null and missing_soa == 0) {
+    if (expected_serial == null and missing_soa == 0 and !soa_incomplete) {
         try addCheck(allocator, result, "soa_consistency", .fail, "could not retrieve SOA from any authoritative NS endpoint", .{});
     } else if (missing_soa != 0) {
         try addCheck(allocator, result, "soa_consistency", .fail, "missing SOA response on {d} authoritative NS endpoint(s)", .{missing_soa});
     } else if (serial_mismatch) {
         try addCheck(allocator, result, "soa_consistency", .warn, "SOA serial numbers differ across authoritative NS endpoints", .{});
+    } else if (soa_incomplete) {
+        try addCheck(allocator, result, "soa_consistency", .warn, "SOA checks incomplete due to query limit or deadline", .{});
     } else {
         try addCheck(allocator, result, "soa_consistency", .pass, "all authoritative NS agree on SOA serial {d}", .{expected_serial.?});
     }
@@ -181,13 +186,16 @@ pub fn evaluateChecks(allocator: std.mem.Allocator, result: *CheckResult) !void 
     if (result.check_tcp) {
         var tcp_fail: usize = 0;
         var tcp_tested: usize = 0;
+        var tcp_incomplete = false;
         for (result.probes.items) |probe| {
             if (probe.tcp_ok) |ok| {
                 tcp_tested += 1;
                 if (!ok) tcp_fail += 1;
-            }
+            } else if (probe.stopped != null) tcp_incomplete = true;
         }
-        if (tcp_tested == 0) {
+        if (tcp_fail == 0 and tcp_incomplete) {
+            try addCheck(allocator, result, "tcp_connectivity", .warn, "TCP SOA checks incomplete due to query limit or deadline", .{});
+        } else if (tcp_tested == 0) {
             try addCheck(allocator, result, "tcp_connectivity", .fail, "TCP SOA probe unavailable (no reachable NS endpoints)", .{});
         } else if (tcp_fail != 0) {
             try addCheck(allocator, result, "tcp_connectivity", .fail, "TCP SOA probe failed on {d}/{d} endpoint(s)", .{ tcp_fail, tcp_tested });

@@ -1442,3 +1442,75 @@ test "trace --root resolves glueless NS via custom root and preserves session co
     try std.testing.expectEqual(false, deleg.get("resolved_via_system").?.bool);
     try std.testing.expectEqualStrings("198.51.100.66", deleg.get("addresses").?.array.items[0].object.get("address").?.string);
 }
+
+test "NS address answers are restricted to the requested owner and type" {
+    const a = std.testing.allocator;
+    var packet: std.ArrayList(u8) = .empty;
+    defer packet.deinit(a);
+    try packet.appendSlice(a, "\x00\x01\x84\x00\x00\x00\x00\x03\x00\x00\x00\x00");
+    try appendARr(&packet, a, "other.test", 30, .{ 192, 0, 2, 99 });
+    try appendARr(&packet, a, "NS.test", 30, .{ 192, 0, 2, 1 });
+    try appendAaaaRr(&packet, a, "ns.test", 30, @splat(0));
+    var ips: std.ArrayList([]u8) = .empty;
+    defer {
+        for (ips.items) |ip| a.free(ip);
+        ips.deinit(a);
+    }
+    try qiz.iterative.extractAnswerIps(a, packet.items, "ns.test.", 1, &ips);
+    try std.testing.expectEqual(@as(usize, 1), ips.items.len);
+    try std.testing.expectEqualStrings("192.0.2.1", ips.items[0]);
+}
+
+test "response classification distinguishes referrals and alias NODATA" {
+    const a = std.testing.allocator;
+    const query = "\x00\x01\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x01a\x00\x00\x01\x00\x01";
+    var records: std.ArrayList(u8) = .empty;
+    defer records.deinit(a);
+    try appendNameRr(&records, a, "a", 2, 10, "ns.test");
+    const referral = try buildCustomPacket(a, query, 0x80, 0, 0, 1, 0, records.items);
+    defer a.free(referral);
+    try std.testing.expect(!(try qiz.dns.response_validation.validateAndParse(referral, query)).isNegative());
+    records.clearRetainingCapacity();
+    try appendNameRr(&records, a, "a", 5, 10, "b.test");
+    try appendSoaRr(&records, a, "test", 10, "ns.test", "mail.test");
+    const nodata = try buildCustomPacket(a, query, 0x84, 0, 1, 1, 0, records.items);
+    defer a.free(nodata);
+    try std.testing.expect((try qiz.dns.response_validation.validateAndParse(nodata, query)).isNegative());
+}
+
+fn runCheckWithAllocator(allocator: std.mem.Allocator, opts: *const qiz.options.Options) !void {
+    var result = try qiz.check_query.run(io, allocator, opts);
+    defer result.deinit(allocator);
+}
+
+test "check allocation failures release zone and joined worker results once" {
+    var server: StaticUdpServer = .{};
+    try server.start();
+    defer server.stopAndClose();
+    const a = std.testing.allocator;
+    const root = try a.print("127.0.0.1:{d}", .{server.port});
+    defer a.free(root);
+    var opts = try qiz.cli.parse(a, &.{ "check", ".", "-R", root, "--no-tcp-check", "--no-edns-check" });
+    defer opts.deinit(a);
+    try qiz.validate.options(&opts);
+    try std.testing.checkAllAllocationFailures(a, runCheckWithAllocator, .{&opts});
+}
+
+fn traceWithAllocator(allocator: std.mem.Allocator, opts: *const qiz.options.Options) !void {
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    _ = try qiz.trace.run(io, allocator, opts, &out.writer);
+}
+
+test "trace releases the query packet exactly once on allocation failures" {
+    var server: StaticUdpServer = .{};
+    try server.start();
+    defer server.stopAndClose();
+    const a = std.testing.allocator;
+    const root = try a.print("127.0.0.1:{d}", .{server.port});
+    defer a.free(root);
+    var opts = try qiz.cli.parse(a, &.{ "trace", "example.test", "-R", root, "--retries=0" });
+    defer opts.deinit(a);
+    try qiz.validate.options(&opts);
+    try std.testing.checkAllAllocationFailures(a, traceWithAllocator, .{&opts});
+}

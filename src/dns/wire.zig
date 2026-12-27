@@ -561,6 +561,12 @@ pub const response_validation = struct {
         header: Header,
         extended_rcode: u8 = 0,
         opt_rdata: ?[]const u8 = null,
+        nodata: bool = false,
+
+        pub fn isNegative(self: ValidatedResponse) bool {
+            const rc = self.fullRcode();
+            return rc == 3 or (rc == 0 and self.nodata);
+        }
 
         pub fn fullRcode(self: ValidatedResponse) u16 {
             return (@as(u16, self.extended_rcode) << 4) | self.header.rcode;
@@ -661,8 +667,21 @@ pub const response_validation = struct {
         qname_validated: bool,
         out: *ValidatedResponse,
     ) !void {
-        try skipRecordsFast(response, pos, header.ancount, qname_validated);
-        try skipRecordsFast(response, pos, header.nscount, qname_validated);
+        const qtype = if (qname_validated) std.mem.readInt(u16, response[pos.* - 4 ..][0..2], .big) else 0;
+        var answered = false;
+        for (0..header.ancount) |_| {
+            const t = try skipRecordFast(response, pos, qname_validated);
+            if (t == qtype or qtype == 255) answered = true;
+        }
+        var soa = false;
+        var ns = false;
+        for (0..header.nscount) |_| {
+            const t = try skipRecordFast(response, pos, qname_validated);
+            if (t == 6) soa = true;
+            if (t == 2) ns = true;
+        }
+        // An alias-only answer needs negative evidence. NS without SOA can be a referral.
+        out.nodata = header.tc == 0 and !answered and (soa or (header.ancount == 0 and !ns));
         for (0..header.arcount) |_| {
             const name_start = pos.*;
             try skipNameFast(response, pos, qname_validated);
@@ -816,18 +835,18 @@ pub fn skipQuestions(packet: []const u8, pos: *usize, count: u16) !void {
 }
 
 pub fn skipRecords(packet: []const u8, pos: *usize, count: u16) !void {
-    try skipRecordsFast(packet, pos, count, false);
+    for (0..count) |_| _ = try skipRecordFast(packet, pos, false);
 }
 
-fn skipRecordsFast(packet: []const u8, pos: *usize, count: u16, qname_validated: bool) !void {
-    for (0..count) |_| {
-        try skipNameFast(packet, pos, qname_validated);
-        if (pos.* + 10 > packet.len) return error.PacketTooShort;
-        const rdlen = std.mem.readInt(u16, packet[pos.* + 8 ..][0..2], .big);
-        pos.* += 10;
-        if (pos.* + rdlen > packet.len) return error.PacketTooShort;
-        pos.* += rdlen;
-    }
+fn skipRecordFast(packet: []const u8, pos: *usize, qname_validated: bool) !u16 {
+    try skipNameFast(packet, pos, qname_validated);
+    if (pos.* + 10 > packet.len) return error.PacketTooShort;
+    const t = std.mem.readInt(u16, packet[pos.*..][0..2], .big);
+    const rdlen = std.mem.readInt(u16, packet[pos.* + 8 ..][0..2], .big);
+    pos.* += 10;
+    if (pos.* + rdlen > packet.len) return error.PacketTooShort;
+    pos.* += rdlen;
+    return t;
 }
 
 fn skipNameFast(packet: []const u8, pos: *usize, qname_validated: bool) !void {

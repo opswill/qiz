@@ -119,7 +119,8 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
         for (visited_cnames.items) |item| allocator.free(item);
         visited_cnames.deinit(allocator);
     }
-    try visited_cnames.append(allocator, try allocator.dupe(u8, dns_text.trimTrailingDot(current_name)));
+    try visited_cnames.ensureUnusedCapacity(allocator, 1);
+    visited_cnames.appendAssumeCapacity(try allocator.dupe(u8, dns_text.trimTrailingDot(current_name)));
 
     while (servers.items.len != 0) : (step += 1) {
         var hop: ?HopResponse = null;
@@ -142,10 +143,9 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                 last_err = err;
                 break;
             };
-            errdefer allocator.free(packet);
+            defer if (hop == null) allocator.free(packet);
             const started = std.Io.Clock.Timestamp.now(io, .awake);
             var result = execute.queryServerWithBudget(io, allocator, &local, packet, 0, &budget) catch |err| {
-                allocator.free(packet);
                 if (err == error.OutOfMemory or err == error.Canceled) return err;
                 if (err == error.QueryLimitExceeded) {
                     budget_exhausted = true;
@@ -158,23 +158,17 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
                 last_err = err;
                 continue;
             };
-            errdefer result.deinit(allocator);
+            defer if (hop == null) result.deinit(allocator);
 
             const candidate_header = dns.parseHeader(result.response) catch |err| {
-                result.deinit(allocator);
-                allocator.free(packet);
                 last_err = err;
                 continue;
             };
             const candidate_rcode = dns_text.responseRcode(result.response, candidate_header.rcode) catch |err| {
-                result.deinit(allocator);
-                allocator.free(packet);
                 last_err = err;
                 continue;
             };
             if (iterative.shouldFailoverRcode(candidate_rcode) and server_index + 1 < servers.items.len) {
-                result.deinit(allocator);
-                allocator.free(packet);
                 continue;
             }
 
@@ -768,15 +762,8 @@ fn resolveNsViaCustomRoots(
             };
             defer resolved.deinit(allocator);
 
-            const hdr = dns.parseHeader(resolved.response) catch continue;
-            var pos: usize = 12;
-            dns.skipQuestions(resolved.response, &pos, hdr.qdcount) catch continue;
-            for (0..hdr.ancount) |_| {
-                const rr = dns.parseResourceRecord(resolved.response, &pos, allocator) catch break;
-                defer allocator.free(rr.name);
-                if (rr.rtype != qt) continue;
-                if (!std.ascii.eqlIgnoreCase(iterative.trimDot(rr.name), iterative.trimDot(ns_name))) continue;
-                const ip = (dns.extractIpFromRdata(rr.rtype, rr.rdata, allocator) catch continue) orelse continue;
+            var addresses = try iterative.NsAddresses.init(resolved.response, ns_name, qt);
+            while (try addresses.next(allocator)) |ip| {
                 errdefer allocator.free(ip);
                 const name_copy = try allocator.dupe(u8, ns_name);
                 errdefer allocator.free(name_copy);
@@ -888,8 +875,8 @@ fn resolveRecord(
     ips: *std.ArrayList([]u8),
     budget: *execute.Budget,
 ) !bool {
-    var local = opts.*;
-    local.servers = .empty;
+    var local = try iterative.singleServerOptions(allocator, opts, .{ .original = server_host, .host = server_host, .port = 53 });
+    defer iterative.freeLocalServers(allocator, &local);
     local.rd = true;
     local.cd = false;
     local.ad = false;
@@ -907,11 +894,6 @@ fn resolveRecord(
         }
     }
 
-    const host = try allocator.dupe(u8, server_host);
-    errdefer allocator.free(host);
-    try local.servers.append(allocator, .{ .original = host, .host = host, .port = 53, .owned_host = true });
-    defer iterative.freeLocalServers(allocator, &local);
-
     const packet = try request.build(allocator, &local);
     defer allocator.free(packet);
     var result = try execute.queryServerWithBudget(io, allocator, &local, packet, 0, budget);
@@ -922,16 +904,7 @@ fn resolveRecord(
     if (full_rcode != 0 and full_rcode != 3) return false;
     if (header.ancount == 0) return true;
 
-    var pos: usize = 12;
-    try dns.skipQuestions(result.response, &pos, header.qdcount);
-    for (0..header.ancount) |_| {
-        const rr = try dns.parseResourceRecord(result.response, &pos, allocator);
-        defer allocator.free(rr.name);
-        if (rr.rtype != qtype) continue;
-        const ip = (try dns.extractIpFromRdata(rr.rtype, rr.rdata, allocator)) orelse continue;
-        errdefer allocator.free(ip);
-        try ips.append(allocator, ip);
-    }
+    try iterative.extractAnswerIps(allocator, result.response, name, qtype, ips);
     return true;
 }
 

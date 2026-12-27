@@ -250,3 +250,11 @@ test "bench validates zero warmup, zero random-label, empty jsonl, reverse+rando
     defer bind_port_single_conn.deinit(std.testing.allocator);
     try qiz.validate.options(&bind_port_single_conn);
 }
+
+test "bench duration and warmup fit nanosecond deadlines" {
+    for ([_][]const u8{ "--duration", "--warmup" }) |flag| {
+        var opts = try qiz.cli.parse(std.testing.allocator, &.{ "bench", "example.com", flag, "18446744073710ms" });
+        defer opts.deinit(std.testing.allocator);
+        try std.testing.expectError(error.InvalidDuration, qiz.validate.options(&opts));
+    }
+}

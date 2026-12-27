@@ -210,25 +210,10 @@ fn parseSectionRecords(
 }
 
 fn formatLowerWireName(allocator: std.mem.Allocator, wire: []const u8) ![]u8 {
-    if (wire.len == 0 or (wire.len == 1 and wire[0] == 0)) {
-        return try allocator.dupe(u8, ".");
-    }
-    var out: std.ArrayList(u8) = .empty;
-    defer out.deinit(allocator);
     var pos: usize = 0;
-    while (pos < wire.len) {
-        const label_len = wire[pos];
-        pos += 1;
-        if (label_len == 0) break;
-        if (pos + label_len > wire.len) return error.InvalidDnsName;
-        if (out.items.len != 0) try out.append(allocator, '.');
-        for (wire[pos .. pos + label_len]) |ch| {
-            try out.append(allocator, std.ascii.toLower(ch));
-        }
-        pos += label_len;
-    }
-    if (out.items.len == 0) try out.append(allocator, '.');
-    return out.toOwnedSlice(allocator);
+    const name = try dns.reconstructName(wire, &pos, allocator);
+    for (name) |*ch| ch.* = std.ascii.toLower(ch.*);
+    return name;
 }
 
 /// Expands DNS name compression pointers and lowercases domain names inside common RR types

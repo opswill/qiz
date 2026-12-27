@@ -156,8 +156,8 @@ const query_help =
     \\  -r, --reverse <ip>                    Reverse PTR lookup (excludes positional name/type/class
     \\                                        and --file)
     \\  -f, --file <path>                     Query file or '-' for stdin (lines: name [type] [class];
-    \\                                        excludes name/class/-r)
-    \\  --search                              Use system DNS search list on NXDOMAIN, default off
+    \\                                        1 MiB limit, excludes name/class/-r)
+    \\  --search                              Order by ndots, continue on NXDOMAIN (default off)
     \\                                        Skipped for FQDN (trailing '.') and -r/--reverse
     \\  --ndots <n>                           Dot threshold (0..15; default system/1); implies --search
     \\  --no-idn                              Disable Punycode conversion (IDN enabled by default)
@@ -302,7 +302,8 @@ const check_help =
     \\                                        Defaults to built-in root hints
     \\  --parent <server>                     Direct parent (<ip|host>[:port], [ipv6]:port); repeatable
     \\                                        Skips root walk; --root still resolves out-of-bailiwick NS
-    \\  --max-queries <n>                     Maximum DNS requests, including retries, default 128
+    \\  --max-queries <n>                     Maximum DNS requests including retries and TCP fallback
+    \\                                        Default 128. Exhausting the budget stops checks with exit 1.
     \\  --no-tcp-check                        Skip TCP SOA connectivity check
     \\  --no-edns-check                       Skip EDNS0 compatibility check
     \\
@@ -395,7 +396,7 @@ const trace_help =
     \\  qiz trace -r <ip> [options]
     \\
     \\Iteratively query built-in root hints or custom --root servers.
-    \\RD=0 and, when EDNS is enabled, DO=1.
+    \\Iterative queries use RD=0. DO=1 (request DNSSEC records) is fixed with EDNS.
     \\This reports DNSSEC records but does not validate a DNSSEC chain.
     \\
     \\Examples:
@@ -415,7 +416,8 @@ const trace_help =
     \\  -T/--timeout <n><ms|s|m|h>, --retries
     \\  --cd, --ad, --no-edns, --bufsize, --edns-option
     \\  --ecs, --cookie[=hex], --nsid, --padding
-    \\  Note: RD=0 (no recursion) is fixed; DO=1 (request DNSSEC records) is fixed with EDNS.
+    \\  With built-in roots and missing glue, NS address lookups use the system resolver (RD=1).
+    \\  Direct lookups to a loopback resolver omit a non-loopback --bind address and port.
     \\  Run qiz -h for target, network, DNS, EDNS, and runtime argument details.
     \\
     \\Output:
@@ -451,6 +453,7 @@ const whois_help =
     \\  --rdap-base <https-url>               Direct HTTPS RDAP base URL
     \\                                        Default bootstrap: ARIN -> RDAP.org -> RDAP.net
     \\  -T, --timeout <n><ms|s|m|h>           Network timeout per endpoint, default 3s (unit required)
+    \\                                        Redirects share the same timeout.
     \\                                        e.g. 5s or 500ms; excludes host lookup
     \\
     \\Network, TLS, and IDN:
@@ -497,7 +500,7 @@ const bench_help =
     \\  -r, --reverse <ip>                    Reverse PTR lookup (excludes positional name/type/class
     \\                                        and --file)
     \\  -f, --file <path>                     Query file or '-' for stdin (lines: name [type] [class];
-    \\                                        excludes name/class/-r)
+    \\                                        1 MiB limit, excludes name/class/-r)
     \\  --file-mode <cycle|random>            File selection, default cycle (requires --file)
     \\  --shuffle                             Shuffle file once (requires --file)
     \\  --seed <n>                            Reproducible random seed (requires --file-mode random,
@@ -512,6 +515,7 @@ const bench_help =
     \\                                        Default auto-sized from concurrency
     \\  --warmup <count|duration>             Warmup count or duration (<n><ms|s|m|h>) before stats
     \\                                        Excluded from --count/--duration and stats
+    \\                                        Duration and warmup limit: 18446744073709ms
     \\  --retries <n>                         Retry count, default 0
     \\
     \\Target, transport, DNS, EDNS, and runtime:
@@ -522,17 +526,18 @@ const bench_help =
     \\  --doh-path, --doh-method, --doh-header, --http-version, --http1/--http2/--http3
     \\  --no-rd, --cd, --ad, --dnssec, --no-edns, --bufsize, --edns-option
     \\  --ecs, --cookie[=hex], --nsid, --padding
-    \\  Note: UDP/TCP default to system resolver; DoT/DoH/DoQ require @server.
     \\  URI schemes (udp/tcp/tls/https/quic://) and #opts overrides are supported on @server.
     \\  DoH negotiates HTTP/2 or HTTP/1.1 via ALPN by default;
     \\  pass --http1, --http2, or --http3 to force a version.
+    \\  A failed ALPN probe stops the benchmark before measurement.
     \\  Using --bind with an explicit port requires --connections 1 (or default with --concurrency 1).
     \\  Run qiz -h for target, transport, DNS, EDNS, and runtime argument details.
     \\
     \\Output and failure policy:
     \\  --progress                            Periodic progress on stderr
     \\  -j, --json                            Summary JSON
-    \\  --jsonl <path>                        Per-query JSON Lines
+    \\  --jsonl <path>                        Overwrite with per-query JSON Lines
+    \\                                        Must be a different file from the query input
     \\  --color <auto|always|never>           Terminal color, default auto (respects NO_COLOR)
     \\  -v, --verbose                         Detailed configuration and error breakdown
     \\                                        With --json, adds diagnostics object

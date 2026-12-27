@@ -26,11 +26,8 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options) !Chec
     defer ascii_zone.deinit(allocator);
     try validateZoneName(ascii_zone.text);
 
-    const norm_zone = try normalizeZoneName(allocator, ascii_zone.text);
-    errdefer allocator.free(norm_zone);
-
     var result: CheckResult = .{
-        .zone = norm_zone,
+        .zone = try normalizeZoneName(allocator, ascii_zone.text),
         .address_family = opts.address_family,
         .check_tcp = opts.check_tcp,
         .check_edns = opts.check_edns,
@@ -198,8 +195,9 @@ fn discoverDelegation(
             }
             if (next_servers.items.len == 0) return error.NoReachableNameserver;
 
+            const next_zone = try allocator.dupe(u8, ref_owner);
             allocator.free(current_zone);
-            current_zone = try allocator.dupe(u8, ref_owner);
+            current_zone = next_zone;
             iterative.freeServerList(allocator, &servers);
             servers = next_servers;
             continue;
@@ -246,18 +244,12 @@ fn resolveNsNamesToServers(
                 continue;
             };
             defer resolved.deinit(allocator);
-            var ips: std.ArrayList([]u8) = .empty;
-            defer {
-                for (ips.items) |ip| allocator.free(ip);
-                ips.deinit(allocator);
-            }
-            try extractAnswerIps(allocator, resolved.response, qtype, &ips);
-            for (ips.items) |ip| {
+            var addresses = try iterative.NsAddresses.init(resolved.response, ns, qtype);
+            while (try addresses.next(allocator)) |ip| {
+                errdefer allocator.free(ip);
                 const name_copy = try allocator.dupe(u8, ns);
                 errdefer allocator.free(name_copy);
-                const ip_copy = try allocator.dupe(u8, ip);
-                errdefer allocator.free(ip_copy);
-                try out.append(allocator, .{ .original = name_copy, .host = ip_copy, .port = 53, .owned_host = true });
+                try out.append(allocator, .{ .original = name_copy, .host = ip, .port = 53, .owned_host = true });
             }
         }
     }
@@ -271,6 +263,7 @@ const ProbePlan = struct {
     from_glue: bool,
     in_bailiwick: bool,
     missing_err: ?[]const u8 = null,
+    stopped: ?[]const u8 = null,
 };
 
 const ProbePoolShared = struct {
@@ -281,8 +274,7 @@ const ProbePoolShared = struct {
     results: []?NsProbeResult,
     global_deadline: std.Io.Clock.Timestamp,
     next_index: std.atomic.Value(usize) = .init(0),
-    remaining_requests: std.atomic.Value(u32),
-    queries_sent: std.atomic.Value(u32) = .init(0),
+    remaining_requests: *u32,
     fatal_lock: std.Io.Mutex = .init,
     fatal: ?anyerror = null,
 };
@@ -323,7 +315,8 @@ fn probeAllNameservers(
             has_any_glue = true;
             if (opts.address_family == .ipv4 and glue.family != 4) continue;
             if (opts.address_family == .ipv6 and glue.family != 6) continue;
-            try target_ips.append(allocator, .{
+            try target_ips.ensureUnusedCapacity(allocator, 1);
+            target_ips.appendAssumeCapacity(.{
                 .ip = try allocator.dupe(u8, glue.ip),
                 .port = glue.port,
                 .family = glue.family,
@@ -334,8 +327,8 @@ fn probeAllNameservers(
         // For out-of-bailiwick NS (or in-bailiwick NS with no glue at all), resolve A/AAAA via
         // iterative resolver. Skip self-referential iterative lookup when an in-bailiwick NS
         // already has parent glue in another address family (e.g. IPv4-only glue under -6).
-        const skip_family_only_glue = in_bailiwick and has_any_glue and target_ips.items.len == 0;
-        if ((!in_bailiwick or target_ips.items.len == 0) and !skip_family_only_glue and budget_stop_err == null) {
+        const need_addresses = !has_any_glue or (!is_root_zone and !in_bailiwick);
+        if (need_addresses and budget_stop_err == null) {
             for (families) |qtype| {
                 var resolved = iter_resolver.resolve(io, opts, budget, null, ns_name, qtype, false, null, null) catch |err| {
                     if (err == error.OutOfMemory or err == error.Canceled) return err;
@@ -346,28 +339,20 @@ fn probeAllNameservers(
                     continue;
                 };
                 defer resolved.deinit(allocator);
-                var ips: std.ArrayList([]u8) = .empty;
-                defer {
-                    for (ips.items) |ip| allocator.free(ip);
-                    ips.deinit(allocator);
-                }
-                try extractAnswerIps(allocator, resolved.response, qtype, &ips);
-                for (ips.items) |ip| {
-                    var dup = false;
+                var addresses = try iterative.NsAddresses.init(resolved.response, ns_name, qtype);
+                while (try addresses.next(allocator)) |ip| {
+                    errdefer allocator.free(ip);
                     for (target_ips.items) |existing| {
                         if (std.mem.eql(u8, existing.ip, ip)) {
-                            dup = true;
+                            allocator.free(ip);
                             break;
                         }
-                    }
-                    if (!dup) {
-                        try target_ips.append(allocator, .{
-                            .ip = try allocator.dupe(u8, ip),
-                            .port = 53,
-                            .family = if (qtype == 1) 4 else 6,
-                            .from_glue = false,
-                        });
-                    }
+                    } else try target_ips.append(allocator, .{
+                        .ip = ip,
+                        .port = 53,
+                        .family = if (qtype == 1) 4 else 6,
+                        .from_glue = false,
+                    });
                 }
             }
         }
@@ -381,25 +366,28 @@ fn probeAllNameservers(
                 "NoAddress";
             try plans.append(allocator, .{
                 .ns_name = ns_name,
-                .ip = try allocator.dupe(u8, ""),
+                .ip = &.{},
                 .family = if (opts.address_family == .ipv6) 6 else 4,
                 .from_glue = false,
                 .in_bailiwick = in_bailiwick,
                 .missing_err = err_label,
+                .stopped = if (has_any_glue) null else budget_stop_err,
             });
             continue;
         }
 
+        try plans.ensureUnusedCapacity(allocator, target_ips.items.len);
         for (target_ips.items) |target| {
-            try plans.append(allocator, .{
+            plans.appendAssumeCapacity(.{
                 .ns_name = ns_name,
-                .ip = try allocator.dupe(u8, target.ip),
+                .ip = target.ip,
                 .port = target.port,
                 .family = target.family,
                 .from_glue = target.from_glue,
                 .in_bailiwick = in_bailiwick,
             });
         }
+        target_ips.clearRetainingCapacity(); // Plans now own the address strings.
     }
 
     if (plans.items.len == 0) return;
@@ -416,36 +404,28 @@ fn probeAllNameservers(
         .plans = plans.items,
         .results = worker_results,
         .global_deadline = budget.deadline,
-        .remaining_requests = .init(budget.remaining_requests.*),
+        .remaining_requests = budget.remaining_requests,
     };
 
     const worker_count = @min(plans.items.len, max_probe_concurrency);
     const threads = try allocator.alloc(std.Thread, worker_count);
     defer allocator.free(threads);
 
+    const before = budget.remaining_requests.*;
     var spawned: usize = 0;
-    errdefer {
-        for (threads[0..spawned]) |thread| thread.join();
-        for (worker_results) |*slot| {
-            if (slot.*) |*p| p.deinit(worker_allocator);
-        }
-    }
-
-    for (0..worker_count) |i| {
-        threads[i] = try std.Thread.spawn(.{}, runProbeWorker, .{&shared});
-        spawned += 1;
-    }
-    for (threads) |thread| thread.join();
-    spawned = 0;
-
     defer {
         for (worker_results) |*slot| {
             if (slot.*) |*p| p.deinit(worker_allocator);
         }
     }
-
-    budget.remaining_requests.* = shared.remaining_requests.load(.monotonic);
-    budget.requests_sent += shared.queries_sent.load(.monotonic);
+    errdefer for (threads[0..spawned]) |thread| thread.join();
+    for (threads) |*thread| {
+        thread.* = try std.Thread.spawn(.{}, runProbeWorker, .{&shared});
+        spawned += 1;
+    }
+    for (threads) |thread| thread.join();
+    spawned = 0;
+    budget.requests_sent += before - budget.remaining_requests.*;
 
     if (shared.fatal) |err| return err;
 
@@ -470,29 +450,21 @@ fn runProbeWorker(shared: *ProbePoolShared) void {
                 recordWorkerFatal(shared, err);
                 return;
             };
-            const ip_copy = allocator.dupe(u8, "") catch |err| {
-                allocator.free(ns_copy);
-                recordWorkerFatal(shared, err);
-                return;
-            };
             shared.results[idx] = .{
                 .ns_name = ns_copy,
-                .ip = ip_copy,
+                .ip = &.{},
                 .family = plan.family,
                 .err_name = err_label,
+                .stopped = plan.stopped,
             };
             continue;
         }
 
-        // Reserve enough requests for all logical probes on this target (accounting for retries,
-        // optional EDNS fallback, and TCP fallback) while clamping deadline to the global budget.
         const max_logical: u32 = 2 +
             @as(u32, if (shared.opts.check_tcp) 1 else 0) +
             @as(u32, if (plan.in_bailiwick) @intCast(qtypesForFamily(shared.opts.address_family).len) else 0) +
             @as(u32, if (shared.opts.check_edns) 1 else 0);
         const per_attempt_budget = @as(u32, shared.opts.retries) + 1;
-        const per_target_want = std.math.mul(u32, max_logical, per_attempt_budget) catch std.math.maxInt(u32);
-        var local_rem = reserveBudget(&shared.remaining_requests, per_target_want +| 1);
         const per_target_deadline_ms: i64 = @min(
             @as(i64, @intCast(shared.opts.timeout_ms)) * @as(i64, @intCast(per_attempt_budget)) * @as(i64, @intCast(max_logical)),
             120_000,
@@ -504,11 +476,11 @@ fn runProbeWorker(shared: *ProbePoolShared) void {
             target_deadline;
         var local_budget: execute.Budget = .{
             .io = shared.io,
-            .remaining_requests = &local_rem,
+            .remaining_requests = shared.remaining_requests,
             .deadline = clamped_deadline,
         };
 
-        const probe = probeSingleTarget(
+        var probe = probeSingleTarget(
             shared.io,
             allocator,
             shared.opts,
@@ -521,23 +493,11 @@ fn runProbeWorker(shared: *ProbePoolShared) void {
             plan.from_glue,
             plan.in_bailiwick,
         ) catch |err| {
-            _ = shared.queries_sent.fetchAdd(local_budget.requests_sent, .monotonic);
-            if (local_rem > 0) _ = shared.remaining_requests.fetchAdd(local_rem, .monotonic);
             recordWorkerFatal(shared, err);
             return;
         };
-        _ = shared.queries_sent.fetchAdd(local_budget.requests_sent, .monotonic);
-        if (local_rem > 0) _ = shared.remaining_requests.fetchAdd(local_rem, .monotonic);
+        if (local_budget.stopped) |err| probe.stopped = @errorName(err);
         shared.results[idx] = probe;
-    }
-}
-
-fn reserveBudget(counter: *std.atomic.Value(u32), want: u32) u32 {
-    while (true) {
-        const cur = counter.load(.monotonic);
-        if (cur == 0) return 0;
-        const take = @min(cur, want);
-        if (counter.cmpxchgWeak(cur, cur - take, .acq_rel, .monotonic) == null) return take;
     }
 }
 
@@ -548,31 +508,18 @@ fn recordWorkerFatal(shared: *ProbePoolShared, err: anyerror) void {
 }
 
 fn cloneProbeResult(allocator: std.mem.Allocator, src: *const NsProbeResult) !NsProbeResult {
-    var dst: NsProbeResult = .{
-        .ns_name = try allocator.dupe(u8, src.ns_name),
-        .ip = try allocator.dupe(u8, src.ip),
-        .port = src.port,
-        .family = src.family,
-        .from_glue = src.from_glue,
-        .reachable = src.reachable,
-        .aa = src.aa,
-        .rcode = src.rcode,
-        .elapsed_ms = src.elapsed_ms,
-        .err_name = src.err_name,
-        .soa_serial = src.soa_serial,
-        .glue_checked = src.glue_checked,
-        .tcp_ok = src.tcp_ok,
-        .tcp_err = src.tcp_err,
-        .edns_ok = src.edns_ok,
-        .edns_rcode = src.edns_rcode,
-    };
+    var dst = src.*;
+    dst.ns_name = &.{};
+    dst.ip = &.{};
+    dst.child_ns = .empty;
+    dst.authoritative_glue_ips = .empty;
     errdefer dst.deinit(allocator);
-    for (src.child_ns.items) |name| {
-        try dst.child_ns.append(allocator, try allocator.dupe(u8, name));
-    }
-    for (src.authoritative_glue_ips.items) |ip| {
-        try dst.authoritative_glue_ips.append(allocator, try allocator.dupe(u8, ip));
-    }
+    dst.ns_name = try allocator.dupe(u8, src.ns_name);
+    dst.ip = try allocator.dupe(u8, src.ip);
+    try dst.child_ns.ensureUnusedCapacity(allocator, src.child_ns.items.len);
+    for (src.child_ns.items) |name| dst.child_ns.appendAssumeCapacity(try allocator.dupe(u8, name));
+    try dst.authoritative_glue_ips.ensureUnusedCapacity(allocator, src.authoritative_glue_ips.items.len);
+    for (src.authoritative_glue_ips.items) |ip| dst.authoritative_glue_ips.appendAssumeCapacity(try allocator.dupe(u8, ip));
     return dst;
 }
 
@@ -591,12 +538,13 @@ fn probeSingleTarget(
 ) !NsProbeResult {
     var probe: NsProbeResult = .{
         .ns_name = try allocator.dupe(u8, ns_name),
-        .ip = try allocator.dupe(u8, ip),
+        .ip = &.{},
         .port = port,
         .family = family,
         .from_glue = from_glue,
     };
     errdefer probe.deinit(allocator);
+    probe.ip = try allocator.dupe(u8, ip);
 
     const target_srv: Server = .{ .original = ns_name, .host = ip, .port = port };
     var use_edns = opts.check_edns;
@@ -661,12 +609,17 @@ fn probeSingleTarget(
             defer exec_res.deinit(allocator);
             if (dns.parseHeader(exec_res.response)) |hdr| {
                 if (hdr.aa == 1 and fullRcodeFromPacket(exec_res.response, hdr.rcode) == 0) {
-                    probe.soa_serial = extractSoaSerial(allocator, exec_res.response, zone) catch null;
+                    probe.soa_serial = try extractSoaSerial(allocator, exec_res.response, zone);
                 }
             } else |_| {}
         } else |err| {
             if (err == error.OutOfMemory or err == error.Canceled) return err;
         }
+    }
+
+    if (budget.stopped != null) {
+        probe.soa_stopped = true;
+        return probe;
     }
 
     // 3. Optional TCP SOA connectivity probe.
@@ -677,14 +630,15 @@ fn probeSingleTarget(
             const hdr = dns.parseHeader(exec_res.response) catch null;
             if (hdr) |h| {
                 const rc = fullRcodeFromPacket(exec_res.response, h.rcode);
-                probe.tcp_ok = (rc == 0 and h.aa != 0);
-                if (!probe.tcp_ok.?) probe.tcp_err = if (rc != 0) "ErrorRcode" else "NonAuthoritative";
+                probe.tcp_err = if (rc != 0) "ErrorRcode" else if (h.aa == 0) "NonAuthoritative" else if (try extractSoaSerial(allocator, exec_res.response, zone) == null) "MissingSOA" else null;
+                probe.tcp_ok = probe.tcp_err == null;
             } else {
                 probe.tcp_ok = false;
                 probe.tcp_err = "InvalidDnsResponse";
             }
         } else |err| {
             if (err == error.OutOfMemory or err == error.Canceled) return err;
+            if (budget.stopped != null) return probe;
             probe.tcp_ok = false;
             probe.tcp_err = @errorName(err);
         }
@@ -700,9 +654,9 @@ fn probeSingleTarget(
                 if (hdr.aa == 1) {
                     const rc = fullRcodeFromPacket(exec_res.response, hdr.rcode);
                     if (rc == 0 or rc == 3) {
-                        probe.glue_checked = true;
+                        if (qtype == 1) probe.glue_ipv4_checked = true else probe.glue_ipv6_checked = true;
                         if (rc == 0) {
-                            try extractAnswerIps(allocator, exec_res.response, qtype, &probe.authoritative_glue_ips);
+                            try iterative.extractAnswerIps(allocator, exec_res.response, ns_name, qtype, &probe.authoritative_glue_ips);
                         }
                     }
                 }
@@ -738,7 +692,10 @@ fn queryOnce(
 
     const packet = try request.build(allocator, &local);
     defer allocator.free(packet);
-    return execute.queryServerWithBudget(io, allocator, &local, packet, 0, budget);
+    var result = try execute.queryServerWithBudget(io, allocator, &local, packet, 0, budget);
+    errdefer result.deinit(allocator);
+    if ((try dns.parseHeader(result.response)).tc != 0) return error.TruncatedDnsResponse;
+    return result;
 }
 
 fn qtypesForFamily(family: AddressFamily) []const u16 {
@@ -794,7 +751,7 @@ fn extractAnswerNs(allocator: std.mem.Allocator, packet: []const u8, zone: []con
     for (0..header.ancount) |_| {
         const rr = try dns.parseResourceRecord(packet, &pos, allocator);
         defer allocator.free(rr.name);
-        if (rr.rtype != 2) continue;
+        if (rr.rtype != 2 or rr.class != 1) continue;
         const rr_owner = iterative.trimDot(rr.name);
         const target = iterative.trimDot(zone);
         if (!std.ascii.eqlIgnoreCase(rr_owner, target)) continue;
@@ -809,31 +766,20 @@ fn extractAnswerNs(allocator: std.mem.Allocator, packet: []const u8, zone: []con
     }
 }
 
-fn extractAnswerIps(allocator: std.mem.Allocator, packet: []const u8, expected_qtype: u16, out: *std.ArrayList([]u8)) !void {
-    const header = try dns.parseHeader(packet);
-    var pos: usize = 12;
-    try dns.skipQuestions(packet, &pos, header.qdcount);
-    for (0..header.ancount) |_| {
-        const rr = try dns.parseResourceRecord(packet, &pos, allocator);
-        defer allocator.free(rr.name);
-        if (rr.rtype != expected_qtype) continue;
-        const ip = (try dns.extractIpFromRdata(rr.rtype, rr.rdata, allocator)) orelse continue;
-        errdefer allocator.free(ip);
-        if (!containsSlice(out.items, ip)) {
-            try out.append(allocator, ip);
-        } else {
-            allocator.free(ip);
-        }
-    }
+fn extractSoaSerial(allocator: std.mem.Allocator, packet: []const u8, zone: []const u8) !?u32 {
+    return parseSoaSerial(allocator, packet, zone) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        else => null,
+    };
 }
 
-fn extractSoaSerial(allocator: std.mem.Allocator, packet: []const u8, zone: []const u8) !?u32 {
+fn parseSoaSerial(allocator: std.mem.Allocator, packet: []const u8, zone: []const u8) !?u32 {
     const header = try dns.parseHeader(packet);
     var pos: usize = 12;
     try dns.skipQuestions(packet, &pos, header.qdcount);
     for (0..header.ancount) |_| {
         const raw = try dns.parseRawResourceRecord(packet, &pos);
-        if (raw.rtype != 6) continue;
+        if (raw.rtype != 6 or raw.class != 1) continue;
         var owner_pos: usize = 0;
         const owner = try dns.reconstructName(raw.owner.slice(), &owner_pos, allocator);
         defer allocator.free(owner);
@@ -842,7 +788,7 @@ fn extractSoaSerial(allocator: std.mem.Allocator, packet: []const u8, zone: []co
         const end = raw.rdata_offset + raw.rdata.len;
         _ = try dns.decodeRawName(packet, &rpos, 0);
         _ = try dns.decodeRawName(packet, &rpos, 0);
-        if (end < rpos or end - rpos < 20) return error.InvalidDnsResponse;
+        if (end < rpos or end - rpos != 20) return error.InvalidDnsResponse;
         return std.mem.readInt(u32, packet[rpos..][0..4], .big);
     }
     return null;
@@ -850,7 +796,8 @@ fn extractSoaSerial(allocator: std.mem.Allocator, packet: []const u8, zone: []co
 
 fn appendUniqueName(allocator: std.mem.Allocator, list: *std.ArrayList([]u8), name: []const u8) !void {
     if (containsCaseInsensitive(list.items, name)) return;
-    try list.append(allocator, try allocator.dupe(u8, name));
+    try list.ensureUnusedCapacity(allocator, 1);
+    list.appendAssumeCapacity(try allocator.dupe(u8, name));
 }
 
 fn filterServersByFamily(allocator: std.mem.Allocator, list: []const Server, family: AddressFamily) !std.ArrayList(Server) {

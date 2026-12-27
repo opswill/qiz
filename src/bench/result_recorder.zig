@@ -36,7 +36,7 @@ pub fn recordQueryResult(
 
     const rcode = validated.fullRcode();
     if (stats) |s| {
-        bench_stats.recordSuccess(s, rcode, validated.header.ancount, result.ns, bytes, result.retries);
+        bench_stats.recordSuccess(s, rcode, validated.isNegative(), result.ns, bytes, result.retries);
         if (progress) |p| p.recordSuccess();
         if (jsonl) |w| {
             if (jsonl_mutex) |mutex| try mutex.lock(io);

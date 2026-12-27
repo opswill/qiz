@@ -513,3 +513,17 @@ test "server URI #fragment parses per-server TLS/DoH overrides, decodes RFC 3986
         try std.testing.expect(std.mem.find(u8, diag.message(), "SUPER_SECRET") == null);
     }
 }
+
+test "diff owner comparison preserves literal dots within labels" {
+    const a = std.testing.allocator;
+    const prefix = "\x00\x01\x81\x80\x00\x00\x00\x01\x00\x00\x00\x00";
+    const suffix = "\x00\x00\x01\x00\x01\x00\x00\x00\x01\x00\x04\x7f\x00\x00\x01";
+    var x: qiz.diff_types.ServerResult = .{ .server_index = 0, .host = try a.dupe(u8, "x"), .port = 53, .protocol = .udp };
+    defer x.deinit(a);
+    var y: qiz.diff_types.ServerResult = .{ .server_index = 1, .host = try a.dupe(u8, "y"), .port = 53, .protocol = .udp };
+    defer y.deinit(a);
+    try qiz.diff_query.parseResponseIntoEntry(a, &x, prefix ++ "\x03a.b" ++ suffix);
+    try qiz.diff_query.parseResponseIntoEntry(a, &y, prefix ++ "\x01a\x01b" ++ suffix);
+    try std.testing.expect(!x.answers.items[0].keyEql(&y.answers.items[0]));
+    try std.testing.expectEqualStrings("a\\.b", x.answers.items[0].owner);
+}

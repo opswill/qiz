@@ -340,3 +340,19 @@ test "bench progress reports error count and interrupt prints partial stats" {
         try std.testing.expect(bench_obj.get("total").?.integer < 100);
     }
 }
+
+test "bench aborts on ALPN probe failure before reporting HTTP/1 measurements" {
+    const a = std.testing.allocator;
+    const port = try fake_dns.closedTcpPort();
+    const server = try a.print("@https://127.0.0.1:{d}", .{port});
+    defer a.free(server);
+    var opts = try qiz.cli.parse(a, &.{ "bench", server, "example.test", "-c1", "-T200ms" });
+    defer opts.deinit(a);
+    try qiz.validate.options(&opts);
+    var out: std.Io.Writer.Allocating = .init(a);
+    defer out.deinit();
+    if (qiz.bench.run(std.testing.io, a, &opts, &out.writer)) |_| return error.ExpectedProbeFailure else |err| {
+        try std.testing.expect(err != error.BenchNoSuccessfulQueries);
+        try std.testing.expectEqual(@as(usize, 0), out.written().len);
+    }
+}

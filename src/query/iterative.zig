@@ -114,6 +114,50 @@ pub fn parseReferral(
     return info;
 }
 
+/// An NS address must belong to the delegated name, never an unrelated Answer RR.
+pub const NsAddresses = struct {
+    packet: []const u8,
+    pos: usize = 12,
+    remaining: u16,
+    name: []const u8,
+    qtype: u16,
+
+    pub fn init(packet: []const u8, name: []const u8, qtype: u16) !NsAddresses {
+        const header = try dns.parseHeader(packet);
+        var it: NsAddresses = .{ .packet = packet, .name = trimDot(name), .qtype = qtype, .remaining = 0 };
+        if (header.tc != 0 or try dns_text.responseRcode(packet, header.rcode) != 0) return it;
+        try dns.skipQuestions(packet, &it.pos, header.qdcount);
+        it.remaining = header.ancount;
+        return it;
+    }
+
+    pub fn next(self: *NsAddresses, allocator: std.mem.Allocator) !?[]u8 {
+        while (self.remaining != 0) {
+            self.remaining -= 1;
+            const rr = try dns.parseRawResourceRecord(self.packet, &self.pos);
+            if (rr.rtype != self.qtype or rr.class != 1) continue;
+            var buf: [4 * 255]u8 = undefined;
+            var pos: usize = 0;
+            const owner = try dns.reconstructNameInto(rr.owner.slice(), &pos, &buf);
+            if (!std.ascii.eqlIgnoreCase(trimDot(owner), self.name)) continue;
+            if (try dns.extractIpFromRdata(rr.rtype, rr.rdata, allocator)) |ip| return ip;
+        }
+        return null;
+    }
+};
+
+pub fn extractAnswerIps(allocator: std.mem.Allocator, packet: []const u8, ns_name: []const u8, qtype: u16, out: *std.ArrayList([]u8)) !void {
+    var it = try NsAddresses.init(packet, ns_name, qtype);
+    while (try it.next(allocator)) |ip| {
+        errdefer allocator.free(ip);
+        if (!containsName(out.items, ip)) {
+            try out.append(allocator, ip);
+        } else {
+            allocator.free(ip);
+        }
+    }
+}
+
 pub fn initialServers(allocator: std.mem.Allocator, opts: *const Options) !std.ArrayList(Server) {
     var out: std.ArrayList(Server) = .empty;
     errdefer freeServerList(allocator, &out);
@@ -593,15 +637,8 @@ pub const IterativeResolver = struct {
                 };
                 defer resolved.deinit(self.allocator);
 
-                const hdr = dns.parseHeader(resolved.response) catch continue;
-                var pos: usize = 12;
-                dns.skipQuestions(resolved.response, &pos, hdr.qdcount) catch continue;
-                for (0..hdr.ancount) |_| {
-                    const rr = dns.parseResourceRecord(resolved.response, &pos, self.allocator) catch break;
-                    defer self.allocator.free(rr.name);
-                    if (rr.rtype != qt) continue;
-                    if (!std.ascii.eqlIgnoreCase(trimDot(rr.name), trimDot(ns_name))) continue;
-                    const ip = (dns.extractIpFromRdata(rr.rtype, rr.rdata, self.allocator) catch continue) orelse continue;
+                var addresses = try NsAddresses.init(resolved.response, ns_name, qt);
+                while (try addresses.next(self.allocator)) |ip| {
                     errdefer self.allocator.free(ip);
                     const name_copy = try self.allocator.dupe(u8, ns_name);
                     errdefer self.allocator.free(name_copy);

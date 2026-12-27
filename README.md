@@ -158,12 +158,14 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 | `--class <class>` | 查询 class，默认 `IN` |
 | `-r, --reverse <ip>` | IPv4 / IPv6 PTR 反向查询 |
 | `-f, --file <path>` | 批量查询文件（传 `-` 从 stdin 读取），每行 `name [type] [class]`（支持 `#` 注释，文件上限 1 MiB） |
-| `--search` | 遇 `NXDOMAIN` 时按系统 DNS 搜索域列表展开查询（默认关闭；FQDN 及 `-r/--reverse` 不展开） |
+| `--search` | 按 `ndots` 决定先查原名还是先查带搜索域的名称。收到 `NXDOMAIN` 时尝试下一候选项。默认关闭，FQDN 和反向查询不展开 |
 | `--ndots <n>` | 搜索域展开的点号阈值（`0..15`，默认取系统配置或 `1`；隐式启用 `--search`） |
 | `--no-idn` | 禁用 Unicode label 的 Punycode 转换（默认开启，不执行完整 IDNA2008 校验） |
 | `-h, --help` | 显示帮助 |
 | `-V, --version` | 显示版本号（仅顶层 `qiz`） |
 | `-v, --verbose` | 输出完整 header、section、EDNS、transport/TLS/HTTP 诊断与 wire hex |
+
+普通查询和 bench 在发出请求前检查文件。行语法错误会报告行号并退出 `2`。批量查询的 JSON 按输入顺序逐项写入 `responses` 数组，单次查询失败会记录错误并继续。
 
 > [!NOTE]
 > - 普通 query 中 `--file` 不能与位置 `name` 或显式 `--class` 同时使用；可搭配单个、重复或逗号分隔的 `-t/--type` 为未写类型的文件行指定查询类型（若文件行已自带类型，则与 `--type` 冲突报错）。
@@ -296,10 +298,10 @@ qiz check internal.example --root 10.0.0.53:5353
 |---|---|
 | `-R, --root <server>` | 自定义起始根服务器（`<ip\|host>[:port]`），可重复 |
 | `--parent <server>` | 直接指定父区权威服务器（`<ip\|host>[:port]`），可重复 |
-| `--max-queries <n>` | 最大 DNS 请求数（含重试），默认 `128` |
+| `--max-queries <n>` | 最大 DNS 请求数（含重试和 TCP 回退），默认 `128` |
 | `--no-tcp-check` | 跳过对各权威 NS 的 TCP SOA 探测 |
 | `--no-edns-check` | 跳过 EDNS0 兼容性探测 |
-
+- 查询预算或截止时间耗尽会导致检查未完成并退出 `1`。未执行的探测不计为服务器不可达。Glue 按端点和所选地址族核对，缺少验证结果时报告 `WARN`。TCP SOA 通过要求收到目标区域的权威 SOA 记录。
 - 退出码：`0` = `PASS` 或仅含 `WARN`（无 `FAIL`）；`1` = 存在至少一项 `FAIL` 或运行时错误；`2` = 参数错误。
 
 ### `qiz verify` — 本地 DNSSEC 链验证
@@ -338,7 +340,7 @@ qiz verify @1.1.1.1 example.com A --verify-time 2026-12-09T00:00:00Z --max-queri
 
 ### `qiz trace` — 迭代追踪
 
-独立的 UDP/TCP 迭代查询，默认从内置 root hints 起步，可用 `-R, --root <ip|host>[:port]`（IPv6 带端口用 `[ipv6]:port`，可重复）指定自定义起始服务器。固定发送 `RD=0`，EDNS 开启时固定 `DO=1`，展示 DNSSEC 记录但不做本地密码学验签。
+独立的 UDP/TCP 迭代查询，默认从内置 root hints 起步，可用 `-R, --root <ip|host>[:port]`（IPv6 带端口用 `[ipv6]:port`，可重复）指定自定义起始服务器。迭代请求固定发送 `RD=0`，EDNS 开启时固定 `DO=1`，展示 DNSSEC 记录但不做本地密码学验签。
 
 ```sh
 qiz trace example.com A
@@ -349,7 +351,7 @@ qiz trace -r 1.1.1.1 --verbose
 ```
 
 - `--max-queries <n>` 默认 `64`（计入重试与 TCP 回退）；支持 `--json`（输出每一跳的结构化委派链）、CD/AD、EDNS、`-4/-6`、`--bind`、`--proxy`、`--timeout`、`--retries`、`-v`。
-- 无可用 glue 时：使用自定义 `--root` 会沿同一组根迭代解析 NS 地址，默认公网根则回退系统 resolver 并标记；同区节点遇超时或 `FORMERR`/`SERVFAIL`/`NOTIMP`/`REFUSED` 自动切换下一个 NS；默认不跨区追踪 CNAME（传 `--follow-cname` 可跨区重启迭代追踪并检测环路）。
+- 无可用 glue 时：使用自定义 `--root` 会沿同一组根迭代解析 NS 地址，默认公网根则回退系统 resolver 并标记；同区节点遇超时或 `FORMERR`/`SERVFAIL`/`NOTIMP`/`REFUSED` 自动切换下一个 NS；默认不跨区追踪 CNAME（传 `--follow-cname` 可跨区重启迭代追踪并检测环路）。使用系统解析器补查时发送 `RD=1`。直连回环解析器时，若 `--bind` 指定非回环地址，将对该次补查取消源地址和端口绑定。
 - 收到权威 `NOERROR` 或权威 `NXDOMAIN` 时退出码 `0`，其余终止原因返回非零。
 - 不支持 `@server`/`--server`、`--port`、`--file`、`--short`、DoT/DoH/DoQ 及 RD/DO 覆盖。
 
@@ -367,7 +369,7 @@ qiz whois --rdap-base https://rdap.arin.net/registry/ 8.8.8.8
 ```
 
 - 默认按 ARIN Bootstrap → RDAP.org → RDAP.net 顺序导航；`--rdap-base <https-url>` 可直接指定端点。
-- 默认超时 `3s`（可用 `--timeout <n><ms|s|m|h>` 覆盖）；支持 `-4/-6`、`--bind`、`--proxy`、`--tls-ca-file`、`--insecure`、`--no-idn`、`--json`、`-v`。
+- 每个 RDAP 服务的默认超时（含重定向）为 `3s`（可用 `--timeout <n><ms|s|m|h>` 覆盖）；支持 `-4/-6`、`--bind`、`--proxy`、`--tls-ca-file`、`--insecure`、`--no-idn`、`--json`、`-v`。
 
 ### `qiz bench` — 轻量压测
 
@@ -395,11 +397,13 @@ qiz bench @quic://dns.adguard-dns.com example.com A --connections 4 --concurrenc
 | `--progress` | 每 500 ms 向 stderr 输出实时进度、窗口 QPS 与失败数 |
 | `-v, --verbose` | 输出详细配置与错误分类明细（配合 `--json` 输出 `diagnostics` 对象） |
 | `--fail <condition>` | 失败判定条件（可重复或逗号分隔）：`timeout`、`network`、`rcode`、`negative`、`idmismatch`、`validation`、`all`、`any` |
-| `-j, --json` / `--jsonl <path>` | 输出汇总 JSON / 逐查询 JSON Lines |
+| `-j, --json` / `--jsonl <path>` | 输出汇总 JSON / 逐查询 JSON Lines。输出会覆盖已有文件，不能与输入文件指向同一文件 |
 
 **关键行为：**
 
-- DoH 压测默认通过 ALPN 自动协商 HTTP/2 或 HTTP/1.1（与普通查询一致）；也可显式指定 `--http1`/`--http2`/`--http3`（或在 `@https://...` URI 中加 `#http1`/`#http2`/`#http3`）；人类可读头部（`DoH/1.1`、`DoH/2`、`DoH/3`）与 `--json` 输出中的 `bench.server.http_version` 均会标明实际使用的 HTTP 版本。
+- DoH 压测默认通过 ALPN 自动协商 HTTP/2 或 HTTP/1.1（与普通查询一致）；也可显式指定 `--http1`/`--http2`/`--http3`（或在 `@https://...` URI 中加 `#http1`/`#http2`/`#http3`）；人类可读头部（`DoH/1.1`、`DoH/2`、`DoH/3`）与 `--json` 输出中的 `bench.server.http_version` 均会标明实际使用的 HTTP 版本。ALPN 探测失败时终止压测并报告错误。
+- `--duration` 和按时间指定的 `--warmup` 上限均为 `18446744073709ms`。
+- `--fail negative` 统计 `NXDOMAIN` 和 `NODATA`。对完整的 `NOERROR` 响应，若没有所查类型的记录且 Authority 中有 SOA，或 Answer 为空且 Authority 中无 NS，则计为 `NODATA`。仅包含 NS 委派的响应不计入。
 - 当 `--connections` 大于 `--concurrency` 时会在 `stderr` 给出提示（多路复用模式下自动收敛到并发度，串行/worker 池模式下按连接池轮询）。
 - 按下一次 `Ctrl+C`（`SIGINT`/`SIGTERM`）停止继续派发新请求并输出已完成统计（JSON 附带 `"interrupted":true`），退出码 `130`；再次按下立即退出。
 - 延迟百分位由固定内存直方图近似计算（JSON 中标记 `percentiles_approximate`）；`qps` 统计成功响应，`attempt_qps` 统计全部尝试；零成功响应返回非零退出码。

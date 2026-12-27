@@ -72,6 +72,8 @@ test "check evaluation passes healthy delegation and exits 0 on warn-only" {
             };
             try p.child_ns.append(a, try a.dupe(u8, "ns1.example.com"));
             try p.child_ns.append(a, try a.dupe(u8, "ns2.example.com"));
+            p.glue_ipv4_checked = true;
+            p.glue_ipv6_checked = true;
             try p.authoritative_glue_ips.append(a, try a.dupe(u8, pair[1]));
             try res.probes.append(a, p);
         }
@@ -143,6 +145,7 @@ test "check evaluation flags lame delegation, glue mismatch, and TCP failure as 
         };
         try p.child_ns.append(a, try a.dupe(u8, "ns1.broken.example"));
         try p.child_ns.append(a, try a.dupe(u8, "ns2.broken.example"));
+        p.glue_ipv4_checked = true;
         try p.authoritative_glue_ips.append(a, try a.dupe(u8, "192.0.2.99"));
         try res.probes.append(a, p);
     }
@@ -246,6 +249,7 @@ test "check evaluation warns on SOA serial divergence and IPv6-only missing fami
             };
             try p.child_ns.append(a, try a.dupe(u8, "ns1.dual.example"));
             try p.child_ns.append(a, try a.dupe(u8, "ns2.dual.example"));
+            p.glue_ipv6_checked = true;
             try p.authoritative_glue_ips.append(a, try a.dupe(u8, "2001:db8::1"));
             try res.probes.append(a, p);
         }
@@ -292,7 +296,8 @@ test "check evaluation detects deleted authoritative glue, parent glue omissions
                 .aa = true,
                 .rcode = 0,
                 .soa_serial = 1,
-                .glue_checked = true,
+                .glue_ipv4_checked = true,
+                .glue_ipv6_checked = true,
                 .tcp_ok = true,
                 .edns_ok = true,
             };
@@ -338,7 +343,8 @@ test "check evaluation detects deleted authoritative glue, parent glue omissions
                 .aa = true,
                 .rcode = 0,
                 .soa_serial = 1,
-                .glue_checked = true,
+                .glue_ipv4_checked = true,
+                .glue_ipv6_checked = true,
                 .tcp_ok = true,
                 .edns_ok = true,
             };
@@ -400,5 +406,23 @@ test "check evaluation detects deleted authoritative glue, parent glue omissions
             }
         }
         try std.testing.expect(found);
+    }
+}
+
+test "glue does not claim agreement or disagreement for untested address families" {
+    const a = std.testing.allocator;
+    for ([_]bool{ false, true }) |tested_v4| {
+        var res: qiz.check_types.CheckResult = .{ .zone = try a.dupe(u8, "example") };
+        defer res.deinit(a);
+        const ns = "ns.example";
+        try res.parent_ns.append(a, try a.dupe(u8, ns));
+        try res.parent_glue.append(a, .{ .ns_name = try a.dupe(u8, ns), .ip = try a.dupe(u8, "2001:db8::1"), .family = 6 });
+        try res.probes.append(a, .{ .ns_name = try a.dupe(u8, ns), .ip = try a.dupe(u8, "2001:db8::1"), .family = 6, .reachable = true, .aa = true, .glue_ipv4_checked = tested_v4 });
+        try qiz.check_query.evaluateChecks(a, &res);
+        for (res.checks.items) |c| {
+            if (!std.mem.eql(u8, c.id, "glue_consistency")) continue;
+            try std.testing.expectEqual(qiz.check_types.CheckStatus.warn, c.status);
+            break;
+        } else return error.MissingGlueCheck;
     }
 }

@@ -70,6 +70,8 @@ test "trace help is scoped to iterative queries" {
     try std.testing.expect(std.mem.find(u8, text, "--no-rd, --dnssec") != null);
     try std.testing.expect(std.mem.find(u8, text, "RD=0") != null);
     try std.testing.expect(std.mem.find(u8, text, "DO=1 (request DNSSEC records) is fixed with EDNS") != null);
+    try std.testing.expect(std.mem.find(u8, text, "system resolver (RD=1)") != null);
+    try std.testing.expect(std.mem.find(u8, text, "omit a non-loopback --bind") != null);
     try std.testing.expect(std.mem.find(u8, text, "does not validate a DNSSEC chain") != null);
     try std.testing.expect(std.mem.find(u8, text, "--rdap-base <https-url>") == null);
     try std.testing.expect(std.mem.find(u8, text, "--concurrency <n>") == null);

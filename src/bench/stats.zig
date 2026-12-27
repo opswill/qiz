@@ -131,7 +131,7 @@ pub fn recordFailure(stats: *Stats, err: anyerror) void {
     }
 }
 
-pub fn recordSuccess(stats: *Stats, rcode: u16, answer_count: u16, ns: u128, bytes: usize, retries: u16) void {
+pub fn recordSuccess(stats: *Stats, rcode: u16, negative: bool, ns: u128, bytes: usize, retries: u16) void {
     stats.total_ns += ns;
     stats.min_ns = @min(stats.min_ns, ns);
     stats.max_ns = @max(stats.max_ns, ns);
@@ -151,7 +151,7 @@ pub fn recordSuccess(stats: *Stats, rcode: u16, answer_count: u16, ns: u128, byt
         stats.extended_rcode_other += 1;
     }
     if (rcode != 0) stats.rcode_failed += 1;
-    if (rcode == 3 or (rcode == 0 and answer_count == 0)) stats.negative_failed += 1;
+    if (negative) stats.negative_failed += 1;
     const latency_ns: u64 = @intCast(@min(ns, std.math.maxInt(u64)));
     stats.latency.add(latency_ns);
     var bucket: usize = latency_bounds_ms.len;

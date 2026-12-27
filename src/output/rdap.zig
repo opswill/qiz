@@ -56,7 +56,7 @@ pub fn printFailure(
             try w.writeByte('\n');
         },
         error.InvalidRdapJson => try w.print(": RDAP server returned invalid JSON for '{s}'\n", .{target}),
-        error.Timeout => try w.print(": RDAP lookup for '{s}' timed out after {d} ms (try increasing --timeout)\n", .{ target, opts.timeout_ms }),
+        error.Timeout => try w.print(": RDAP lookup for '{s}' timed out after {d} ms per service including redirects (try increasing --timeout)\n", .{ target, opts.timeout_ms }),
         error.TooManyRedirects => try w.print(": RDAP lookup for '{s}' exceeded redirect limit\n", .{target}),
         else => try w.print(": RDAP lookup for '{s}' failed ({s})\n", .{ target, dns_text.errorDescription(err) }),
     }

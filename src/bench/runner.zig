@@ -3,6 +3,7 @@ const std = @import("std");
 const Options = @import("../options.zig").Options;
 const EffectiveServerOptions = @import("../options.zig").EffectiveServerOptions;
 const idn = @import("../dns/idn.zig");
+const file_identity = @import("../platform/compat/file_identity.zig");
 const compat_signal = @import("../platform/compat/signal.zig");
 const compat_terminal = @import("../platform/compat/terminal.zig");
 const bench_job = @import("job.zig");
@@ -31,45 +32,20 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, stdou
 pub fn runWithProgress(io: std.Io, allocator: std.mem.Allocator, base_opts: *const Options, stdout: *std.Io.Writer, stderr: ?*std.Io.Writer) !void {
     var eff_storage: ?EffectiveServerOptions = null;
     defer if (eff_storage) |*eff| eff.deinit(allocator);
-    var resolved_opts: Options = if (base_opts.servers.items.len == 1 and base_opts.servers.items[0].hasOverrides()) blk: {
+    const effective = if (base_opts.servers.items.len == 1 and base_opts.servers.items[0].hasOverrides()) blk: {
         eff_storage = try EffectiveServerOptions.init(allocator, base_opts, base_opts.servers.items[0]);
-        break :blk eff_storage.?.opts;
-    } else base_opts.*;
-    const opts: *const Options = &resolved_opts;
-    var file_content: ?[]u8 = null;
-    defer if (file_content) |content| allocator.free(content);
+        break :blk &eff_storage.?.opts;
+    } else base_opts;
+    var file: workload.QueryFile = .{};
+    defer file.deinit(io, allocator);
+    try file.load(io, allocator, effective);
+    return runLoaded(io, allocator, effective, &file, stdout, stderr);
+}
 
-    var queries: std.ArrayList(QueryLine) = .empty;
-    defer queries.deinit(allocator);
-    if (opts.query_file) |path| {
-        const content = if (std.mem.eql(u8, path, "-")) blk: {
-            var buf: [4096]u8 = undefined;
-            var reader = std.Io.File.stdin().reader(io, &buf);
-            break :blk reader.interface.allocRemaining(allocator, .limited(1024 * 1024 + 1)) catch |err| switch (err) {
-                error.StreamTooLong => return error.FileTooBig,
-                error.ReadFailed => return reader.err orelse error.ReadFailed,
-                else => return err,
-            };
-        } else std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1024 * 1024 + 1)) catch |err| switch (err) {
-            error.StreamTooLong => return error.FileTooBig,
-            else => return err,
-        };
-        file_content = content;
-        try workload.parseQueryFile(allocator, content, &queries);
-        if (queries.items.len == 0) return error.EmptyQueryFile;
-        if (opts.bench_types.items.len != 0) {
-            for (queries.items) |q| {
-                if (q.has_type) return error.BenchFileTypeConflict;
-            }
-        }
-        for (queries.items) |q| {
-            if (opts.ecs != null and q.qclass != 1) return error.EcsClassConflict;
-            if (idn.hasNonAscii(q.name)) {
-                if (!opts.idn_enabled) return error.UnsupportedFeature;
-                if (!std.unicode.utf8ValidateSlice(q.name)) return error.InvalidIdnName;
-            }
-        }
-    }
+pub fn runLoaded(io: std.Io, allocator: std.mem.Allocator, effective: *const Options, file: *const workload.QueryFile, stdout: *std.Io.Writer, stderr: ?*std.Io.Writer) !void {
+    var resolved_opts = effective.*;
+    const opts: *const Options = &resolved_opts;
+    const queries = file.queries;
     const base_seed = workload.seedValue(opts);
     if (opts.bench_shuffle and queries.items.len > 1) {
         var shuffle_prng = std.Random.DefaultPrng.init(workload.mixSeed(base_seed, 0));
@@ -78,11 +54,19 @@ pub fn runWithProgress(io: std.Io, allocator: std.mem.Allocator, base_opts: *con
     }
 
     var jsonl_file: ?std.Io.File = null;
-    defer if (jsonl_file) |file| file.close(io);
+    defer if (jsonl_file) |output| output.close(io);
     var jsonl_buffer: [8192]u8 = undefined;
     var jsonl_file_writer: ?std.Io.File.Writer = null;
     if (opts.bench_jsonl) |path| {
-        jsonl_file = try std.Io.Dir.cwd().createFile(io, path, .{});
+        jsonl_file = try std.Io.Dir.cwd().createFile(io, path, .{ .truncate = file.input == null });
+        if (file.input) |input| {
+            const output = jsonl_file.?;
+            const stat = try output.stat(io);
+            if (stat.kind == .file) {
+                if (try file_identity.sameFile(io, input, output, stat)) return error.JsonlInputConflict;
+                try output.setLength(io, 0);
+            }
+        }
         jsonl_file_writer = jsonl_file.?.writer(io, &jsonl_buffer);
     }
 
@@ -92,13 +76,11 @@ pub fn runWithProgress(io: std.Io, allocator: std.mem.Allocator, base_opts: *con
     const server_count = bench_schedule.activeServerCount(&resolved_opts);
     if (resolved_opts.protocol == .doh and !resolved_opts.http_version_set and server_count != 0) {
         const srv = resolved_opts.servers.items[0];
-        const ascii_host = idn.toAscii(allocator, srv.host) catch null;
-        defer if (ascii_host) |h| h.deinit(allocator);
+        const ascii_host = try idn.toAscii(allocator, srv.host);
+        defer ascii_host.deinit(allocator);
         var probe_server = srv;
-        if (ascii_host) |h| probe_server.host = h.text;
-        if (doh_negotiate.probeAlpn(allocator, &resolved_opts, probe_server)) |negotiated| {
-            resolved_opts.http_version = negotiated;
-        } else |_| {}
+        probe_server.host = ascii_host.text;
+        resolved_opts.http_version = try doh_negotiate.probeAlpn(allocator, &resolved_opts, probe_server);
     }
     if (opts.bench_connections) |requested_conns| {
         if (requested_conns > opts.bench_concurrency) {

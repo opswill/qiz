@@ -143,7 +143,7 @@ pub const Base = struct {
             self.handleUdpTcpFallback(server_index, id, token, start_ns);
             return;
         }
-        self.recordSuccess(server_index, protocol, validated.fullRcode(), validated.header.ancount, elapsed, response.len, token);
+        self.recordSuccess(server_index, protocol, validated.fullRcode(), validated.isNegative(), elapsed, response.len, token);
     }
 
     // TC=1 TCP fallback runs synchronously on the mux worker thread; TC=1 is rare so this avoids
@@ -178,7 +178,7 @@ pub const Base = struct {
             self.recordFailure(server_index, err, total_elapsed, token);
             return;
         };
-        self.recordSuccess(server_index, .tcp, validated.fullRcode(), validated.header.ancount, total_elapsed, tcp_resp.len, token);
+        self.recordSuccess(server_index, .tcp, validated.fullRcode(), validated.isNegative(), total_elapsed, tcp_resp.len, token);
     }
 
     pub fn recordSuccess(
@@ -186,13 +186,13 @@ pub const Base = struct {
         server_index: usize,
         protocol: Protocol,
         rcode: u16,
-        ancount: u16,
+        negative: bool,
         elapsed_ns: u64,
         bytes: usize,
         token: u64,
     ) void {
         const stats = self.stats orelse return;
-        bench_stats.recordSuccess(stats, rcode, ancount, elapsed_ns, bytes, 0);
+        bench_stats.recordSuccess(stats, rcode, negative, elapsed_ns, bytes, 0);
         if (self.shared.progress != null) self.pending_progress_ok += 1;
         if (self.shared.jsonl) |writer| {
             self.shared.jsonl_mutex.lock(self.io) catch |err| {

@@ -5,7 +5,7 @@ const random = @import("../platform/compat/random.zig");
 const request = @import("../query/request.zig");
 
 pub const QueryLine = request.QueryLine;
-pub const parseQueryFile = request.parseQueryFile;
+pub const QueryFile = request.QueryFile;
 
 pub fn randomLabelName(allocator: std.mem.Allocator, rng: *std.Random, base: []const u8, len: u8) ![]u8 {
     if (len == 0 or len > 63) return error.InvalidRandomLabelLength;

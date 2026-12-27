@@ -253,3 +253,43 @@ test "plain query file applies -t/--type to untyped lines and rejects typed line
         try std.testing.expectEqual(@as(u32, 8), server.queries.load(.seq_cst));
     }
 }
+
+test "bench protects query input from JSONL truncation through an alias" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const data = "example.test A\n";
+    try tmp.dir.writeFile(io, .{ .sub_path = "input", .data = data });
+    try tmp.dir.hardLink("input", tmp.dir, "alias", io, .{});
+    const path = try tmp.dir.realPathFileAlloc(io, "input", a);
+    defer a.free(path);
+    const alias = try tmp.dir.realPathFileAlloc(io, "alias", a);
+    defer a.free(alias);
+    for ([_][]const u8{ path, alias }) |out| {
+        var stdout: std.Io.Writer.Allocating = .init(a);
+        defer stdout.deinit();
+        var stderr: std.Io.Writer.Allocating = .init(a);
+        defer stderr.deinit();
+        try std.testing.expectError(error.InvalidArguments, qiz.app.run(io, a, &.{ "bench", "@127.0.0.1", "-f", path, "--jsonl", out, "-c1" }, &stdout.writer, &stderr.writer));
+        try std.testing.expect(std.mem.find(u8, stderr.written(), "JsonlInputConflict") != null);
+        const after = try tmp.dir.readFileAlloc(io, "input", a, .limited(128));
+        defer a.free(after);
+        try std.testing.expectEqualStrings(data, after);
+    }
+}
+
+test "query and bench diagnostics identify the bad file line before issuing requests" {
+    const a = std.testing.allocator;
+    var input = try fake_dns.TempPath.init("bad.txt", "# comment\nok.test\nbad.test UNKNOWNNOTREAL\n");
+    defer input.deinit();
+    for ([_][]const []const u8{ &.{ "@127.0.0.1", "-f", input.path }, &.{ "bench", "@127.0.0.1", "-f", input.path } }) |args| {
+        var stdout: std.Io.Writer.Allocating = .init(a);
+        defer stdout.deinit();
+        var stderr: std.Io.Writer.Allocating = .init(a);
+        defer stderr.deinit();
+        try std.testing.expectError(error.InvalidArguments, qiz.app.run(std.testing.io, a, args, &stdout.writer, &stderr.writer));
+        try std.testing.expect(std.mem.find(u8, stderr.written(), "qiz: UnknownType: query file line 3") != null);
+        try std.testing.expectEqual(@as(usize, 0), stdout.written().len);
+    }
+}

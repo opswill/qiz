@@ -426,3 +426,24 @@ test "cli contract: qiz diff and qiz check help and argument validation" {
         try std.testing.expect(std.mem.find(u8, res.stderr, tc.needle) != null);
     }
 }
+
+test "query and bench enforce the inclusive one MiB limit on stdin" {
+    const data = try a.alloc(u8, 1024 * 1024 + 1);
+    defer a.free(data);
+    @memset(data, '#');
+    for ([_][]const []const u8{ &.{ paths.binary, "@127.0.0.1", "-f", "-" }, &.{ paths.binary, "bench", "@127.0.0.1", "-f", "-" } }) |args| {
+        for ([_]usize{ data.len - 1, data.len }) |len| {
+            var child = try std.process.spawn(io, .{ .argv = args, .stdin = .pipe, .stderr = .pipe, .stdout = .ignore });
+            defer child.kill(io);
+            try child.stdin.?.writeStreamingAll(io, data[0..len]);
+            child.stdin.?.close(io);
+            child.stdin = null;
+            var buf: [512]u8 = undefined;
+            var reader = child.stderr.?.readerStreaming(io, &buf);
+            const msg = try reader.interface.allocRemaining(a, .limited(4096));
+            defer a.free(msg);
+            try std.testing.expectEqual(std.process.Child.Term{ .exited = 1 }, try child.wait(io));
+            try std.testing.expect(std.mem.find(u8, msg, if (len == data.len) "FileTooBig" else "EmptyQueryFile") != null);
+        }
+    }
+}

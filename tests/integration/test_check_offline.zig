@@ -40,6 +40,7 @@ const MockConfig = struct {
     behavior: MockBehavior = .root_authoritative,
     edns_mode: EdnsMode = .echo_opt,
     ns_name: []const u8 = "127.0.0.1",
+    tcp_soa: enum { valid, empty, truncated } = .valid,
 };
 
 fn encodeWireName(text: []const u8, buf: *[255]u8) ![]const u8 {
@@ -267,12 +268,18 @@ fn serveTcp(server: *std.Io.net.Server, cfg: MockConfig) anyerror!void {
 
         const resp = buildMockResponse(a, req, cfg) catch continue;
         defer a.free(resp);
+        // Keep the root SOA question but return authoritative NOERROR with no records.
+        if (cfg.tcp_soa == .truncated) resp[2] |= 0x02;
+        const payload = if (cfg.tcp_soa == .empty) blk: {
+            @memset(resp[6..12], 0);
+            break :blk resp[0..17];
+        } else resp;
         var wbuf: [2048]u8 = undefined;
         var writer = stream.writer(io, &wbuf);
         var out_len: [2]u8 = undefined;
-        std.mem.writeInt(u16, &out_len, @intCast(resp.len), .big);
+        std.mem.writeInt(u16, &out_len, @intCast(payload.len), .big);
         writer.interface.writeAll(&out_len) catch continue;
-        writer.interface.writeAll(resp) catch continue;
+        writer.interface.writeAll(payload) catch continue;
         writer.interface.flush() catch continue;
     }
 }
@@ -401,4 +408,66 @@ test "check offline: invalid CLI arguments and invalid zone names exit 2" {
         try std.testing.expectEqual(std.process.Child.Term{ .exited = 2 }, res.term);
         try std.testing.expect(std.mem.find(u8, res.stderr, tc.needle) != null);
     }
+}
+
+test "check counts actual attempts across concurrent endpoints and distinguishes exhausted budget" {
+    var x = try ServerState.init(.{});
+    defer x.stop();
+    try x.start();
+    var y = try ServerState.init(.{});
+    defer y.stop();
+    try y.start();
+    const r1 = try a.print("127.0.0.1:{d}", .{x.pair.port});
+    defer a.free(r1);
+    const r2 = try a.print("127.0.0.1:{d}", .{y.pair.port});
+    defer a.free(r2);
+    for ([_][]const u8{ "6", "1" }, [_]i64{ 6, 1 }) |limit, sent| {
+        const res = try runQiz(&.{ "check", ".", "-4", "-R", r1, "-R", r2, "--max-queries", limit, "--json" });
+        defer freeResult(res);
+        const parsed = try std.json.parseFromSlice(std.json.Value, a, res.stdout, .{});
+        defer parsed.deinit();
+        const result = parsed.value.object.get("check").?.object;
+        try std.testing.expectEqual(sent, result.get("queries_sent").?.integer);
+        try std.testing.expectEqual(@as(usize, 2), result.get("probes").?.array.items.len);
+        if (sent == 6) {
+            try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, res.term);
+            for (result.get("probes").?.array.items) |probe| try std.testing.expect(probe.object.get("tcp_ok").?.bool);
+        } else {
+            try std.testing.expectEqual(std.process.Child.Term{ .exited = 1 }, res.term);
+            try std.testing.expect(std.mem.find(u8, res.stdout, "QueryLimitExceeded") != null);
+            try std.testing.expect(std.mem.find(u8, res.stdout, "unreachable") == null);
+        }
+    }
+}
+
+test "check rejects empty and truncated authoritative TCP SOA despite valid UDP SOA" {
+    for ([_]MockConfig{ .{ .tcp_soa = .empty }, .{ .tcp_soa = .truncated } }, [_][]const u8{ "MissingSOA", "TruncatedDnsResponse" }) |cfg, expected| {
+        var srv = try ServerState.init(cfg);
+        defer srv.stop();
+        try srv.start();
+        const root = try a.print("127.0.0.1:{d}", .{srv.pair.port});
+        defer a.free(root);
+        const res = try runQiz(&.{ "check", ".", "-R", root, "--json" });
+        defer freeResult(res);
+        try std.testing.expectEqual(std.process.Child.Term{ .exited = 1 }, res.term);
+        const parsed = try std.json.parseFromSlice(std.json.Value, a, res.stdout, .{});
+        defer parsed.deinit();
+        const probe = parsed.value.object.get("check").?.object.get("probes").?.array.items[0].object;
+        try std.testing.expect(!probe.get("tcp_ok").?.bool);
+        try std.testing.expectEqualStrings(expected, probe.get("tcp_error").?.string);
+        try std.testing.expectEqual(@as(i64, 2026122401), probe.get("soa_serial").?.integer);
+    }
+}
+
+test "check preserves completed UDP SOA when only TCP runs out of budget" {
+    var srv = try ServerState.init(.{});
+    defer srv.stop();
+    try srv.start();
+    const root = try a.print("127.0.0.1:{d}", .{srv.pair.port});
+    defer a.free(root);
+    const res = try runQiz(&.{ "check", ".", "-4", "-R", root, "--max-queries", "2", "--json" });
+    defer freeResult(res);
+    try std.testing.expectEqual(std.process.Child.Term{ .exited = 1 }, res.term);
+    try std.testing.expect(std.mem.find(u8, res.stdout, "agree on SOA serial") != null);
+    try std.testing.expect(std.mem.find(u8, res.stdout, "TCP SOA checks incomplete") != null);
 }

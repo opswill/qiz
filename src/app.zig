@@ -24,7 +24,6 @@ const bench = @import("bench/runner.zig");
 const ColorMode = @import("options.zig").ColorMode;
 const EffectiveServerOptions = @import("options.zig").EffectiveServerOptions;
 const Options = @import("options.zig").Options;
-const idn = @import("dns/idn.zig");
 
 const QueryLine = request.QueryLine;
 
@@ -94,6 +93,18 @@ pub fn runWithEnv(
         };
     };
 
+    var file: request.QueryFile = .{};
+    defer file.deinit(io, allocator);
+    file.load(io, allocator, &opts) catch |err| switch (err) {
+        error.BenchFileTypeConflict, error.InvalidQueryFileLine, error.UnknownType, error.UnknownClass, error.QueryFileTypeConflict, error.EcsClassConflict, error.InvalidIdnName, error.UnsupportedFeature => {
+            var buf: [128]u8 = undefined;
+            const detail = try std.fmt.bufPrint(&buf, "query file line {d}{s}", .{ file.line, if (err == error.QueryFileTypeConflict or err == error.BenchFileTypeConflict) ": typed lines conflict with --type" else "" });
+            try printErrorLine(stderr, opts.stderr_color_enabled, @errorName(err), detail, if (opts.command == .bench) "qiz bench -h" else "qiz -h");
+            return error.InvalidArguments;
+        },
+        else => return err,
+    };
+
     if (opts.command == .query or opts.command == .bench) try resolver.fillDefaultServer(io, allocator, &opts);
     if (opts.command == .query and opts.search and !opts.reverse) try resolver.fillSearchConfig(io, allocator, &opts);
 
@@ -106,10 +117,9 @@ pub fn runWithEnv(
 
     switch (active_opts.command) {
         .bench => {
-            bench.runWithProgress(io, allocator, active_opts, stdout, stderr) catch |err| switch (err) {
+            bench.runLoaded(io, allocator, active_opts, &file, stdout, stderr) catch |err| switch (err) {
                 error.BenchInterrupted => return 130,
-                error.InvalidQueryFileLine,
-                error.BenchFileTypeConflict,
+                error.JsonlInputConflict,
                 error.EcsClassConflict,
                 error.InvalidDnsName,
                 error.InvalidIdnName,
@@ -117,7 +127,7 @@ pub fn runWithEnv(
                 error.UnknownType,
                 error.UnknownClass,
                 => {
-                    try printErrorLine(stderr, active_opts.stderr_color_enabled, @errorName(err), null, "qiz bench -h");
+                    try printErrorLine(stderr, active_opts.stderr_color_enabled, @errorName(err), if (err == error.JsonlInputConflict) "--jsonl would overwrite the query input" else null, "qiz bench -h");
                     return error.InvalidArguments;
                 },
                 error.UnsupportedFeature => {
@@ -214,20 +224,8 @@ pub fn runWithEnv(
         },
         .query => {},
     }
-    if (active_opts.query_file != null) {
-        queryFile(io, allocator, active_opts, stdout, stderr) catch |err| {
-            if (err == error.QueryFailedPrinted) return 1;
-            return err;
-        };
-        return 0;
-    }
-
-    if (active_opts.query_types.items.len > 1) {
-        queryMultiTypes(io, allocator, active_opts, stdout, stderr) catch |err| {
-            if (err == error.QueryFailedPrinted) return 1;
-            return err;
-        };
-        return 0;
+    if (active_opts.query_file != null or active_opts.query_types.items.len > 1) {
+        return queryBatch(io, allocator, active_opts, file.queries.items, stdout, stderr);
     }
 
     queryOnce(io, allocator, active_opts, stdout, stderr) catch |err| {
@@ -295,151 +293,32 @@ fn inferHelpCommand(args: []const []const u8) []const u8 {
     return "qiz -h";
 }
 
-fn readQueryInput(io: std.Io, allocator: std.mem.Allocator, path: []const u8) ![]u8 {
-    if (std.mem.eql(u8, path, "-")) {
-        var buf: [4096]u8 = undefined;
-        var reader = std.Io.File.stdin().reader(io, &buf);
-        return reader.interface.allocRemaining(allocator, .limited(1024 * 1024 + 1)) catch |err| switch (err) {
-            error.StreamTooLong => return error.FileTooBig,
-            error.ReadFailed => return reader.err orelse error.ReadFailed,
-            else => return err,
-        };
-    }
-    return std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1024 * 1024 + 1)) catch |err| switch (err) {
-        error.StreamTooLong => return error.FileTooBig,
-        else => return err,
+fn queryBatch(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, queries: []const QueryLine, stdout: *std.Io.Writer, stderr: *std.Io.Writer) !u8 {
+    const lines: []const QueryLine = if (opts.query_file != null) queries else &.{
+        .{ .name = opts.name.?, .qtype = opts.qtype, .qclass = opts.qclass, .has_type = false },
     };
-}
-
-fn queryMultiTypes(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdout: *std.Io.Writer, stderr: *std.Io.Writer) !void {
-    const original_qtype = opts.qtype;
-    defer opts.qtype = original_qtype;
-
-    if (opts.output == .json) {
-        var buffer: std.Io.Writer.Allocating = .init(allocator);
-        defer buffer.deinit();
-        var any_failed = false;
-        try buffer.writer.writeAll("{\"responses\":[");
-        for (opts.query_types.items, 0..) |qtype, i| {
-            if (i != 0) try buffer.writer.writeByte(',');
-            opts.qtype = qtype;
-            if (!try queryOnceJsonValue(io, allocator, opts, &buffer.writer)) any_failed = true;
-        }
-        try buffer.writer.writeAll("]}\n");
-        try stdout.writeAll(buffer.written());
-        if (any_failed) return error.QueryFailedPrinted;
-        return;
-    }
-
+    var local = opts.*;
+    local.owned_name = false;
+    const json = opts.output == .json;
+    if (json) try stdout.writeAll("{\"responses\":[");
+    var first = true;
     var failed = false;
-    for (opts.query_types.items, 0..) |qtype, i| {
-        if (i != 0 and opts.output != .short) try stdout.writeByte('\n');
-        opts.qtype = qtype;
-        if (!try queryHumanValue(io, allocator, opts, stdout, stderr)) failed = true;
-    }
-    if (failed) return error.QueryFailedPrinted;
-}
-
-fn queryFile(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdout: *std.Io.Writer, stderr: *std.Io.Writer) !void {
-    const content = try readQueryInput(io, allocator, opts.query_file.?);
-    defer allocator.free(content);
-
-    var queries: std.ArrayList(QueryLine) = .empty;
-    defer queries.deinit(allocator);
-    try request.parseQueryFile(allocator, content, &queries);
-    if (queries.items.len == 0) return error.EmptyQueryFile;
-
-    if (opts.query_types.items.len != 0) {
-        for (queries.items) |line| {
-            if (line.has_type) {
-                try printErrorLine(stderr, opts.stderr_color_enabled, "QueryFileTypeConflict", "query file lines with explicit types cannot be combined with -t/--type", "qiz -h");
-                return error.InvalidArguments;
-            }
-        }
-    }
-
-    for (queries.items) |line| {
-        try validateQueryLine(opts, line, stderr);
-    }
-
-    const original_name = opts.name;
-    const original_qtype = opts.qtype;
-    const original_qclass = opts.qclass;
-    const original_owned = opts.owned_name;
-    defer {
-        opts.name = original_name;
-        opts.qtype = original_qtype;
-        opts.qclass = original_qclass;
-        opts.owned_name = original_owned;
-    }
-
-    const has_override_types = opts.query_types.items.len != 0;
-
-    if (opts.output == .json) {
-        var buffer: std.Io.Writer.Allocating = .init(allocator);
-        defer buffer.deinit();
-        var any_failed = false;
-        var emitted: usize = 0;
-        try buffer.writer.writeAll("{\"responses\":[");
-        for (queries.items) |line| {
-            const types: []const u16 = if (has_override_types) opts.query_types.items else &.{line.qtype};
-            for (types) |qtype| {
-                if (emitted != 0) try buffer.writer.writeByte(',');
-                emitted += 1;
-                setQueryLine(opts, line, qtype);
-                if (!try queryOnceJsonValue(io, allocator, opts, &buffer.writer)) any_failed = true;
-            }
-        }
-        try buffer.writer.writeAll("]}\n");
-        try stdout.writeAll(buffer.written());
-        if (any_failed) return error.QueryFailedPrinted;
-        return;
-    }
-
-    var failed = false;
-    var emitted: usize = 0;
-    for (queries.items) |line| {
-        const types: []const u16 = if (has_override_types) opts.query_types.items else &.{line.qtype};
+    for (lines) |line| {
+        local.name = line.name;
+        local.qclass = line.qclass;
+        const types: []const u16 = if (opts.query_types.items.len != 0) opts.query_types.items else &.{line.qtype};
         for (types) |qtype| {
-            if (emitted != 0 and opts.output != .short) try stdout.writeByte('\n');
-            emitted += 1;
-            setQueryLine(opts, line, qtype);
-            if (!try queryHumanValue(io, allocator, opts, stdout, stderr)) failed = true;
+            if (!first and opts.output != .short) try stdout.writeByte(if (json) ',' else '\n');
+            first = false;
+            local.qtype = qtype;
+            queryOnce(io, allocator, &local, stdout, stderr) catch |err| {
+                if (err != error.QueryFailedPrinted) return err;
+                failed = true;
+            };
         }
     }
-    if (failed) return error.QueryFailedPrinted;
-}
-
-fn validateQueryLine(opts: *const Options, line: QueryLine, stderr: *std.Io.Writer) !void {
-    if (opts.ecs != null and line.qclass != 1) {
-        try printErrorLine(stderr, opts.stderr_color_enabled, "EcsClassConflict", null, "qiz -h");
-        return error.InvalidArguments;
-    }
-    if (idn.hasNonAscii(line.name)) {
-        if (!opts.idn_enabled) {
-            try printErrorLine(stderr, opts.stderr_color_enabled, "UnsupportedFeature", null, "qiz -h");
-            return error.UnsupportedFeature;
-        }
-        if (!std.unicode.utf8ValidateSlice(line.name)) {
-            try printErrorLine(stderr, opts.stderr_color_enabled, "InvalidIdnName", null, "qiz -h");
-            return error.InvalidArguments;
-        }
-    }
-}
-
-fn setQueryLine(opts: *Options, line: QueryLine, qtype: u16) void {
-    opts.name = line.name;
-    opts.qtype = qtype;
-    opts.qclass = line.qclass;
-    opts.owned_name = false;
-}
-
-fn queryHumanValue(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdout: *std.Io.Writer, stderr: *std.Io.Writer) !bool {
-    queryOnce(io, allocator, opts, stdout, stderr) catch |err| {
-        if (err == error.QueryFailedPrinted) return false;
-        return err;
-    };
-    return true;
+    if (json) try stdout.writeAll("]}\n");
+    return if (failed) 1 else 0;
 }
 
 fn queryOnce(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdout: *std.Io.Writer, stderr: *std.Io.Writer) !void {
@@ -471,11 +350,12 @@ fn queryOnceAttempt(
     stderr: *std.Io.Writer,
     continue_on_nxdomain: bool,
 ) !bool {
+    const batch_json = opts.output == .json and (opts.query_file != null or opts.query_types.items.len > 1);
     const packet = request.build(allocator, opts) catch |err| {
         if (err == error.OutOfMemory) return err;
         if (opts.output == .json) {
             try response_output.printJsonErrorValue(stdout, opts, null, err, 0, 0);
-            try stdout.writeByte('\n');
+            if (!batch_json) try stdout.writeByte('\n');
             return error.QueryFailedPrinted;
         }
         if (opts.output == .short) {
@@ -494,7 +374,7 @@ fn queryOnceAttempt(
         const failed_server: ?usize = if (failure.attempts > 0) failure.server_index else null;
         if (opts.output == .json) {
             try response_output.printJsonErrorValue(stdout, opts, failed_server, err, elapsedMs(io, started), failure.retries);
-            try stdout.writeByte('\n');
+            if (!batch_json) try stdout.writeByte('\n');
             return error.QueryFailedPrinted;
         }
         if (opts.verbose) try response_output.printVerboseQueryWireStyled(stdout, opts.color_enabled, packet);
@@ -508,66 +388,9 @@ fn queryOnceAttempt(
     defer result.deinit(allocator);
     if (continue_on_nxdomain and search_query.isNxdomainResponse(result.response)) return false;
 
-    try response_output.printResponseWithDiagnostics(stdout, allocator, opts, result.protocol, result.server_index, packet, result.response, elapsedMs(io, started), result.retries, result.http_version, result.resolved_ip, &result.diagnostics);
+    const print = if (batch_json) &response_output.printJsonValue else &response_output.printResponseWithDiagnostics;
+    try print(stdout, allocator, opts, result.protocol, result.server_index, packet, result.response, elapsedMs(io, started), result.retries, result.http_version, result.resolved_ip, &result.diagnostics);
     return true;
-}
-
-fn queryOnceJsonValue(io: std.Io, allocator: std.mem.Allocator, opts: *Options, stdout: *std.Io.Writer) !bool {
-    if (opts.search and !opts.reverse and opts.name != null and opts.search_domains.items.len != 0) {
-        var candidates = try search_query.buildCandidates(allocator, opts.name.?, opts.search_domains.items, opts.effective_ndots);
-        defer candidates.deinit(allocator);
-        const orig_name = opts.name;
-        const orig_owned = opts.owned_name;
-        defer {
-            opts.name = orig_name;
-            opts.owned_name = orig_owned;
-        }
-        for (candidates.items.items, 0..) |candidate, idx| {
-            opts.name = candidate;
-            opts.owned_name = false;
-            const is_last = idx + 1 == candidates.items.items.len;
-            const outcome = try queryOnceJsonAttempt(io, allocator, opts, stdout, !is_last);
-            switch (outcome) {
-                .continue_search => continue,
-                .done_ok => return true,
-                .done_err => return false,
-            }
-        }
-        return false;
-    }
-    return switch (try queryOnceJsonAttempt(io, allocator, opts, stdout, false)) {
-        .done_ok => true,
-        .done_err, .continue_search => false,
-    };
-}
-
-const JsonAttemptOutcome = enum { done_ok, done_err, continue_search };
-
-fn queryOnceJsonAttempt(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    opts: *const Options,
-    stdout: *std.Io.Writer,
-    continue_on_nxdomain: bool,
-) !JsonAttemptOutcome {
-    const packet = request.build(allocator, opts) catch |err| {
-        if (err == error.OutOfMemory) return err;
-        try response_output.printJsonErrorValue(stdout, opts, null, err, 0, 0);
-        return .done_err;
-    };
-    defer allocator.free(packet);
-    const started = std.Io.Clock.Timestamp.now(io, .awake);
-    var failure: execute.FailureInfo = .{};
-    var result = execute.queryWithFailure(io, allocator, opts, packet, &failure) catch |err| {
-        if (err == error.OutOfMemory or err == error.Canceled) return err;
-        const failed_server: ?usize = if (failure.attempts > 0) failure.server_index else null;
-        try response_output.printJsonErrorValue(stdout, opts, failed_server, err, elapsedMs(io, started), failure.retries);
-        return .done_err;
-    };
-    defer result.deinit(allocator);
-    if (continue_on_nxdomain and search_query.isNxdomainResponse(result.response)) return .continue_search;
-    try response_output.printJsonValue(stdout, allocator, opts, result.protocol, result.server_index, packet, result.response, elapsedMs(io, started), result.retries, result.http_version, result.resolved_ip, &result.diagnostics);
-    return .done_ok;
 }
 
 fn elapsedMs(io: std.Io, started: std.Io.Clock.Timestamp) u64 {
