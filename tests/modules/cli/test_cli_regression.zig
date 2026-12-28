@@ -284,3 +284,39 @@ test "padding on stream protocols is not capped by default UDP bufsize unless --
     defer tcp_capped.deinit(std.testing.allocator);
     try std.testing.expectError(error.PaddingTooLarge, qiz.validate.options(&tcp_capped));
 }
+
+test "positional errors identify the right token and credential arguments stay private" {
+    const cases = [_]struct { args: []const []const u8, err: anyerror, needle: []const u8 }{
+        .{ .args = &.{ "x.test", "BAD", "--proxy", "socks5://u:SECRET@localhost:1080" }, .err = error.UnknownType, .needle = "'BAD'" },
+        .{ .args = &.{ "x.test", "A", "BAD", "--doh-header", "Authorization: SECRET" }, .err = error.UnknownClass, .needle = "'BAD'" },
+        .{ .args = &.{"--proxy=socks5://u:SECRET@localhost"}, .err = error.InvalidProxy, .needle = "socks5://" },
+        .{ .args = &.{"--doh-header=Host: SECRET"}, .err = error.ReservedDohHeader, .needle = "reserved" },
+        .{ .args = &.{"@https://localhost#doh-header=X:SECRET&http-version=9"}, .err = error.UnknownHttpVersion, .needle = "localhost" },
+        .{ .args = &.{ "--server", "https://localhost#doh-header=X:SECRET&doh-method=bad" }, .err = error.UnknownDohMethod, .needle = "localhost" },
+    };
+    for (cases) |case| {
+        var diag: qiz.cli.Diagnostic = .{};
+        try std.testing.expectError(case.err, qiz.cli.parseWithDiagnostic(std.testing.allocator, case.args, &diag));
+        try std.testing.expect(std.mem.find(u8, diag.message(), case.needle) != null);
+        try std.testing.expect(std.mem.find(u8, diag.message(), "SECRET") == null);
+    }
+}
+
+test "parallel bind conflicts follow socket transport and SOCKS5 control sockets" {
+    const a = std.testing.allocator;
+    const bind = "--bind=127.0.0.1:5300";
+    for ([_][]const []const u8{
+        &.{ "diff", "@127.0.0.1", "@127.0.0.2", "x", bind },
+        &.{ "diff", "@quic://a", "@https://b#http3", "x", bind },
+        &.{ "diff", "@tls://a", "@https://b#http2", "x", bind },
+        &.{ "diff", "@udp://a", "@tcp://b", "x", bind, "--proxy=socks5://localhost:1080" },
+        &.{ "check", "x", bind },
+    }) |args| {
+        var opts = try qiz.cli.parse(a, args);
+        defer opts.deinit(a);
+        try std.testing.expectError(error.OptionConflict, qiz.validate.options(&opts));
+    }
+    var mixed = try qiz.cli.parse(a, &.{ "diff", "@udp://a", "@tcp://b", "x", bind, "--padding=2000" });
+    defer mixed.deinit(a);
+    try qiz.validate.options(&mixed);
+}

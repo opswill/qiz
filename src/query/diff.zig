@@ -27,6 +27,8 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options) !Diff
     const query_name = try allocator.dupe(u8, opts.name orelse return error.MissingName);
     errdefer allocator.free(query_name);
 
+    if (opts.padding != null) allocator.free(try request.build(allocator, opts));
+
     const contexts = try allocator.alloc(WorkerContext, server_count);
     defer allocator.free(contexts);
     const threads = try allocator.alloc(std.Thread, server_count);
@@ -118,7 +120,7 @@ fn executeSingleServer(io: std.Io, allocator: std.mem.Allocator, opts: *const Op
     errdefer entry.deinit(allocator);
 
     const packet = request.build(allocator, &eff.opts) catch |err| {
-        if (err == error.OutOfMemory) return err;
+        if (err != error.PaddingTooLarge) return err;
         entry.err_name = @errorName(err);
         return entry;
     };

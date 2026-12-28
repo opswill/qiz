@@ -64,10 +64,8 @@ pub fn run(
     if (total_tokens) |t| if (t == 0) return std.Io.Clock.Timestamp.now(io, .awake);
 
     // Eligibility guarantees a single static template packet (DoH2/DoH3/DoQ fixed ID=0).
-    var tmp_prng = std.Random.DefaultPrng.init(0);
-    var tmp_rng = tmp_prng.random();
     var txid: u16 = 0;
-    var template_job = try bench_job.build(io, allocator, transport, opts, queries, &tmp_rng, &txid, 0, 0, 0);
+    var template_job = try bench_job.build(io, allocator, transport, opts, queries, 0, &txid, 0, 0, 0);
     defer template_job.deinit(allocator);
 
     const worker_stats = try allocator.alloc(BenchStats, if (stats != null) worker_count else 0);

@@ -169,6 +169,7 @@ Both query and bench validate the file before sending requests. A malformed line
 
 > [!NOTE]
 > - In normal query mode, `--file` cannot be combined with a positional `name` or explicit `--class`; single, repeatable, or comma-separated `-t/--type` may be supplied for untyped lines (lines that already include a type conflict with `--type`).
+> - For batch input, use `-j` to associate results with names and types. `-s` emits only values. An invalid name or oversized padded packet in a single query exits 2. A batch continues after individual failures and exits 1 if any query failed.
 > - CLI parsing enforces strict no-last-wins rules: repeating any non-repeatable option (including short/long aliases) fails with `DuplicateOption`, and mutually exclusive options or conflicting single-server URI overrides fail with `OptionConflict` (exit code `2`).
 
 ### Protocols and Networking
@@ -219,7 +220,7 @@ qiz diff \
 | `--http1`, `--http2`, `--http3` | DoH HTTP/1.1, HTTP/2, and HTTP/3 shortcuts |
 | `--tls-server-name <name>` | Override TLS SNI and certificate verification name |
 | `--tls-ca-file <path>` | Custom CA certificate bundle |
-| `--insecure` | Skip TLS certificate verification (debugging only) |
+| `--insecure` | Skip TLS certificate verification (debugging only). The configured CA file is unused. `-v` reports this on stderr. |
 
 - **Implicit DoH**: When no protocol is specified explicitly, any `--doh-*` or `--http*` option implies `--doh`.
 
@@ -259,6 +260,8 @@ EDNS is enabled by default with a `1232`-byte UDP payload size. `BADVERS`/`FORME
 | `--retries <n>` | Retry count (`2` by default for query, `0` for `bench`) |
 | `--no-tcp-fallback` | Disable automatic TCP retry when a UDP response has `TC=1` (enabled by default; UDP only) |
 
+`--timeout` applies per network attempt. Retries, TCP fallback and resolver failover can increase total time. `check` and `verify` also enforce an overall deadline. Raw EDNS options keep duplicates. `verify` excludes ECS (including raw code 8) from DS and DNSKEY chain requests.
+
 ---
 
 ## Subcommands
@@ -281,6 +284,7 @@ qiz diff @1.1.1.1 @8.8.8.8 example.com A --compare answer,flags --ttl-tolerance 
 | `--ttl-tolerance <sec\|duration>` | Maximum allowed TTL spread in seconds or `<n>[s\|m\|h\|d]` (implies `ttl` comparison) |
 
 - Supports `-r/--reverse`, `-v/--verbose`, `--json`, and DNS/EDNS/network options; in plain mode global transport/TLS/DoH flags are supported (DoH flags imply `--doh`, and `-p` conflicts with explicit `@host:port`); rejects `--file`, multiple `-t/--type`, `--short`, `--search`/`--ndots`, and `-V`.
+- With a fixed `--bind` port, concurrent targets can use at most one UDP and one TCP socket. DoQ and HTTP/3 use UDP. SOCKS5 requires a TCP control socket even for UDP. Omit the port to avoid contention during TCP fallback.
 - Exit codes: `0` = all servers responded and matched; `1` = responses differed or any server failed; `2` = invalid arguments.
 
 ### `qiz check` — Delegation & Authoritative NS Health Check
@@ -302,6 +306,7 @@ qiz check internal.example --root 10.0.0.53:5353
 | `--no-tcp-check` | Skip TCP SOA connectivity check |
 | `--no-edns-check` | Skip EDNS0 compatibility check |
 - Running out of requests or time leaves checks incomplete and returns exit code `1`. Untested endpoints do not count as unreachable. Glue is checked per endpoint and selected address family. Missing evidence produces a warning. TCP SOA requires an authoritative SOA record for the zone.
+- Parallel probes require `--bind` without a fixed port. For direct connections the bind address selects the IP family when `-4` and `-6` are omitted.
 - Exit codes: `0` = `PASS` or `WARN` (no `FAIL` checks); `1` = one or more `FAIL` checks or runtime error; `2` = invalid arguments.
 
 ### `qiz verify` — Local DNSSEC Chain Validation
@@ -397,13 +402,17 @@ qiz bench @quic://dns.adguard-dns.com example.com A --connections 4 --concurrenc
 | `--progress` | Print live progress, window QPS, and failure count to stderr every 500 ms |
 | `-v, --verbose` | Print detailed configuration and error breakdown (with `--json`, adds `diagnostics` object) |
 | `--fail <condition>` | Failure criteria (repeatable or comma-separated): `timeout`, `network`, `rcode`, `negative`, `idmismatch`, `validation`, `all`, or `any` |
-| `-j, --json` / `--jsonl <path>` | Summary JSON / per-query JSON Lines. The output overwrites existing contents and must be a different file from the input |
+| `-j, --json` / `--jsonl <path>` | Summary JSON / per-query JSON Lines. The first measured write replaces prior contents. The output must differ from the query input and CA file, including aliases. |
 
 **Key behavior:**
 
 - DoH benchmarks negotiate HTTP/2 or HTTP/1.1 via ALPN by default (matching regular queries); pass `--http1`, `--http2`, or `--http3` explicitly (or `#http1`/`#http2`/`#http3` in `@https://...`) to force a version. Both the human header (`DoH/1.1`, `DoH/2`, `DoH/3`) and `bench.server.http_version` in `--json` output report the active HTTP version. A failed ALPN probe stops the benchmark before measurement.
 - `--duration` and time-based `--warmup` accept up to `18446744073709ms`.
 - `--fail negative` counts `NXDOMAIN` and `NODATA`. A complete `NOERROR` response counts as `NODATA` if it lacks the requested type and has an authority SOA, or if the answer is empty and the authority section has no NS. A referral alone does not count.
+- `--fail all` and `--fail any` enable every condition. A single match triggers exit 1.
+- `cycle` visits rows in order. `random` samples with replacement. `--shuffle` permutes the input once before either mode. Repeated types act as weights in bench.
+- With the same input and `--seed`, random rows and labels match by JSONL `token` across concurrency levels and warmup settings. Completion order and the number of requests in a timed run may differ.
+- `-v` reports the measured execution mode. `-jv` includes `diagnostics.execution` (`serial`, `worker_pool`, or `multiplexed`). File input, random labels or rate limits can change the execution mode.
 - When `--connections` exceeds `--concurrency`, `qiz` prints a notice/warning on `stderr` (multiplexed modes cap effective connections at concurrency; serial/worker pools cycle across the configured connections).
 - First `Ctrl+C` (`SIGINT`/`SIGTERM`) stops dispatching new queries, prints partial statistics (`"interrupted":true` in JSON), and exits `130`; a second signal terminates immediately.
 - Latency percentiles are approximated with a fixed-memory histogram (`percentiles_approximate` in JSON); `qps` counts successful responses, `attempt_qps` counts all attempts, and a run with zero successes exits non-zero.

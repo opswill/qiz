@@ -178,7 +178,7 @@ const query_help =
     \\TLS (DoT, DoH, DoQ only):
     \\  --tls-server-name <name>              TLS SNI and verification name
     \\  --tls-ca-file <path>                  Custom CA bundle
-    \\  --insecure                            Disable certificate verification
+    \\  --insecure                            Disable certificate verification (ignores CA file)
     \\
     \\DoH only (implies --doh when no protocol/scheme is set):
     \\  --doh-path <path>                     Endpoint path, default /dns-query
@@ -210,8 +210,8 @@ const query_help =
     \\                                        With --json, adds diagnostics
     \\
     \\Runtime:
-    \\  -T, --timeout <n><ms|s|m|h>           Network timeout, default 5s (unit required, e.g. 2s)
-    \\                                        Excludes host lookup
+    \\  -T, --timeout <n><ms|s|m|h>           Timeout per attempt, default 5s (unit required)
+    \\                                        Excludes host lookup. Retries can extend total time.
     \\  --retries <n>                         Retry count, default 2
     \\  -h, --help                            Show query help
     \\  -V, --version                         Show version
@@ -261,6 +261,7 @@ const diff_help =
     \\  Note: Either all servers omit URI schemes, or all specify a URI scheme (no mixing):
     \\    Plain servers: share global transport/TLS/DoH flags (DoH flags imply --doh;
     \\    -p conflicts with explicit @host:port).
+    \\    Fixed --bind port: at most one UDP and one TCP socket. SOCKS5 also needs TCP.
     \\    URI servers: disallow global protocol/port/TLS/DoH/--no-tcp-fallback flags;
     \\    configure each via <scheme>://host[:port][/path][#opts].
     \\  URI fragments accept #<opt>[=<val>][&...] (RFC 3986 %XX decoding):
@@ -309,6 +310,7 @@ const check_help =
     \\
     \\Network and runtime:
     \\  -4/--ipv4, -6/--ipv6, --bind, --proxy, --no-idn
+    \\  Use --bind without a fixed port. Direct probes inherit its IP family.
     \\  -T/--timeout <n><ms|s|m|h>, --retries
     \\  Run qiz -h for network and runtime argument details.
     \\
@@ -369,7 +371,7 @@ const verify_help =
     \\  Note: Recursive UDP/TCP defaults to system resolver; DoT/DoH/DoQ require @server
     \\  (URI schemes udp/tcp/tls/https/quic:// and #opts overrides are supported).
     \\  Iterative mode (-i/--iterative) supports UDP/TCP only and excludes @server, -p, TLS/DoH/DoQ.
-    \\  ECS (--ecs) applies only to the target query, not DS/DNSKEY trust-chain queries.
+    \\  ECS (--ecs or raw option 8) is omitted from DS/DNSKEY trust-chain queries.
     \\  Run qiz -h for transport, TLS, DoH, and EDNS argument details.
     \\
     \\Output:
@@ -501,10 +503,12 @@ const bench_help =
     \\                                        and --file)
     \\  -f, --file <path>                     Query file or '-' for stdin (lines: name [type] [class];
     \\                                        1 MiB limit, excludes name/class/-r)
-    \\  --file-mode <cycle|random>            File selection, default cycle (requires --file)
-    \\  --shuffle                             Shuffle file once (requires --file)
+    \\  --file-mode <cycle|random>            Cycle rows or sample with replacement (default cycle)
+    \\  --shuffle                             Shuffle once before selection (requires --file)
     \\  --seed <n>                            Reproducible random seed (requires --file-mode random,
     \\                                        --shuffle, or --random-label)
+    \\                                        Same seed and inputs reproduce rows and labels by
+    \\                                        request number across worker counts and warmup.
     \\  --random-label <1..63>                Prepend a random label of length 1..63 (not with -r)
     \\  -c, --count <n>                       Query count, default 1000
     \\  -d, --duration <n><ms|s|m|h>          Time-limited run (unit required), e.g. 30s
@@ -537,14 +541,16 @@ const bench_help =
     \\  --progress                            Periodic progress on stderr
     \\  -j, --json                            Summary JSON
     \\  --jsonl <path>                        Overwrite with per-query JSON Lines
-    \\                                        Must be a different file from the query input
+    \\                                        First measured write replaces old contents.
+    \\                                        Must differ from query input and TLS CA file.
     \\  --color <auto|always|never>           Terminal color, default auto (respects NO_COLOR)
-    \\  -v, --verbose                         Detailed configuration and error breakdown
+    \\  -v, --verbose                         Execution mode, configuration and error breakdown
     \\                                        With --json, adds diagnostics object
     \\  --fail <condition>                    Fail exit on condition; repeatable or comma-separated:
     \\                                        timeout, network, rcode (non-NOERROR), negative
     \\                                        (NXDOMAIN/NODATA), idmismatch, validation (malformed
     \\                                        DNS response), all/any
+    \\                                        all and any both enable every failure condition.
     \\  -h, --help                            Show benchmark help
     \\
     \\Exit codes:

@@ -3,6 +3,7 @@ const std = @import("std");
 const dns = @import("../dns/wire.zig");
 const idn = @import("../dns/idn.zig");
 const options_mod = @import("../options.zig");
+const resolver_config = @import("resolver_config.zig");
 const request = @import("request.zig");
 const execute = @import("execute.zig");
 const iterative = @import("iterative.zig");
@@ -19,7 +20,10 @@ const CheckResult = check_types.CheckResult;
 
 pub const evaluateChecks = check_eval.evaluateChecks;
 
-pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options) !CheckResult {
+pub fn run(io: std.Io, allocator: std.mem.Allocator, base: *const Options) !CheckResult {
+    var effective = base.*;
+    effective.address_family = resolver_config.effectiveAddressFamily(base);
+    const opts = &effective;
     const raw_name = opts.name orelse return error.MissingName;
     if (!opts.idn_enabled and idn.hasNonAscii(raw_name)) return error.UnsupportedFeature;
     const ascii_zone = try idn.toAscii(allocator, raw_name);

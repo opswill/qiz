@@ -21,6 +21,7 @@ pub const ErrorBucket = struct {
 };
 
 pub const Stats = struct {
+    execution: enum { serial, worker_pool, multiplexed } = .serial,
     total_ns: u128 = 0,
     min_ns: u128 = std.math.maxInt(u128),
     max_ns: u128 = 0,
@@ -283,6 +284,7 @@ pub fn writeHumanWithStatus(w: *std.Io.Writer, opts: *const Options, stats: *con
     }
     try s.write(w, .label, "Concurrency: ");
     try w.print("{d}\n", .{opts.bench_concurrency});
+    if (opts.verbose) try s.labelFmt(w, "Execution:   ", "{s}\n", .{@tagName(stats.execution)});
     try writeBenchConfig(w, s, opts);
     if (opts.bench_warmup_count != 0) {
         try s.write(w, .label, "Warmup:      ");
@@ -544,8 +546,8 @@ fn httpVersionName(version: HttpVersion) []const u8 {
 pub fn writeJsonDiagnostics(w: *std.Io.Writer, opts: *const Options, stats: *const Stats, active_server_count: usize) !void {
     const effective_connections = pool_policy.connectionCount(opts, active_server_count);
     try w.print(
-        ",\"diagnostics\":{{\"concurrency\":{d},\"connections\":{d},\"timeout_ms\":{d},\"retries\":{d},\"errors\":{{",
-        .{ opts.bench_concurrency, effective_connections, opts.timeout_ms, opts.retries },
+        ",\"diagnostics\":{{\"concurrency\":{d},\"connections\":{d},\"timeout_ms\":{d},\"retries\":{d},\"execution\":\"{s}\",\"errors\":{{",
+        .{ opts.bench_concurrency, effective_connections, opts.timeout_ms, opts.retries, @tagName(stats.execution) },
     );
     var first = true;
     for (stats.error_buckets[0..stats.error_buckets_len]) |bucket| {

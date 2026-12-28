@@ -11,7 +11,7 @@ test "UDP mux supports EDNS query templates larger than 512 bytes" {
     const server_arg = try std.testing.allocator.print("@127.0.0.1:{d}", .{server.port});
     defer std.testing.allocator.free(server_arg);
     var opts = try qiz.cli.parse(std.testing.allocator, &.{
-        "bench", server_arg, "example.com", "--count=4", "--concurrency=2", "--padding=600", "--timeout=500ms", "--json",
+        "bench", server_arg, "example.com", "--count=4", "--concurrency=2", "--padding=600", "--timeout=500ms", "--json", "-v",
     });
     defer opts.deinit(std.testing.allocator);
     try qiz.validate.options(&opts);
@@ -20,6 +20,7 @@ test "UDP mux supports EDNS query templates larger than 512 bytes" {
     defer out.deinit();
     try qiz.bench.run(std.testing.io, std.testing.allocator, &opts, &out.writer);
     try std.testing.expect(std.mem.find(u8, out.written(), "\"success\":4") != null);
+    try std.testing.expect(std.mem.find(u8, out.written(), "\"execution\":\"multiplexed\"") != null);
 }
 
 test "TCP mux warmup followed by measured run succeeds with clean connections" {
@@ -172,6 +173,49 @@ test "bench file pre-validates ECS class conflict and no-idn lines and omits fak
         defer out.deinit();
         try qiz.bench.run(std.testing.io, std.testing.allocator, &opts, &out.writer);
         try std.testing.expect(std.mem.find(u8, out.written(), "Query:       (file)\n") != null);
+    }
+}
+
+test "seeded row, type and label match by token across warmup and concurrency" {
+    const a = std.testing.allocator;
+    var server: fake_dns.FakeUdpBenchDns = .{};
+    try server.init();
+    defer server.deinit();
+    const server_arg = try a.print("@127.0.0.1:{d}", .{server.port});
+    defer a.free(server_arg);
+    var input = try fake_dns.TempPath.init("names", "one.test\ntwo.test\nthree.test\n");
+    defer input.deinit();
+    var output = try fake_dns.TempPath.init("out", &@as([20000]u8, @splat(120)));
+    defer output.deinit();
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    var baseline: [64][]const u8 = undefined;
+    for ([_][]const u8{ "-C1", "-C4" }, 0..) |concurrency, run| {
+        const args = [_][]const u8{
+            "bench", server_arg, "-f", input.path, "--file-mode=random", "-tA,AAAA", "--random-label=8", "--seed=42", "-c64", concurrency, "-T1s", "--jsonl", output.path, "-v", "--warmup=3",
+        };
+        var opts = try qiz.cli.parse(a, args[0 .. args.len - 1 + run]);
+        defer opts.deinit(a);
+        try qiz.validate.options(&opts);
+        var out: std.Io.Writer.Allocating = .init(a);
+        defer out.deinit();
+        try qiz.bench.run(std.testing.io, a, &opts, &out.writer);
+        try std.testing.expect(std.mem.find(u8, out.written(), if (run == 0) "Execution:   serial" else "Execution:   worker_pool") != null);
+        const data = try fake_dns.readTestFile(output.path);
+        defer a.free(data);
+        var lines = std.mem.tokenizeScalar(u8, data, '\n');
+        var seen: [64]bool = @splat(false);
+        while (lines.next()) |line| {
+            const obj = (try std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), line, .{})).object;
+            const index: usize = @intCast(obj.get("token").?.integer - 1);
+            try std.testing.expect(index < seen.len and !seen[index]);
+            seen[index] = true;
+            const name = obj.get("name").?.string;
+            try std.testing.expect(std.mem.endsWith(u8, name, ".test") and name[8] == '.');
+            try std.testing.expectEqualStrings(if (index % 2 == 0) "A" else "AAAA", obj.get("type").?.string);
+            if (run == 0) baseline[index] = try arena.allocator().dupe(u8, name) else try std.testing.expectEqualStrings(baseline[index], name);
+        }
+        try std.testing.expect(std.mem.allEqual(bool, &seen, true));
     }
 }
 

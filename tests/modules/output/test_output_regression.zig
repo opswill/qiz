@@ -274,10 +274,9 @@ test "single query --json emits structured JSON error on transport failure" {
     defer build_out.deinit();
     var build_err: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer build_err.deinit();
-    const build_code = try qiz.app.run(std.testing.io, std.testing.allocator, &.{
+    try std.testing.expectError(error.InvalidArguments, qiz.app.run(std.testing.io, std.testing.allocator, &.{
         server_arg, "a..b.example", "A", "--json", "--retries=3",
-    }, &build_out.writer, &build_err.writer);
-    try std.testing.expectEqual(@as(u8, 1), build_code);
+    }, &build_out.writer, &build_err.writer));
     const build_parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, build_out.written(), .{});
     defer build_parsed.deinit();
     try std.testing.expectEqual(@as(i64, 0), build_parsed.value.object.get("timing").?.object.get("retries").?.integer);

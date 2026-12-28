@@ -648,6 +648,15 @@ test "qiz verify end-to-end offline suite covers SECURE, NXDOMAIN, INSECURE, BOG
         try std.testing.expectEqual(@as(u32, 0), state.cookie_mismatches.load(.monotonic));
     }
 
+    {
+        const before = state.ecs_on_target.load(.monotonic);
+        const res = try runQiz(&.{ "verify", server_arg, "www.signed.test", "--no-default-anchors", "--trust-anchor", root_anchor_str, "--edns-option=8:00011800cb0071", "--retries=0" });
+        defer freeResult(res);
+        try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, res.term);
+        try std.testing.expect(state.ecs_on_target.load(.monotonic) > before);
+        try std.testing.expectEqual(@as(u32, 0), state.ecs_on_chain.load(.monotonic));
+    }
+
     // 2. UDP TC=1 -> automatic TCP fallback succeeds; --max-queries=1 stops BEFORE TCP fallback!
     {
         const ok = try runQiz(&.{
@@ -888,6 +897,7 @@ test "qiz verify end-to-end offline suite covers SECURE, NXDOMAIN, INSECURE, BOG
 
         // 8a. SECURE via --iterative --root + BIND trust-anchors file + JSON verbose
         {
+            const before = state.ecs_on_target.load(.monotonic);
             const res = try runQiz(&.{
                 "verify",
                 "--iterative",
@@ -898,6 +908,7 @@ test "qiz verify end-to-end offline suite covers SECURE, NXDOMAIN, INSECURE, BOG
                 "--no-default-anchors",
                 "--trust-anchor-file",
                 bind_path,
+                "--edns-option=8:00011800cb0071",
                 "--json",
                 "-v",
                 "--retries=0",
@@ -908,6 +919,8 @@ test "qiz verify end-to-end offline suite covers SECURE, NXDOMAIN, INSECURE, BOG
             const parsed = try std.json.parseFromSlice(std.json.Value, a, res.stdout, .{});
             defer parsed.deinit();
             const obj = parsed.value.object;
+            try std.testing.expect(state.ecs_on_target.load(.monotonic) > before);
+            try std.testing.expectEqual(@as(u32, 0), state.ecs_on_chain.load(.monotonic));
             try std.testing.expectEqualStrings("SECURE", obj.get("status").?.string);
             try std.testing.expectEqualStrings("iterative", obj.get("validation").?.object.get("mode").?.string);
             const queries = obj.get("queries").?.array.items;

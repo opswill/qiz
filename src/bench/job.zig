@@ -71,13 +71,13 @@ pub fn build(
     transport: *bench_transport.Transport,
     opts: *const Options,
     queries: []const workload.QueryLine,
-    rng: *std.Random,
+    phase_seed: u64,
     txid_counter: *u16,
     i: u64,
     token: u64,
     server_index: usize,
 ) !Job {
-    return buildWithScratch(io, allocator, transport, opts, queries, rng, txid_counter, i, token, server_index, null);
+    return buildWithScratch(io, allocator, transport, opts, queries, phase_seed, txid_counter, i, token, server_index, null);
 }
 
 pub fn buildWithScratch(
@@ -86,7 +86,7 @@ pub fn buildWithScratch(
     transport: *bench_transport.Transport,
     opts: *const Options,
     queries: []const workload.QueryLine,
-    rng: *std.Random,
+    phase_seed: u64,
     txid_counter: *u16,
     i: u64,
     token: u64,
@@ -99,7 +99,7 @@ pub fn buildWithScratch(
     errdefer if (generated_name) |name| allocator.free(name);
     errdefer if (cookie) |value| allocator.free(value);
     if (queries.len > 0) {
-        const q = workload.pickQuery(opts, queries, rng, i);
+        const q = workload.pickQuery(opts, queries, phase_seed, i);
         local.name = q.name;
         local.qtype = workload.pickType(opts, q.qtype, i);
         local.qclass = q.qclass;
@@ -107,7 +107,9 @@ pub fn buildWithScratch(
         local.qtype = workload.pickType(opts, local.qtype, i);
     }
     if (opts.bench_random_label_len != 0) {
-        generated_name = try workload.randomLabelName(allocator, rng, local.name.?, opts.bench_random_label_len);
+        var prng = std.Random.DefaultPrng.init(workload.mixSeed(phase_seed, token));
+        var rng = prng.random();
+        generated_name = try workload.randomLabelName(allocator, &rng, local.name.?, opts.bench_random_label_len);
         local.name = generated_name.?;
     }
     if (try transport.cookieForJob(io, allocator, server_index)) |value| {

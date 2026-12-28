@@ -101,7 +101,7 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator, opts: *const Options) !type
     }
 
     // Pre-validate initial request packet size (e.g. --padding vs --bufsize) before probing system resolvers.
-    if (opts.padding != null) {
+    if (opts.padding != null or opts.raw_edns_options.items.len != 0) {
         var check_opts = opts.*;
         check_opts.name = ascii_target.text;
         check_opts.owned_name = false;
@@ -232,11 +232,9 @@ const FetchContext = struct {
         sub_opts.cd = true;
         sub_opts.rd = true;
         sub_opts.ad = false;
-        // ECS isolation: only send ECS on target / CNAME / DNAME queries, never on DS/DNSKEY chain queries.
-        sub_opts.ecs = if (purpose == .target) self.opts.ecs else null;
         sub_opts.cookie = self.session_cookie;
 
-        const packet = request.build(allocator, &sub_opts) catch |err| switch (err) {
+        const packet = request.buildWithEcs(allocator, &sub_opts, purpose == .target) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             else => {
                 if (err == error.PaddingTooLarge) {

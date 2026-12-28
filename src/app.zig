@@ -115,19 +115,37 @@ pub fn runWithEnv(
         break :blk &eff_storage.?.opts;
     } else &opts;
 
+    if (active_opts.verbose) {
+        if (active_opts.insecure and active_opts.tls_ca_file != null) {
+            try stderr.writeAll("qiz: --insecure disables certificate verification; --tls-ca-file is unused\n");
+        }
+        if (active_opts.command == .diff) {
+            for (active_opts.servers.items) |server| {
+                if (server.insecure == true and server.tls_ca_file != null)
+                    try stderr.print("qiz: {s} uses #insecure; #tls-ca-file is unused\n", .{server.host});
+            }
+        }
+    }
+
     switch (active_opts.command) {
         .bench => {
             bench.runLoaded(io, allocator, active_opts, &file, stdout, stderr) catch |err| switch (err) {
                 error.BenchInterrupted => return 130,
                 error.JsonlInputConflict,
+                error.JsonlCaConflict,
                 error.EcsClassConflict,
                 error.InvalidDnsName,
                 error.InvalidIdnName,
                 error.PaddingTooLarge,
+                error.MessageTooLarge,
                 error.UnknownType,
                 error.UnknownClass,
                 => {
-                    try printErrorLine(stderr, active_opts.stderr_color_enabled, @errorName(err), if (err == error.JsonlInputConflict) "--jsonl would overwrite the query input" else null, "qiz bench -h");
+                    try printErrorLine(stderr, active_opts.stderr_color_enabled, @errorName(err), switch (err) {
+                        error.JsonlInputConflict => "--jsonl would overwrite the query input",
+                        error.JsonlCaConflict => "--jsonl would overwrite the TLS CA file",
+                        else => null,
+                    }, "qiz bench -h");
                     return error.InvalidArguments;
                 },
                 error.UnsupportedFeature => {
@@ -166,7 +184,13 @@ pub fn runWithEnv(
             return 0;
         },
         .diff => {
-            var result = try diff_query.run(io, allocator, active_opts);
+            var result = diff_query.run(io, allocator, active_opts) catch |err| switch (err) {
+                error.InvalidDnsName, error.InvalidIdnName, error.PaddingTooLarge, error.MessageTooLarge => {
+                    try printErrorLine(stderr, active_opts.stderr_color_enabled, @errorName(err), null, "qiz diff -h");
+                    return error.InvalidArguments;
+                },
+                else => return err,
+            };
             defer result.deinit(allocator);
             try diff_output.print(stdout, allocator, active_opts, &result);
             return result.exitCode();
@@ -191,6 +215,7 @@ pub fn runWithEnv(
                 error.InvalidDnsName,
                 error.InvalidIdnName,
                 error.PaddingTooLarge,
+                error.MessageTooLarge,
                 error.UnsupportedFeature,
                 => {
                     try printErrorLine(stderr, active_opts.stderr_color_enabled, @errorName(err), null, "qiz trace -h");
@@ -209,6 +234,7 @@ pub fn runWithEnv(
                 error.MissingTrustAnchors,
                 error.InvalidVerifyTime,
                 error.PaddingTooLarge,
+                error.MessageTooLarge,
                 error.InvalidDnsName,
                 error.InvalidIdnName,
                 error.UnsupportedFeature,
@@ -350,13 +376,22 @@ fn queryOnceAttempt(
     stderr: *std.Io.Writer,
     continue_on_nxdomain: bool,
 ) !bool {
-    const batch_json = opts.output == .json and (opts.query_file != null or opts.query_types.items.len > 1);
+    const batch = opts.query_file != null or opts.query_types.items.len > 1;
+    const batch_json = opts.output == .json and batch;
     const packet = request.build(allocator, opts) catch |err| {
         if (err == error.OutOfMemory) return err;
+        const invalid = !batch and switch (err) {
+            error.InvalidDnsName, error.InvalidIdnName, error.PaddingTooLarge, error.MessageTooLarge => true,
+            else => false,
+        };
         if (opts.output == .json) {
             try response_output.printJsonErrorValue(stdout, opts, null, err, 0, 0);
             if (!batch_json) try stdout.writeByte('\n');
-            return error.QueryFailedPrinted;
+            return if (invalid) error.InvalidArguments else error.QueryFailedPrinted;
+        }
+        if (invalid) {
+            try printErrorLine(stderr, opts.stderr_color_enabled, @errorName(err), null, "qiz -h");
+            return error.InvalidArguments;
         }
         if (opts.output == .short) {
             try printErrorLine(stderr, opts.stderr_color_enabled, @errorName(err), null, null);

@@ -42,10 +42,19 @@ pub fn runWithProgress(io: std.Io, allocator: std.mem.Allocator, base_opts: *con
     return runLoaded(io, allocator, effective, &file, stdout, stderr);
 }
 
+// Preserve previous results until the first measured records reach the file.
+fn firstJsonlWrite(writer: *std.Io.Writer, data: []const []const u8, splat: usize) std.Io.Writer.Error!usize {
+    const file: *std.Io.File.Writer = @alignCast(@fieldParentPtr("interface", writer));
+    file.file.setLength(file.io, 0) catch return error.WriteFailed;
+    writer.vtable = std.Io.File.Writer.initInterface(writer.buffer).vtable;
+    return std.Io.File.Writer.drain(writer, data, splat);
+}
+
 pub fn runLoaded(io: std.Io, allocator: std.mem.Allocator, effective: *const Options, file: *const workload.QueryFile, stdout: *std.Io.Writer, stderr: ?*std.Io.Writer) !void {
     var resolved_opts = effective.*;
     const opts: *const Options = &resolved_opts;
     const queries = file.queries;
+    if (queries.items.len != 0) try workload.validateFile(allocator, opts, queries.items);
     const base_seed = workload.seedValue(opts);
     if (opts.bench_shuffle and queries.items.len > 1) {
         var shuffle_prng = std.Random.DefaultPrng.init(workload.mixSeed(base_seed, 0));
@@ -58,16 +67,24 @@ pub fn runLoaded(io: std.Io, allocator: std.mem.Allocator, effective: *const Opt
     var jsonl_buffer: [8192]u8 = undefined;
     var jsonl_file_writer: ?std.Io.File.Writer = null;
     if (opts.bench_jsonl) |path| {
-        jsonl_file = try std.Io.Dir.cwd().createFile(io, path, .{ .truncate = file.input == null });
-        if (file.input) |input| {
-            const output = jsonl_file.?;
-            const stat = try output.stat(io);
-            if (stat.kind == .file) {
+        const ca = if (opts.tls_ca_file) |ca_path| std.Io.Dir.cwd().openFile(io, ca_path, .{}) catch |err| switch (err) {
+            error.FileNotFound => if (opts.insecure) null else return err,
+            else => return err,
+        } else null;
+        defer if (ca) |input| input.close(io);
+        const output = try std.Io.Dir.cwd().createFile(io, path, .{ .truncate = false });
+        jsonl_file = output;
+        jsonl_file_writer = output.writer(io, &jsonl_buffer);
+        const stat = try output.stat(io);
+        if (stat.kind == .file) {
+            if (file.input) |input| {
                 if (try file_identity.sameFile(io, input, output, stat)) return error.JsonlInputConflict;
-                try output.setLength(io, 0);
             }
+            if (ca) |input| {
+                if (try file_identity.sameFile(io, input, output, stat)) return error.JsonlCaConflict;
+            }
+            jsonl_file_writer.?.interface.vtable = &.{ .drain = firstJsonlWrite };
         }
-        jsonl_file_writer = jsonl_file.?.writer(io, &jsonl_buffer);
     }
 
     var sig_guard = compat_signal.InterruptGuard.install();
@@ -144,9 +161,7 @@ pub fn runLoaded(io: std.Io, allocator: std.mem.Allocator, effective: *const Opt
 
     const measured_seed = workload.mixSeed(base_seed, 2);
     const started = if (opts.bench_concurrency == 1) blk: {
-        var measured_prng = std.Random.DefaultPrng.init(measured_seed);
-        var measured_rng = measured_prng.random();
-        break :blk try worker_pool.runSerial(io, allocator, &transport, opts, queries.items, &measured_rng, &stats, if (jsonl_file_writer) |*w| &w.interface else null, progress_ptr);
+        break :blk try worker_pool.runSerial(io, allocator, &transport, opts, queries.items, measured_seed, &stats, if (jsonl_file_writer) |*w| &w.interface else null, progress_ptr);
     } else try runBenchLoopParallel(io, allocator, &transport, opts, queries.items, measured_seed, &stats, if (jsonl_file_writer) |*w| &w.interface else null, progress_ptr);
     const finished = std.Io.Clock.Timestamp.now(io, .awake);
 
@@ -202,9 +217,7 @@ fn runWarmup(io: std.Io, allocator: std.mem.Allocator, opts: *const Options, que
         _ = try runBenchLoopParallel(io, allocator, transport, opts, queries, phase_seed, null, null, null);
         return;
     }
-    var prng = std.Random.DefaultPrng.init(phase_seed);
-    var rng = prng.random();
-    _ = try worker_pool.runSerial(io, allocator, transport, opts, queries, &rng, null, null, null);
+    _ = try worker_pool.runSerial(io, allocator, transport, opts, queries, phase_seed, null, null, null);
 }
 
 fn runBenchLoopParallel(
@@ -218,6 +231,7 @@ fn runBenchLoopParallel(
     jsonl: ?*std.Io.Writer,
     progress: ?*bench_progress.Progress,
 ) !std.Io.Clock.Timestamp {
+    if (stats) |s| s.execution = .multiplexed;
     if (quic_mux.eligible(opts, transport)) {
         return quic_mux.run(io, allocator, transport, opts, queries, stats, jsonl, progress);
     }
@@ -255,10 +269,8 @@ fn runBenchLoopTcpMultiplexed(
         return worker_pool.runParallelWorkers(io, allocator, transport, opts, queries, phase_seed, stats, jsonl, progress);
     }
 
-    var tmp_prng = std.Random.DefaultPrng.init(0);
-    var tmp_rng = tmp_prng.random();
     var txid: u16 = 0;
-    var template_job = try bench_job.build(io, allocator, transport, opts, queries, &tmp_rng, &txid, 0, 0, 0);
+    var template_job = try bench_job.build(io, allocator, transport, opts, queries, 0, &txid, 0, 0, 0);
     defer template_job.deinit(allocator);
 
     return tcp_mux.run(allocator, .{
@@ -299,10 +311,8 @@ fn runBenchLoopUdpMultiplexedWith(
         return worker_pool.runParallelWorkers(io, allocator, transport, opts, queries, phase_seed, stats, jsonl, progress);
     }
 
-    var tmp_prng = std.Random.DefaultPrng.init(0);
-    var tmp_rng = tmp_prng.random();
     var txid: u16 = 0;
-    var template_job = try bench_job.build(io, allocator, transport, opts, queries, &tmp_rng, &txid, 0, 0, 0);
+    var template_job = try bench_job.build(io, allocator, transport, opts, queries, 0, &txid, 0, 0, 0);
     defer template_job.deinit(allocator);
 
     const config: udp_mux.Config = .{

@@ -264,6 +264,18 @@ pub const Options = struct {
     help: bool = false,
     version: bool = false,
 
+    pub fn paddingLimit(self: *const Options) usize {
+        if (self.udp_size_set) return self.udp_size;
+        if (self.command == .diff) {
+            // A mixed diff may still succeed on servers without the UDP limit.
+            for (self.servers.items) |server| {
+                if (server.effectiveProtocol(self.protocol) != .udp) return std.math.maxInt(u16);
+            }
+            return self.udp_size;
+        }
+        return if (self.protocol == .udp) self.udp_size else std.math.maxInt(u16);
+    }
+
     pub fn setOwnedName(self: *Options, allocator: std.mem.Allocator, value: []const u8) void {
         self.clearOwnedName(allocator);
         self.name = value;

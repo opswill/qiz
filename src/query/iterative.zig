@@ -523,10 +523,9 @@ pub const IterativeResolver = struct {
             local.rd = false;
             local.cd = false;
             local.ad = false;
-            local.ecs = if (send_ecs) opts.ecs else null;
             local.cookie = session_cookie;
 
-            const packet = try request.build(self.allocator, &local);
+            const packet = try request.buildWithEcs(self.allocator, &local, send_ecs);
             defer self.allocator.free(packet);
 
             const q_started = std.Io.Clock.Timestamp.now(io, .awake);

@@ -619,6 +619,7 @@ fn parseInner(
         try pushPositional(&positionals, &pos_len, arg);
     }
 
+    failing_value.* = null;
     parse_values.finalizeServerDefaults(&opts);
 
     if (opts.command == .rdap) {
@@ -700,17 +701,17 @@ fn formatParseDiagnostic(
         error.InvalidServer => diag.set("invalid server specification '{s}'", .{safe_subject}),
         error.InvalidServerOption => diag.set("invalid URI option on server '{s}' (supported: tls-server-name, tls-ca-file, insecure, http-version, http1..3, doh-method, doh-header)", .{safe_subject}),
         error.InvalidTraceRoot => diag.set("invalid trace root '{s}' (expected <ip|host>[:port] or [ipv6]:port)", .{subject}),
-        error.InvalidDohHeader => diag.set("invalid DoH header '{s}' (expected name:value)", .{safe_subject}),
-        error.ReservedDohHeader => diag.set("reserved DoH header '{s}' cannot be overridden", .{safe_subject}),
-        error.UnsupportedProxyScheme => diag.set("unsupported proxy scheme '{s}' (only socks5:// is supported)", .{subject}),
-        error.InvalidProxy => diag.set("invalid proxy '{s}' (expected socks5://[user:pass@]host:port)", .{subject}),
-        error.Socks5CredentialTooLong => diag.set("SOCKS5 username/password exceeds 255 bytes in '{s}'", .{subject}),
+        error.InvalidDohHeader => diag.set("invalid DoH header (expected name:value)", .{}),
+        error.ReservedDohHeader => diag.set("reserved DoH header cannot be overridden", .{}),
+        error.UnsupportedProxyScheme => diag.set("unsupported proxy scheme (only socks5:// is supported)", .{}),
+        error.InvalidProxy => diag.set("invalid proxy (expected socks5://[user:pass@]host:port)", .{}),
+        error.Socks5CredentialTooLong => diag.set("SOCKS5 username/password exceeds 255 bytes", .{}),
         error.UnknownProtocol => diag.set("unknown protocol '{s}' (expected udp, tcp, dot, doh, or doq)", .{subject}),
         error.InvalidColor => diag.set("invalid --color value '{s}' (expected auto, always, or never)", .{subject}),
         error.UnknownDiffCompare => diag.set("unknown --compare value '{s}' (expected answer, authority, additional, flags, ttl, or all)", .{subject}),
         error.UnknownBenchFileMode => diag.set("unknown file mode '{s}' (expected cycle or random)", .{subject}),
-        error.UnknownDohMethod => diag.set("unknown DoH method '{s}' (expected post or get)", .{subject}),
-        error.UnknownHttpVersion => diag.set("unknown HTTP version '{s}' (expected 1.1, 2, or 3)", .{subject}),
+        error.UnknownDohMethod => diag.set("unknown DoH method '{s}' (expected post or get)", .{safe_subject}),
+        error.UnknownHttpVersion => diag.set("unknown HTTP version '{s}' (expected 1.1, 2, or 3)", .{safe_subject}),
         error.UnknownFailCondition => diag.set("unknown fail condition '{s}' (expected timeout, network, rcode, negative, idmismatch, validation, all, or any)", .{subject}),
         error.UnknownType => diag.set("unknown DNS query type '{s}'", .{subject}),
         error.TypeConflict => diag.set("cannot combine positional query type '{s}' with -t/--type", .{token}),

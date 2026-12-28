@@ -1,6 +1,7 @@
 // CLI validation, check evaluation rules, and output formatting tests for qiz check.
 const std = @import("std");
 const qiz = @import("qiz");
+const fake_dns = @import("test_support");
 
 test "check cli accepts delegation options and rejects unsupported flags" {
     const a = std.testing.allocator;
@@ -425,4 +426,20 @@ test "glue does not claim agreement or disagreement for untested address familie
             break;
         } else return error.MissingGlueCheck;
     }
+}
+
+test "check derives the direct probe family from bind without changing caller options" {
+    const a = std.testing.allocator;
+    var srv: fake_dns.FakeUdpDns = .{};
+    try srv.init();
+    defer srv.deinit();
+    const parent = try a.print("127.0.0.1:{d}", .{srv.port});
+    defer a.free(parent);
+    var opts = try qiz.cli.parse(a, &.{ "check", "x.test", "--parent", parent, "--bind=127.0.0.1", "--max-queries=1" });
+    defer opts.deinit(a);
+    try qiz.validate.options(&opts);
+    var result = try qiz.check_query.run(std.testing.io, a, &opts);
+    defer result.deinit(a);
+    try std.testing.expectEqual(qiz.options.AddressFamily.ipv4, result.address_family);
+    try std.testing.expectEqual(qiz.options.AddressFamily.any, opts.address_family);
 }

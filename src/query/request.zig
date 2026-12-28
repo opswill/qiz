@@ -75,6 +75,10 @@ fn parseLines(allocator: std.mem.Allocator, content: []const u8, out: *std.Array
 }
 
 pub fn build(allocator: std.mem.Allocator, opts: *const Options) ![]u8 {
+    return buildWithEcs(allocator, opts, true);
+}
+
+pub fn buildWithEcs(allocator: std.mem.Allocator, opts: *const Options, send_ecs: bool) ![]u8 {
     const raw_name = opts.name orelse return error.MissingName;
     var builder = dns.DnsPacketBuilder.init(allocator);
     defer builder.deinit();
@@ -102,7 +106,8 @@ pub fn build(allocator: std.mem.Allocator, opts: *const Options) ![]u8 {
             edns_options.deinit(allocator);
         }
 
-        if (opts.ecs) |ecs_text| {
+        const ecs_input = if (send_ecs) opts.ecs else null;
+        if (ecs_input) |ecs_text| {
             const cidr = try normalizeEcsCidr(allocator, ecs_text);
             defer if (cidr.owned) allocator.free(cidr.text);
             var ecs = try dns.edns.EcsOption.fromCidr(cidr.text, allocator);
@@ -127,6 +132,7 @@ pub fn build(allocator: std.mem.Allocator, opts: *const Options) ![]u8 {
             edns_options.appendAssumeCapacity(.{ .code = .PADDING, .data = data });
         }
         for (opts.raw_edns_options.items) |raw| {
+            if (!send_ecs and raw.code == @backingInt(dns.edns.OptionCode.CLIENT_SUBNET)) continue;
             edns_options.appendAssumeCapacity(.{
                 .code = dns.edns.OptionCode.fromU16(raw.code),
                 .data = try allocator.dupe(u8, raw.data),
@@ -134,8 +140,7 @@ pub fn build(allocator: std.mem.Allocator, opts: *const Options) ![]u8 {
         }
 
         if (opts.padding != null) {
-            const max_len: usize = if (opts.protocol == .udp or opts.udp_size_set) opts.udp_size else std.math.maxInt(u16);
-            if (packetLenWithEdns(builder.sections.items.len, edns_options.items) > max_len) return error.PaddingTooLarge;
+            if (packetLenWithEdns(builder.sections.items.len, edns_options.items) > opts.paddingLimit()) return error.PaddingTooLarge;
         }
         const edns = dns.edns.EdnsOpt{
             .udp_size = opts.udp_size,

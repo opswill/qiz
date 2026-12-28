@@ -99,7 +99,7 @@ pub fn optionsWithDiagnostic(opts: *const Options, diag: ?*Diagnostic) !void {
         return fail(diag, error.EdnsConflict, "--no-edns cannot be combined with DNSSEC, ECS, Cookie, NSID, padding, bufsize, or raw EDNS options", .{});
     }
     if (opts.padding) |padding| {
-        const padding_limit: usize = if (hasAnyProtocol(opts, .udp) or opts.udp_size_set) opts.udp_size else std.math.maxInt(u16);
+        const padding_limit = opts.paddingLimit();
         if (padding > padding_limit) return fail(diag, error.PaddingTooLarge, "--padding ({d}) exceeds limit ({d})", .{ padding, padding_limit });
     }
     if (opts.proxy) |proxy| {
@@ -176,14 +176,6 @@ fn validateSingleServerUriConflicts(opts: *const Options, diag: ?*Diagnostic) !v
             }
         }
     }
-}
-
-fn hasAnyProtocol(opts: *const Options, target: Protocol) bool {
-    if (opts.command != .diff) return opts.protocol == target;
-    for (opts.servers.items) |server| {
-        if (server.effectiveProtocol(opts.protocol) == target) return true;
-    }
-    return false;
 }
 
 fn validateDiff(opts: *const Options, diag: ?*Diagnostic) !void {
@@ -481,7 +473,7 @@ fn validateRdap(opts: *const Options, diag: ?*Diagnostic) !void {
         if (path.len == 0) return fail(diag, error.InvalidTlsCaFile, "--tls-ca-file path cannot be empty", .{});
     }
     if (opts.rdap_base) |base| {
-        const base_host = parseRdapBaseHost(base) orelse return fail(diag, error.InvalidRdapBase, "--rdap-base '{s}' must be a valid https:// URL without query or fragment", .{base});
+        const base_host = parseRdapBaseHost(base) orelse return fail(diag, error.InvalidRdapBase, "--rdap-base must be a valid https:// URL without query or fragment", .{});
         if (opts.proxy == null) {
             if (dns.ip_literal.parse(base_host)) |parsed| {
                 const base_family: options_mod.AddressFamily = switch (parsed) {
@@ -593,6 +585,24 @@ fn validateBindAndServerFamily(opts: *const Options, diag: ?*Diagnostic) !void {
                 }
             }
         } else |_| {}
+    }
+    if (opts.bind_port != 0 and opts.command == .check)
+        return fail(diag, error.OptionConflict, "parallel check probes require --bind without a fixed port", .{});
+    if (opts.bind_port != 0 and opts.command == .diff) {
+        var udp = false;
+        var tcp = false;
+        for (opts.servers.items) |server| {
+            const datagram = switch (server.effectiveProtocol(opts.protocol)) {
+                .udp, .doq => true,
+                .doh => (server.http_version orelse opts.http_version) == .http3,
+                .tcp, .dot => false,
+            };
+            // SOCKS5 UDP associations also bind a TCP control socket.
+            if ((datagram and udp) or ((!datagram or opts.proxy != null) and tcp))
+                return fail(diag, error.OptionConflict, "parallel diff sockets share a fixed --bind port; omit the source port", .{});
+            udp = udp or datagram;
+            tcp = tcp or !datagram or opts.proxy != null;
+        }
     }
     if (opts.address_family != .any and opts.servers.items.len != 0) {
         const family_ok = if (opts.command == .diff)

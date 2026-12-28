@@ -169,6 +169,7 @@ qiz bench @1.1.1.1 example.com A --count 10000 --concurrency 100
 
 > [!NOTE]
 > - 普通 query 中 `--file` 不能与位置 `name` 或显式 `--class` 同时使用；可搭配单个、重复或逗号分隔的 `-t/--type` 为未写类型的文件行指定查询类型（若文件行已自带类型，则与 `--type` 冲突报错）。
+> - 批量查询建议用 `-j` 关联域名、类型和结果，`-s` 只输出记录值。单次查询的域名无效或填充后报文超限时退出 2。批量查询保留逐项失败结果并继续，任一失败时退出 1。
 > - CLI 采用严格无 last-wins 规则：除明确可累积参数外，重复传入同一选项（含短/长别名）报 `DuplicateOption`，互斥选项或单 server URI 与全局同名选项冲突报 `OptionConflict`（退出码 `2`）。
 
 ### 协议与网络
@@ -219,7 +220,7 @@ qiz diff \
 | `--http1`, `--http2`, `--http3` | DoH HTTP/1.1、HTTP/2、HTTP/3 快捷参数 |
 | `--tls-server-name <name>` | 指定 TLS SNI 与证书校验名 |
 | `--tls-ca-file <path>` | 指定自定义 CA 证书文件 |
-| `--insecure` | 跳过 TLS 证书校验（仅用于调试） |
+| `--insecure` | 跳过 TLS 证书校验（仅用于调试）。同时指定的 CA 文件不参与验证，`-v` 会在 stderr 提示。 |
 
 - **DoH 隐式协议**：未显式指定协议时，使用任意 `--doh-*` 或 `--http*` 参数均会自动启用 `--doh`。
 
@@ -259,6 +260,8 @@ EDNS 默认开启，默认 UDP payload size 为 `1232`；遇 `BADVERS`/`FORMERR`
 | `--retries <n>` | 重试次数（query 默认 `2`，bench 默认 `0`） |
 | `--no-tcp-fallback` | 禁用 UDP 响应 `TC=1` 时的自动 TCP 重试（默认开启，仅 UDP 有效） |
 
+`--timeout` 限制单次网络尝试。重试、TCP 回退和切换解析器可能延长总耗时，`check` 和 `verify` 还受整体截止时间限制。原始 EDNS 选项允许重复。`verify` 的信任链 DS、DNSKEY 请求会排除 ECS，包括原始选项 8。
+
 ---
 
 ## 子命令
@@ -281,6 +284,7 @@ qiz diff @1.1.1.1 @8.8.8.8 example.com A --compare answer,flags --ttl-tolerance 
 | `--ttl-tolerance <sec\|duration>` | 允许的 TTL 最大偏差，支持纯秒数或 `<n>[s\|m\|h\|d]`（隐式开启 `ttl` 比对） |
 
 - 支持 `-r/--reverse`、`-v/--verbose`、`--json` 及 DNS/EDNS/网络参数；无 scheme 模式下可使用全局传输/TLS/DoH 参数（DoH 参数隐式启用 `--doh`，`-p` 与 `@host:port` 冲突）；拒绝 `--file`、多 `-t/--type`、`--short`、`--search`/`--ndots` 与 `-V`。
+- 固定 `--bind` 源端口时，并行目标最多分别使用一个 UDP 和一个 TCP 套接字。DoQ 和 HTTP/3 使用 UDP，SOCKS5 转发 UDP 仍需 TCP 控制连接。建议省略源端口，避免并发或 TCP 回退时争用。
 - 退出码：`0` = 所有 server 均响应且在选定维度下完全一致；`1` = 存在差异或任一 server 查询失败；`2` = 参数错误。
 
 ### `qiz check` — 域委派与权威 NS 健康检查
@@ -302,6 +306,7 @@ qiz check internal.example --root 10.0.0.53:5353
 | `--no-tcp-check` | 跳过对各权威 NS 的 TCP SOA 探测 |
 | `--no-edns-check` | 跳过 EDNS0 兼容性探测 |
 - 查询预算或截止时间耗尽会导致检查未完成并退出 `1`。未执行的探测不计为服务器不可达。Glue 按端点和所选地址族核对，缺少验证结果时报告 `WARN`。TCP SOA 通过要求收到目标区域的权威 SOA 记录。
+- 并发探测不支持固定源端口。直连时若未指定 `-4/-6`，按 `--bind` 的 IP 地址族筛选委派、Glue 和权威探测。
 - 退出码：`0` = `PASS` 或仅含 `WARN`（无 `FAIL`）；`1` = 存在至少一项 `FAIL` 或运行时错误；`2` = 参数错误。
 
 ### `qiz verify` — 本地 DNSSEC 链验证
@@ -397,13 +402,17 @@ qiz bench @quic://dns.adguard-dns.com example.com A --connections 4 --concurrenc
 | `--progress` | 每 500 ms 向 stderr 输出实时进度、窗口 QPS 与失败数 |
 | `-v, --verbose` | 输出详细配置与错误分类明细（配合 `--json` 输出 `diagnostics` 对象） |
 | `--fail <condition>` | 失败判定条件（可重复或逗号分隔）：`timeout`、`network`、`rcode`、`negative`、`idmismatch`、`validation`、`all`、`any` |
-| `-j, --json` / `--jsonl <path>` | 输出汇总 JSON / 逐查询 JSON Lines。输出会覆盖已有文件，不能与输入文件指向同一文件 |
+| `-j, --json` / `--jsonl <path>` | 汇总 JSON / 逐查询 JSON Lines。首次写入正式测量记录时覆盖原内容。输出不可与查询输入、CA 文件指向同一文件，包括硬链接。 |
 
 **关键行为：**
 
 - DoH 压测默认通过 ALPN 自动协商 HTTP/2 或 HTTP/1.1（与普通查询一致）；也可显式指定 `--http1`/`--http2`/`--http3`（或在 `@https://...` URI 中加 `#http1`/`#http2`/`#http3`）；人类可读头部（`DoH/1.1`、`DoH/2`、`DoH/3`）与 `--json` 输出中的 `bench.server.http_version` 均会标明实际使用的 HTTP 版本。ALPN 探测失败时终止压测并报告错误。
 - `--duration` 和按时间指定的 `--warmup` 上限均为 `18446744073709ms`。
 - `--fail negative` 统计 `NXDOMAIN` 和 `NODATA`。对完整的 `NOERROR` 响应，若没有所查类型的记录且 Authority 中有 SOA，或 Answer 为空且 Authority 中无 NS，则计为 `NODATA`。仅包含 NS 委派的响应不计入。
+- `--fail all` 和 `--fail any` 都启用全部失败条件，命中任何一项即退出 1。
+- `cycle` 顺序循环，`random` 有放回抽样。`--shuffle` 在循环或抽样前打乱一次文件。bench 的重复类型表示权重。
+- 同一输入和 `--seed` 下，不同并发度、预热设置的正式测量按 JSONL `token` 复现随机行和随机标签。完成顺序、限时测试的总请求数可能不同。
+- `-v` 显示实际测量执行模式，`-jv` 在 `diagnostics.execution` 中输出 `serial`、`worker_pool` 或 `multiplexed`。文件输入、随机标签、限速等可能改变执行模式。
 - 当 `--connections` 大于 `--concurrency` 时会在 `stderr` 给出提示（多路复用模式下自动收敛到并发度，串行/worker 池模式下按连接池轮询）。
 - 按下一次 `Ctrl+C`（`SIGINT`/`SIGTERM`）停止继续派发新请求并输出已完成统计（JSON 附带 `"interrupted":true`），退出码 `130`；再次按下立即退出。
 - 延迟百分位由固定内存直方图近似计算（JSON 中标记 `percentiles_approximate`）；`qps` 统计成功响应，`attempt_qps` 统计全部尝试；零成功响应返回非零退出码。

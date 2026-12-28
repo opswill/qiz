@@ -26,7 +26,7 @@ pub fn runSerial(
     transport: *BenchTransport,
     opts: *const Options,
     queries: []const QueryLine,
-    rng: *std.Random,
+    phase_seed: u64,
     stats: ?*BenchStats,
     jsonl: ?*std.Io.Writer,
     progress: ?*bench_progress.Progress,
@@ -44,7 +44,7 @@ pub fn runSerial(
     var first_job: ?BenchJob = null;
     defer if (first_job) |*job| job.deinit(allocator);
     if (bench_schedule.durationMs(opts, stats == null) != null or bench_schedule.queryCount(opts, stats == null) != 0) {
-        first_job = try bench_job.buildWithScratch(io, allocator, transport, opts, queries, rng, &txid_counter, 0, 0, 0, packet_scratch_opt);
+        first_job = try bench_job.buildWithScratch(io, allocator, transport, opts, queries, phase_seed, &txid_counter, 0, 0, 0, packet_scratch_opt);
     }
     const started = std.Io.Clock.Timestamp.now(io, .awake);
     queries_loop: while (true) : (i += 1) {
@@ -63,7 +63,7 @@ pub fn runSerial(
                 defer owned_first.deinit(allocator);
                 try runPreparedBenchQuery(io, allocator, transport, &owned_first, stats, jsonl, null, progress);
             } else {
-                try runBenchQuery(io, allocator, transport, opts, queries, rng, &txid_counter, i, token, server_index, stats, jsonl, progress, packet_scratch_opt);
+                try runBenchQuery(io, allocator, transport, opts, queries, phase_seed, &txid_counter, i, token, server_index, stats, jsonl, progress, packet_scratch_opt);
             }
             token += 1;
         }
@@ -102,6 +102,7 @@ pub fn runParallelWorkers(
     progress: ?*bench_progress.Progress,
 ) !std.Io.Clock.Timestamp {
     if (bench_schedule.activeServerCount(opts) == 0) return std.Io.Clock.Timestamp.now(io, .awake);
+    if (stats) |s| s.execution = .worker_pool;
     const concurrency: usize = @intCast(opts.bench_concurrency);
     const total_tokens: ?u64 = if (bench_schedule.totalCount(opts, stats == null)) |t| t else null;
     var next_token = compat_atomic.U64.init(0);
@@ -161,8 +162,6 @@ pub fn runParallelWorkers(
 }
 
 fn benchLoopWorker(ctx: *BenchWorkerContext) void {
-    var prng = std.Random.DefaultPrng.init(workload.mixSeed(ctx.phase_seed, @as(u64, @intCast(ctx.worker_index))));
-    var rng = prng.random();
     var txid_counter: u16 = random.u16Value();
     const allocator = std.heap.smp_allocator;
     const server_count = bench_schedule.activeServerCount(ctx.opts);
@@ -181,7 +180,7 @@ fn benchLoopWorker(ctx: *BenchWorkerContext) void {
     if (nextWorkerToken(ctx, &next_local_token, &local_token_end)) |token| {
         const server_index: usize = @intCast(token % server_count);
         const i: u64 = token / server_count;
-        first_job = bench_job.buildWithScratch(ctx.io, allocator, ctx.transport, ctx.opts, ctx.queries, &rng, &txid_counter, i, token, server_index, packet_scratch_opt) catch |err| {
+        first_job = bench_job.buildWithScratch(ctx.io, allocator, ctx.transport, ctx.opts, ctx.queries, ctx.phase_seed, &txid_counter, i, token, server_index, packet_scratch_opt) catch |err| {
             ctx.err = err;
             ctx.start_gate.readyFailed(ctx.io);
             return;
@@ -225,7 +224,7 @@ fn benchLoopWorker(ctx: *BenchWorkerContext) void {
 
         const server_index: usize = @intCast(token % server_count);
         const i: u64 = token / server_count;
-        var job = bench_job.buildWithScratch(ctx.io, allocator, ctx.transport, ctx.opts, ctx.queries, &rng, &txid_counter, i, token, server_index, packet_scratch_opt) catch |err| {
+        var job = bench_job.buildWithScratch(ctx.io, allocator, ctx.transport, ctx.opts, ctx.queries, ctx.phase_seed, &txid_counter, i, token, server_index, packet_scratch_opt) catch |err| {
             ctx.err = err;
             return;
         };
@@ -264,7 +263,7 @@ fn runBenchQuery(
     transport: *BenchTransport,
     opts: *const Options,
     queries: []const QueryLine,
-    rng: *std.Random,
+    phase_seed: u64,
     txid_counter: *u16,
     i: u64,
     token: u64,
@@ -274,7 +273,7 @@ fn runBenchQuery(
     progress: ?*bench_progress.Progress,
     packet_scratch: ?[]u8,
 ) !void {
-    var job = try bench_job.buildWithScratch(io, allocator, transport, opts, queries, rng, txid_counter, i, token, server_index, packet_scratch);
+    var job = try bench_job.buildWithScratch(io, allocator, transport, opts, queries, phase_seed, txid_counter, i, token, server_index, packet_scratch);
     defer job.deinit(allocator);
     try runPreparedBenchQuery(io, allocator, transport, &job, stats, jsonl, null, progress);
 }

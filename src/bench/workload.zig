@@ -2,6 +2,8 @@
 const std = @import("std");
 const Options = @import("../options.zig").Options;
 const random = @import("../platform/compat/random.zig");
+const dns = @import("../dns/wire.zig");
+const idn = @import("../dns/idn.zig");
 const request = @import("../query/request.zig");
 
 pub const QueryLine = request.QueryLine;
@@ -19,8 +21,39 @@ pub fn randomLabelName(allocator: std.mem.Allocator, rng: *std.Random, base: []c
     return out;
 }
 
-pub fn pickQuery(opts: *const Options, queries: []const QueryLine, rng: *std.Random, i: u64) QueryLine {
-    if (opts.bench_file_mode == .random) return queries[rng.intRangeLessThan(usize, 0, queries.len)];
+// Types and classes have fixed wire widths, so only the longest name needs a full packet.
+pub fn validateFile(allocator: std.mem.Allocator, opts: *const Options, queries: []const QueryLine) !void {
+    var wire: std.ArrayList(u8) = .empty;
+    defer wire.deinit(allocator);
+    var longest: usize = 0;
+    var probe = opts.*;
+    for (queries) |line| {
+        const ascii = try idn.toAscii(allocator, line.name);
+        defer ascii.deinit(allocator);
+        wire.clearRetainingCapacity();
+        try dns.name.appendWire(&wire, allocator, ascii.text);
+        if (wire.items.len > longest) {
+            longest = wire.items.len;
+            probe.name = line.name;
+        }
+    }
+    var prng = std.Random.DefaultPrng.init(0);
+    var rng = prng.random();
+    const generated = if (opts.bench_random_label_len != 0)
+        try randomLabelName(allocator, &rng, probe.name.?, opts.bench_random_label_len)
+    else
+        null;
+    defer if (generated) |name| allocator.free(name);
+    if (generated) |name| probe.name = name;
+    allocator.free(try request.build(allocator, &probe));
+}
+
+pub fn pickQuery(opts: *const Options, queries: []const QueryLine, phase_seed: u64, i: u64) QueryLine {
+    if (opts.bench_file_mode == .random) {
+        // Separate row selection from the random label stream for the same request.
+        var prng = std.Random.DefaultPrng.init(mixSeed(~phase_seed, i));
+        return queries[prng.random().uintLessThan(usize, queries.len)];
+    }
     const type_count = @max(@as(usize, 1), opts.bench_types.items.len);
     return queries[@intCast((i / type_count) % queries.len)];
 }
@@ -37,8 +70,7 @@ pub fn seedValue(opts: *const Options) u64 {
     return std.mem.readInt(u64, &bytes, .big);
 }
 
-/// Derives an independent 64-bit sub-seed via SplitMix64 mixing so shuffle,
-/// warmup, measured phases, and parallel workers never replay identical streams.
+/// SplitMix64 separates shuffle, warmup and measurement streams independently of scheduling.
 pub fn mixSeed(seed: u64, stream: u64) u64 {
     var z = seed +% (stream +% 1) *% 0x9e3779b97f4a7c15;
     z = (z ^ (z >> 30)) *% 0xbf58476d1ce4e5b9;

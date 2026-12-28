@@ -293,3 +293,31 @@ test "query and bench diagnostics identify the bad file line before issuing requ
         try std.testing.expectEqual(@as(usize, 0), stdout.written().len);
     }
 }
+
+test "bench preserves prior JSONL through invalid packets and protects CA aliases" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var late = try fake_dns.TempPath.init("names", "valid.test\nbad..test\n");
+    defer late.deinit();
+    var file = try fake_dns.TempPath.init("out", "previous results");
+    defer file.deinit();
+    try file.tmp.dir.hardLink("out", file.tmp.dir, "ca", io, .{});
+    const ca = try file.tmp.dir.realPathFileAlloc(io, "ca", a);
+    defer a.free(ca);
+    for ([_][]const []const u8{
+        &.{ "bench", "@127.0.0.1", "x", "--jsonl", file.path, "--bufsize=40", "--padding=10", "-c1" },
+        &.{ "bench", "@127.0.0.1", "-f", late.path, "--jsonl", file.path, "-c1" },
+        &.{ "bench", "@tls://127.0.0.1", "x", "--jsonl", file.path, "--tls-ca-file", ca, "--insecure", "-v", "-c1" },
+    }, [_][]const u8{ "PaddingTooLarge", "InvalidDnsName", "JsonlCaConflict" }) |args, expected| {
+        var stdout: std.Io.Writer.Allocating = .init(a);
+        defer stdout.deinit();
+        var stderr: std.Io.Writer.Allocating = .init(a);
+        defer stderr.deinit();
+        try std.testing.expectError(error.InvalidArguments, qiz.app.run(io, a, args, &stdout.writer, &stderr.writer));
+        try std.testing.expect(std.mem.find(u8, stderr.written(), expected) != null);
+        if (std.mem.eql(u8, expected, "JsonlCaConflict")) try std.testing.expect(std.mem.find(u8, stderr.written(), "unused") != null);
+        const after = try fake_dns.readTestFile(file.path);
+        defer a.free(after);
+        try std.testing.expectEqualStrings("previous results", after);
+    }
+}

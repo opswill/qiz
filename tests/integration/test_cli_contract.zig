@@ -447,3 +447,25 @@ test "query and bench enforce the inclusive one MiB limit on stdin" {
         }
     }
 }
+
+test "invalid single and shared query packets exit 2 without partial JSON" {
+    for ([_][]const []const u8{
+        &.{ "@127.0.0.1", "x", "--bufsize=40", "--padding=10", "-j" },
+        &.{ "diff", "@127.0.0.1", "@127.0.0.2", "x", "--bufsize=40", "--padding=10", "-j" },
+        &.{ "diff", "@udp://127.0.0.1", "@tcp://127.0.0.1", "bad..test", "-j" },
+        &.{ "@127.0.0.1", "bad..test", "-j" },
+    }) |args| {
+        const res = try runQiz(args);
+        defer freeResult(res);
+        try std.testing.expectEqual(std.process.Child.Term{ .exited = 2 }, res.term);
+        if (std.mem.eql(u8, args[0], "diff")) {
+            try std.testing.expectEqualStrings("", res.stdout);
+            try std.testing.expect(std.mem.find(u8, res.stderr, "InvalidDnsName") != null or std.mem.find(u8, res.stderr, "PaddingTooLarge") != null);
+        } else {
+            const parsed = try std.json.parseFromSlice(std.json.Value, a, res.stdout, .{});
+            defer parsed.deinit();
+            const code = parsed.value.object.get("error").?.object.get("code").?.string;
+            try std.testing.expectEqualStrings(if (args[1].len == 1) "PaddingTooLarge" else "InvalidDnsName", code);
+        }
+    }
+}
