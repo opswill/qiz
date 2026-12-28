@@ -72,7 +72,7 @@ pub fn runLoaded(io: std.Io, allocator: std.mem.Allocator, effective: *const Opt
             else => return err,
         } else null;
         defer if (ca) |input| input.close(io);
-        const output = try std.Io.Dir.cwd().createFile(io, path, .{ .truncate = false });
+        const output = try std.Io.Dir.cwd().createFile(io, path, file_identity.output_options);
         jsonl_file = output;
         jsonl_file_writer = output.writer(io, &jsonl_buffer);
         const stat = try output.stat(io);

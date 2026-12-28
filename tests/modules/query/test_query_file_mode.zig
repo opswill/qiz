@@ -257,14 +257,11 @@ test "plain query file applies -t/--type to untyped lines and rejects typed line
 test "bench protects query input from JSONL truncation through an alias" {
     const a = std.testing.allocator;
     const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
     const data = "example.test A\n";
-    try tmp.dir.writeFile(io, .{ .sub_path = "input", .data = data });
-    try tmp.dir.hardLink("input", tmp.dir, "alias", io, .{});
-    const path = try tmp.dir.realPathFileAlloc(io, "input", a);
-    defer a.free(path);
-    const alias = try tmp.dir.realPathFileAlloc(io, "alias", a);
+    var input = try fake_dns.TempPath.init("input", data);
+    defer input.deinit();
+    const path = input.path;
+    const alias = try input.hardLink("alias");
     defer a.free(alias);
     for ([_][]const u8{ path, alias }) |out| {
         var stdout: std.Io.Writer.Allocating = .init(a);
@@ -273,7 +270,7 @@ test "bench protects query input from JSONL truncation through an alias" {
         defer stderr.deinit();
         try std.testing.expectError(error.InvalidArguments, qiz.app.run(io, a, &.{ "bench", "@127.0.0.1", "-f", path, "--jsonl", out, "-c1" }, &stdout.writer, &stderr.writer));
         try std.testing.expect(std.mem.find(u8, stderr.written(), "JsonlInputConflict") != null);
-        const after = try tmp.dir.readFileAlloc(io, "input", a, .limited(128));
+        const after = try fake_dns.readTestFile(path);
         defer a.free(after);
         try std.testing.expectEqualStrings(data, after);
     }
@@ -301,8 +298,7 @@ test "bench preserves prior JSONL through invalid packets and protects CA aliase
     defer late.deinit();
     var file = try fake_dns.TempPath.init("out", "previous results");
     defer file.deinit();
-    try file.tmp.dir.hardLink("out", file.tmp.dir, "ca", io, .{});
-    const ca = try file.tmp.dir.realPathFileAlloc(io, "ca", a);
+    const ca = try file.hardLink("ca");
     defer a.free(ca);
     for ([_][]const []const u8{
         &.{ "bench", "@127.0.0.1", "x", "--jsonl", file.path, "--bufsize=40", "--padding=10", "-c1" },

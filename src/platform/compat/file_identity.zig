@@ -2,6 +2,9 @@
 const std = @import("std");
 const builtin = @import("builtin");
 
+// Windows FileAllInformation requires read attributes on the same handle used for writing.
+pub const output_options: std.Io.Dir.CreateFileOptions = .{ .read = builtin.os.tag == .windows, .truncate = false };
+
 pub fn sameFile(io: std.Io, input: std.Io.File, output: std.Io.File, output_stat: std.Io.File.Stat) !bool {
     const input_stat = try input.stat(io);
     if (input_stat.kind != .file or input_stat.inode != output_stat.inode) return false;

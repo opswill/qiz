@@ -1,5 +1,6 @@
 // Local fake DNS server support for module tests.
 const std = @import("std");
+const builtin = @import("builtin");
 const qiz = @import("qiz");
 pub const net = @import("test_net");
 const io = std.testing.io;
@@ -103,6 +104,26 @@ pub const TempPath = struct {
         if (content) |data| try tmp.dir.writeFile(io, .{ .sub_path = name, .data = data });
         return .{ .tmp = tmp, .path = path };
     }
+
+    pub fn hardLink(self: *const TempPath, name: []const u8) ![]u8 {
+        const a = std.testing.allocator;
+        const alias = try std.Io.Dir.path.join(a, &.{ std.Io.Dir.path.dirname(self.path).?, name });
+        errdefer a.free(alias);
+        if (builtin.os.tag == .windows) {
+            // Zig 0.17.1 Dir.hardLink is unimplemented on Windows.
+            const existing_w = try std.unicode.wtf8ToWtf16LeAllocZ(a, self.path);
+            defer a.free(existing_w);
+            const alias_w = try std.unicode.wtf8ToWtf16LeAllocZ(a, alias);
+            defer a.free(alias_w);
+            if (CreateHardLinkW(alias_w, existing_w, null) == 0)
+                return std.os.windows.unexpectedError(std.os.windows.GetLastError());
+        } else {
+            try self.tmp.dir.hardLink(std.Io.Dir.path.basename(self.path), self.tmp.dir, name, io, .{});
+        }
+        return alias;
+    }
+
+    extern "kernel32" fn CreateHardLinkW(alias: [*:0]const u16, existing: [*:0]const u16, security: ?*anyopaque) callconv(.winapi) i32;
 
     pub fn deinit(self: *TempPath) void {
         std.testing.allocator.free(self.path);
